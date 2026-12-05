@@ -1,0 +1,1680 @@
+/*
+ * ESP32-S3 MacroPad / 3-Mode HID Controller
+ * USB 配置版（无 WiFi）
+ *
+ * 模式：
+ *   1. MACRO    - 预定义键盘/媒体宏 + 旋转编码器
+ *   2. GAMEPAD  - USB HID 有线手柄
+ *   3. NEUTRAL  - 可配置键盘映射
+ *
+ * 与旧版的区别：
+ *   - 完全移除 WiFi / WiFiManager / WebServer / mDNS / DNS 服务器
+ *   - 开机不再连 WiFi，启动快、功耗低、不占用无线资源
+ *   - 所有设置改为通过 USB 串口（就是插着的那根 USB 线）完成
+ *   - PC 端用 Chrome/Edge 打开“PC配置工具/配置工具.html”即可，无需装软件
+ *
+ * 串口协议：每行一条命令，详见 使用说明.md
+ */
+
+#include <Preferences.h>
+#include "USB.h"
+#include "USBHIDKeyboard.h"
+#include "USBHIDConsumerControl.h"
+#include "USBHIDGamepad.h"
+#include <driver/gpio.h>
+#include <stdarg.h>
+
+#define FW_VERSION "2.0-usb"
+#define FW_BUILD   "2026-12-05"
+
+// ================= 引脚定义 =================
+const int MODE_MACRO_PIN   = 8;
+const int MODE_GAMEPAD_PIN = 9;
+const int LED_MACRO        = 10;
+const int LED_GAMEPAD      = 11;
+const int BTN_PINS[10]     = {4, 5, 6, 7, 15, 16, 17, 18, 12, 13};
+const int BUZZER_PIN       = 21;
+
+// 旋转编码器（5脚：一边3脚=编码器，一边2脚=按键）
+const int ENC_CLK_PIN      = 2;   // 编码器 A 相 (CLK)
+const int ENC_DT_PIN       = 3;   // 编码器 B 相 (DT)
+const int ENC_SW_PIN       = 14;  // 编码器中间按键
+
+// ================= 全局对象 =================
+USBHIDKeyboard Keyboard;
+USBHIDConsumerControl Consumer;
+USBHIDGamepad Gamepad;
+Preferences prefs;
+
+// ================= 数据结构 =================
+struct KeyMap {
+  uint8_t mods;   // bit0=Ctrl bit1=Shift bit2=Alt bit3=GUI
+  uint8_t key;
+  char name[64];
+};
+
+const uint8_t BUILTIN_ACTION_COUNT = 18;
+const uint8_t CUSTOM_MACRO_MAX = 20;
+const uint8_t CUSTOM_ACTION_BASE = BUILTIN_ACTION_COUNT;
+
+struct CustomMacro {
+  uint8_t mods;
+  uint8_t key;
+  bool enabled;
+  char name[64];
+};
+
+// 串口命令 key=value 对
+struct KvPair {
+  String key;
+  String value;
+};
+
+enum Mode {
+  MODE_NONE,
+  MODE_MACRO,
+  MODE_GAMEPAD,
+  MODE_NEUTRAL,
+  MODE_ERROR
+};
+
+Mode currentMode = MODE_NONE;
+
+int btnAction[10];
+KeyMap neutralMap[10];
+CustomMacro customMacros[CUSTOM_MACRO_MAX];
+
+// 每个模式独立的编码器配置
+// 下标: 0=MACRO, 1=GAMEPAD, 2=NEUTRAL
+int encActionMode[3]   = {0, 0, 0};      // 0~6
+int encSwActionMode[3] = {17, 17, 17};   // 0~17 与宏按键选项相同
+
+unsigned long lastEncChange = 0;
+
+// 编码器硬件状态
+volatile int16_t encTransitionAccum = 0;
+volatile uint8_t encPrevAB = 0;
+const int8_t ENC_TRANSITIONS_PER_DETENT = 4;
+
+uint32_t btnClickCounts[10] = {0};
+
+struct ButtonState {
+  bool rawState;
+  bool candidateState;
+  bool debouncedState;
+  bool armedForPress;
+  uint8_t stableSamples;
+  uint32_t candidateSince;
+  uint32_t lastEventTime;
+  uint32_t pressGeneration;
+  uint32_t dispatchedGeneration;
+};
+
+ButtonState btnStates[10];
+ButtonState encSwState;
+
+bool lastGamepadState[10] = {false};
+
+// Product-grade button filter.
+const uint32_t DEBOUNCE_DELAY = 28;
+const uint32_t RELEASE_REARM_MS = 70;
+const uint32_t ACTION_DUP_GUARD_MS = 90;
+const uint8_t STABLE_SAMPLE_COUNT = 3;
+const unsigned long MODE_POLL_INTERVAL = 30;
+
+unsigned long lastModePoll = 0;
+Mode pendingMode = MODE_NONE;
+uint8_t pendingModeStableReads = 0;
+const uint8_t MODE_STABLE_READS_REQUIRED = 2;
+
+// ================= 声音反馈 =================
+bool keySoundEnabled = true;
+const uint16_t BUZZER_FREQ = 2200;
+
+// ================= 产品级输入引擎 =================
+enum AdvancedFlags : uint8_t {
+  ADV_DOUBLE = 0x01,
+  ADV_LONG   = 0x02
+};
+const uint32_t DOUBLE_CLICK_WINDOW_MS = 450;
+const uint32_t LONG_PRESS_MS = 520;
+const uint32_t INPUT_REPEAT_GUARD_MS = 18;
+
+int btnDoubleAction[10];
+int btnLongAction[10];
+uint8_t btnAdvancedFlags[10];
+
+struct AdvancedButtonState {
+  bool pressed;
+  uint32_t pressTime;
+  uint32_t lastReleaseTime;
+  uint8_t clickCount;
+  bool longTriggered;
+  bool waitingDouble;
+};
+AdvancedButtonState advBtnStates[10];
+
+uint32_t lastActionTime = 0;
+uint32_t bootTime = 0;
+uint32_t modeChangeCount = 0;
+uint32_t lastNvsSaveTime = 0;
+bool configDirty = false;
+
+const int ACTION_NONE = BUILTIN_ACTION_COUNT - 1;
+
+void initAdvancedStates() {
+  for (int i = 0; i < 10; i++) {
+    btnDoubleAction[i] = ACTION_NONE;
+    btnLongAction[i] = ACTION_NONE;
+    btnAdvancedFlags[i] = 0;
+    advBtnStates[i] = {false, 0, 0, 0, false, false};
+  }
+}
+
+// Forward declarations
+int modeIndex(Mode mode);
+const char* modeName(Mode mode);
+void updateMode(bool force = false);
+void saveCoreConfigNVS();
+void saveNeutralConfigNVS();
+void saveCustomConfigNVS();
+
+// ================= 串口发送队列 =================
+// 不直接 Serial.print，避免大段 JSON 阻塞按键扫描，
+// 同时保证事件日志和配置响应不会互相插行。
+static const size_t TX_CAP = 6144;
+static char txBuf[TX_CAP];
+static size_t txHead = 0;
+static size_t txTail = 0;
+
+static size_t txUsed() { return (txHead + TX_CAP - txTail) % TX_CAP; }
+static size_t txFree() { return TX_CAP - 1 - txUsed(); }
+
+static void txPush(char c) {
+  txBuf[txHead] = c;
+  txHead = (txHead + 1) % TX_CAP;
+}
+
+// 配置响应：尽可能保证送达
+static void txLine(const String& s) {
+  if (s.length() + 1 > txFree()) return;
+  for (size_t i = 0; i < s.length(); i++) txPush(s.charAt(i));
+  txPush('\n');
+}
+
+// 事件日志（按键/模式提示）：低优先级，给配置响应留出空间
+static void txEvent(const String& s) {
+  if (s.length() + 1 + 3200 > txFree()) return;
+  txLine(s);
+}
+
+static void txEventf(const char* fmt, ...) {
+  char buf[160];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  txEvent(String(buf));
+}
+
+static void txJson(const String& json) { txLine(String("JSON:") + json); }
+static void txOk() { txLine("OK"); }
+static void txErr(const char* msg) { txLine(String("ERR:") + msg); }
+
+void serialPump() {
+  if (txHead == txTail) return;
+  int space = Serial.availableForWrite();
+  if (space <= 0) return;
+  if (space > 128) space = 128;
+  while (space-- > 0 && txHead != txTail) {
+    Serial.write((uint8_t)txBuf[txTail]);
+    txTail = (txTail + 1) % TX_CAP;
+  }
+}
+
+void serialDrain(uint32_t timeoutMs) {
+  uint32_t start = millis();
+  while (txHead != txTail && (uint32_t)(millis() - start) < timeoutMs) {
+    serialPump();
+    delay(1);
+  }
+  Serial.flush();
+}
+
+bool advancedDoubleEnabled(int i) {
+  return i >= 0 && i < 10 && (btnAdvancedFlags[i] & ADV_DOUBLE);
+}
+bool advancedLongEnabled(int i) {
+  return i >= 0 && i < 10 && (btnAdvancedFlags[i] & ADV_LONG);
+}
+
+const uint16_t BUZZER_MS = 28;
+
+void beepKey() {
+  if (!keySoundEnabled) return;
+  tone(BUZZER_PIN, BUZZER_FREQ, BUZZER_MS);
+}
+
+void announceMode(Mode mode) {
+  switch (mode) {
+    case MODE_MACRO:    txEvent("SOUND:MACRO"); break;
+    case MODE_GAMEPAD:  txEvent("SOUND:GAMEPAD"); break;
+    case MODE_NEUTRAL:  txEvent("SOUND:KEYBOARD"); break;
+    default: break;
+  }
+}
+
+// ================= 工具函数 =================
+void resetHIDStates() {
+  Keyboard.releaseAll();
+  Consumer.release();
+
+  for (int i = 0; i < 10; i++) {
+    Gamepad.releaseButton(i);
+    lastGamepadState[i] = false;
+  }
+}
+
+String jsonEscape(const char* s) {
+  String out;
+  out.reserve(strlen(s) + 8);
+
+  for (size_t i = 0; s[i]; i++) {
+    switch (s[i]) {
+      case '\"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default: out += s[i]; break;
+    }
+  }
+  return out;
+}
+
+bool validAction(int value) {
+  return value >= 0 && value < (BUILTIN_ACTION_COUNT + CUSTOM_MACRO_MAX);
+}
+
+bool validEncAction(int value) {
+  return value >= 0 && value <= 6;
+}
+
+bool validMap(int mods, int key) {
+  return mods >= 0 && mods <= 15 && key >= 0 && key <= 255;
+}
+
+// ================= 动作执行 =================
+// 把常见 ASCII 字符转换成 HID 用法码。
+// 需要 Shift 的符号会自动补上 Shift，避免“! @ # 冒号”等设置后打不出来。
+static uint8_t asciiToHid(uint8_t key, uint8_t& extraMods) {
+  if (key >= 'A' && key <= 'Z') {
+    extraMods |= 0x02;
+    return (uint8_t)(key - 'A' + 'a');
+  }
+  switch (key) {
+    case '!': extraMods |= 0x02; return '1';
+    case '@': extraMods |= 0x02; return '2';
+    case '#': extraMods |= 0x02; return '3';
+    case '$': extraMods |= 0x02; return '4';
+    case '%': extraMods |= 0x02; return '5';
+    case '^': extraMods |= 0x02; return '6';
+    case '&': extraMods |= 0x02; return '7';
+    case '*': extraMods |= 0x02; return '8';
+    case '(': extraMods |= 0x02; return '9';
+    case ')': extraMods |= 0x02; return '0';
+    case '_': extraMods |= 0x02; return '-';
+    case '+': extraMods |= 0x02; return '=';
+    case '{': extraMods |= 0x02; return '[';
+    case '}': extraMods |= 0x02; return ']';
+    case '|': extraMods |= 0x02; return '\\';
+    case ':': extraMods |= 0x02; return ';';
+    case '"': extraMods |= 0x02; return '\'';
+    case '<': extraMods |= 0x02; return ',';
+    case '>': extraMods |= 0x02; return '.';
+    case '?': extraMods |= 0x02; return '/';
+    case '~': extraMods |= 0x02; return '`';
+    default: return key;
+  }
+}
+
+void executeKeyCombo(uint8_t mods, uint8_t key) {
+  if (key != 0) {
+    uint8_t extra = 0;
+    key = asciiToHid(key, extra);
+    mods |= extra;
+  }
+  if (mods & 0x01) Keyboard.press(KEY_LEFT_CTRL);
+  if (mods & 0x02) Keyboard.press(KEY_LEFT_SHIFT);
+  if (mods & 0x04) Keyboard.press(KEY_LEFT_ALT);
+  if (mods & 0x08) Keyboard.press(KEY_LEFT_GUI);
+  if (key != 0) Keyboard.press(key);
+  delayMicroseconds(250);
+  Keyboard.releaseAll();
+}
+
+void executeCustomMacro(int index) {
+  if (index < 0 || index >= CUSTOM_MACRO_MAX) return;
+  if (!customMacros[index].enabled || customMacros[index].key == 0) return;
+  executeKeyCombo(customMacros[index].mods, customMacros[index].key);
+}
+
+void executeAction(int action) {
+  if (action >= CUSTOM_ACTION_BASE && action < CUSTOM_ACTION_BASE + CUSTOM_MACRO_MAX) {
+    executeCustomMacro(action - CUSTOM_ACTION_BASE);
+    return;
+  }
+  if (action < 0 || action >= BUILTIN_ACTION_COUNT) return;
+
+  switch (action) {
+    case 0:  executeKeyCombo(0x01, 'c'); break;
+    case 1:  executeKeyCombo(0x01, 'v'); break;
+    case 2:  executeKeyCombo(0x01, 'x'); break;
+    case 3:  executeKeyCombo(0x01, 'a'); break;
+    case 4:  Consumer.press(CONSUMER_CONTROL_VOLUME_INCREMENT); Consumer.release(); break;
+    case 5:  Consumer.press(CONSUMER_CONTROL_VOLUME_DECREMENT); Consumer.release(); break;
+    case 6:  Consumer.press(CONSUMER_CONTROL_MUTE); Consumer.release(); break;
+    case 7:  Consumer.press(CONSUMER_CONTROL_PLAY_PAUSE); Consumer.release(); break;
+    case 8:  Consumer.press(CONSUMER_CONTROL_SCAN_NEXT); Consumer.release(); break;
+    case 9:  Consumer.press(CONSUMER_CONTROL_SCAN_PREVIOUS); Consumer.release(); break;
+    case 10: executeKeyCombo(0x08, 'd'); break;
+    case 11: executeKeyCombo(0x08, KEY_TAB); break;
+    case 12: executeKeyCombo(0x04, KEY_TAB); break;
+    case 13: executeKeyCombo(0x04, KEY_LEFT_ARROW); break;
+    case 14: executeKeyCombo(0x04, KEY_RIGHT_ARROW); break;
+    case 15: executeKeyCombo(0x01, 'z'); break;
+    case 16: executeKeyCombo(0x01, 's'); break;
+    default: break;
+  }
+}
+
+// ================= NVS 配置读写 =================
+// 使用少量二进制 Blob 保存配置，避免一次保存产生大量 NVS 写操作。
+// 保留旧键读取逻辑，首次启动时自动迁移，不破坏已有配置。
+struct CoreConfigBlob {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t length;
+  int16_t btnAction[10];
+  int16_t encActionMode[3];
+  int16_t encSwActionMode[3];
+  int16_t btnDoubleAction[10];
+  int16_t btnLongAction[10];
+  uint8_t btnAdvancedFlags[10];
+  uint8_t keySoundEnabled;
+  uint32_t crc32;
+};
+
+struct NeutralConfigBlob {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t length;
+  KeyMap maps[10];
+  uint32_t crc32;
+};
+
+struct CustomConfigBlob {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t length;
+  CustomMacro macros[CUSTOM_MACRO_MAX];
+  uint32_t crc32;
+};
+
+const uint32_t NVS_CORE_MAGIC = 0x44564332UL;
+const uint32_t NVS_NEUTRAL_MAGIC = 0x44564E32UL;
+const uint32_t NVS_CUSTOM_MAGIC = 0x44564D32UL;
+const uint16_t CONFIG_VERSION = 3;
+
+uint32_t crc32Calc(const uint8_t* data, size_t len) {
+  uint32_t crc = 0xFFFFFFFFUL;
+  while (len--) {
+    crc ^= *data++;
+    for (uint8_t i = 0; i < 8; i++) {
+      crc = (crc >> 1) ^ (0xEDB88320UL & (-(int32_t)(crc & 1)));
+    }
+  }
+  return ~crc;
+}
+
+template<typename T>
+uint32_t blobCrc(T blob) {
+  blob.crc32 = 0;
+  return crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob));
+}
+
+void saveCoreConfigNVS() {
+  CoreConfigBlob blob{};
+  blob.magic = NVS_CORE_MAGIC;
+  blob.version = CONFIG_VERSION;
+  blob.length = sizeof(blob);
+  for (int i = 0; i < 10; i++) {
+    blob.btnAction[i] = (int16_t)btnAction[i];
+    blob.btnDoubleAction[i] = (int16_t)btnDoubleAction[i];
+    blob.btnLongAction[i] = (int16_t)btnLongAction[i];
+    blob.btnAdvancedFlags[i] = btnAdvancedFlags[i];
+  }
+  for (int i = 0; i < 3; i++) {
+    blob.encActionMode[i] = (int16_t)encActionMode[i];
+    blob.encSwActionMode[i] = (int16_t)encSwActionMode[i];
+  }
+  blob.keySoundEnabled = keySoundEnabled ? 1 : 0;
+  blob.crc32 = blobCrc(blob);
+  prefs.putBytes("coreCfg", &blob, sizeof(blob));
+  lastNvsSaveTime = millis();
+  configDirty = false;
+}
+
+void saveNeutralConfigNVS() {
+  NeutralConfigBlob blob{};
+  blob.magic = NVS_NEUTRAL_MAGIC;
+  blob.version = CONFIG_VERSION;
+  blob.length = sizeof(blob);
+  memcpy(blob.maps, neutralMap, sizeof(neutralMap));
+  blob.crc32 = blobCrc(blob);
+  prefs.putBytes("neutralCfg", &blob, sizeof(blob));
+}
+
+void saveCustomConfigNVS() {
+  CustomConfigBlob blob{};
+  blob.magic = NVS_CUSTOM_MAGIC;
+  blob.version = CONFIG_VERSION;
+  blob.length = sizeof(blob);
+  memcpy(blob.macros, customMacros, sizeof(customMacros));
+  blob.crc32 = blobCrc(blob);
+  prefs.putBytes("customCfg", &blob, sizeof(blob));
+}
+
+bool loadCustomConfigBlob() {
+  CustomConfigBlob blob{};
+  if (prefs.getBytesLength("customCfg") != sizeof(blob)) return false;
+  if (prefs.getBytes("customCfg", &blob, sizeof(blob)) != sizeof(blob)) return false;
+  if (blob.magic != NVS_CUSTOM_MAGIC || blob.version != CONFIG_VERSION ||
+      blob.length != sizeof(blob)) return false;
+  uint32_t saved = blob.crc32;
+  blob.crc32 = 0;
+  if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) != saved) return false;
+  memcpy(customMacros, blob.macros, sizeof(customMacros));
+  return true;
+}
+
+void loadCustomMacros() {
+  bool customLoaded = loadCustomConfigBlob();
+  if (!customLoaded) {
+    char keyBuf[16];
+    for (int i = 0; i < CUSTOM_MACRO_MAX; i++) {
+      snprintf(keyBuf, sizeof(keyBuf), "cm%d_m", i);
+      customMacros[i].mods = prefs.getUChar(keyBuf, 0);
+      snprintf(keyBuf, sizeof(keyBuf), "cm%d_k", i);
+      customMacros[i].key = prefs.getUChar(keyBuf, 0);
+      snprintf(keyBuf, sizeof(keyBuf), "cm%d_e", i);
+      customMacros[i].enabled = prefs.getBool(keyBuf, false);
+      snprintf(keyBuf, sizeof(keyBuf), "cm%d_n", i);
+      String n = prefs.getString(keyBuf, "");
+      strlcpy(customMacros[i].name, n.c_str(), sizeof(customMacros[i].name));
+    }
+  }
+  for (int i = 0; i < CUSTOM_MACRO_MAX; i++) {
+    if (!validMap(customMacros[i].mods, customMacros[i].key) ||
+        !customMacros[i].enabled || customMacros[i].key == 0 ||
+        customMacros[i].name[0] == '\0') {
+      customMacros[i].mods = 0;
+      customMacros[i].key = 0;
+      customMacros[i].enabled = false;
+      customMacros[i].name[0] = '\0';
+    }
+  }
+  if (!customLoaded) saveCustomConfigNVS();
+}
+
+bool loadCoreConfigBlob() {
+  CoreConfigBlob blob{};
+  if (prefs.getBytesLength("coreCfg") != sizeof(blob)) return false;
+  if (prefs.getBytes("coreCfg", &blob, sizeof(blob)) != sizeof(blob)) return false;
+  if (blob.magic != NVS_CORE_MAGIC || blob.version != CONFIG_VERSION ||
+      blob.length != sizeof(blob)) return false;
+  uint32_t saved = blob.crc32;
+  blob.crc32 = 0;
+  if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) != saved) return false;
+
+  for (int i = 0; i < 10; i++) {
+    btnAction[i] = blob.btnAction[i];
+    if (!validAction(btnAction[i])) btnAction[i] = ACTION_NONE;
+    btnDoubleAction[i] = blob.btnDoubleAction[i];
+    if (!validAction(btnDoubleAction[i])) btnDoubleAction[i] = ACTION_NONE;
+    btnLongAction[i] = blob.btnLongAction[i];
+    if (!validAction(btnLongAction[i])) btnLongAction[i] = ACTION_NONE;
+    btnAdvancedFlags[i] = blob.btnAdvancedFlags[i] & (ADV_DOUBLE | ADV_LONG);
+  }
+  for (int i = 0; i < 3; i++) {
+    encActionMode[i] = blob.encActionMode[i];
+    if (!validEncAction(encActionMode[i])) encActionMode[i] = 0;
+    encSwActionMode[i] = blob.encSwActionMode[i];
+    if (!validAction(encSwActionMode[i])) encSwActionMode[i] = ACTION_NONE;
+  }
+  keySoundEnabled = blob.keySoundEnabled != 0;
+  return true;
+}
+
+bool loadNeutralConfigBlob() {
+  NeutralConfigBlob blob{};
+  if (prefs.getBytesLength("neutralCfg") != sizeof(blob)) return false;
+  if (prefs.getBytes("neutralCfg", &blob, sizeof(blob)) != sizeof(blob)) return false;
+  if (blob.magic != NVS_NEUTRAL_MAGIC || blob.version != CONFIG_VERSION ||
+      blob.length != sizeof(blob)) return false;
+  uint32_t saved = blob.crc32;
+  blob.crc32 = 0;
+  if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) != saved) return false;
+  memcpy(neutralMap, blob.maps, sizeof(neutralMap));
+  return true;
+}
+
+void validateNeutralMaps() {
+  for (int i = 0; i < 10; i++) {
+    if (!validMap(neutralMap[i].mods, neutralMap[i].key)) {
+      neutralMap[i].mods = 0;
+      neutralMap[i].key = 0;
+      strlcpy(neutralMap[i].name, "未映射", sizeof(neutralMap[i].name));
+    }
+  }
+}
+
+void loadConfig() {
+  initAdvancedStates();
+  bool coreLoaded = loadCoreConfigBlob();
+  bool neutralLoaded = loadNeutralConfigBlob();
+
+  if (!coreLoaded) {
+    keySoundEnabled = prefs.getBool("keySound", true);
+    char keyBuf[12];
+    for (int i = 0; i < 10; i++) {
+      snprintf(keyBuf, sizeof(keyBuf), "btn%d", i);
+      btnAction[i] = prefs.getInt(keyBuf, i % BUILTIN_ACTION_COUNT);
+      if (!validAction(btnAction[i])) btnAction[i] = ACTION_NONE;
+      btnDoubleAction[i] = ACTION_NONE;
+      btnLongAction[i] = ACTION_NONE;
+      btnAdvancedFlags[i] = 0;
+    }
+    int oldEnc = prefs.getInt("encAction", 0);
+    int oldEncSw = prefs.getInt("encSwAction", ACTION_NONE);
+    const char* encKeys[] = {"encM", "encG", "encN"};
+    const char* encSwKeys[] = {"encSwM", "encSwG", "encSwN"};
+    for (int i = 0; i < 3; i++) {
+      encActionMode[i] = prefs.getInt(encKeys[i], i == 0 ? oldEnc : 0);
+      if (!validEncAction(encActionMode[i])) encActionMode[i] = 0;
+      encSwActionMode[i] = prefs.getInt(encSwKeys[i], i == 0 ? oldEncSw : ACTION_NONE);
+      if (!validAction(encSwActionMode[i])) encSwActionMode[i] = ACTION_NONE;
+    }
+  }
+
+  if (!neutralLoaded) {
+    char keyBuf[12];
+    for (int i = 0; i < 10; i++) {
+      snprintf(keyBuf, sizeof(keyBuf), "nm%d", i);
+      neutralMap[i].mods = prefs.getUChar(keyBuf, 0);
+      snprintf(keyBuf, sizeof(keyBuf), "nk%d", i);
+      neutralMap[i].key = prefs.getUChar(keyBuf, 0);
+      snprintf(keyBuf, sizeof(keyBuf), "nn%d", i);
+      String n = prefs.getString(keyBuf, "未映射");
+      strlcpy(neutralMap[i].name, n.c_str(), sizeof(neutralMap[i].name));
+    }
+  }
+
+  validateNeutralMaps();
+  loadCustomMacros();
+
+  if (!coreLoaded) saveCoreConfigNVS();
+  if (!neutralLoaded) saveNeutralConfigNVS();
+  if (prefs.getBytesLength("customCfg") != sizeof(CustomConfigBlob)) saveCustomConfigNVS();
+}
+
+// ================= 旋转编码器硬件层 =================
+static const int8_t ENC_QUAD_TABLE[16] = {
+   0, -1,  1,  0,
+   1,  0,  0, -1,
+  -1,  0,  0,  1,
+   0,  1, -1,  0
+};
+
+static inline uint8_t IRAM_ATTR readEncoderABISR() {
+  uint8_t a = gpio_get_level((gpio_num_t)ENC_CLK_PIN) ? 1 : 0;
+  uint8_t b = gpio_get_level((gpio_num_t)ENC_DT_PIN) ? 1 : 0;
+  return (uint8_t)((a << 1) | b);
+}
+
+void IRAM_ATTR encoderISR() {
+  uint8_t currAB = readEncoderABISR();
+  uint8_t index = (uint8_t)((encPrevAB << 2) | currAB);
+  int8_t step = ENC_QUAD_TABLE[index & 0x0F];
+  encPrevAB = currAB;
+
+  if (step != 0) {
+    encTransitionAccum += step;
+    if (encTransitionAccum > 64) encTransitionAccum = 64;
+    if (encTransitionAccum < -64) encTransitionAccum = -64;
+  }
+}
+
+uint8_t readEncoderAB() {
+  uint8_t a = digitalRead(ENC_CLK_PIN) ? 1 : 0;
+  uint8_t b = digitalRead(ENC_DT_PIN) ? 1 : 0;
+  return (uint8_t)((a << 1) | b);
+}
+
+void syncEncoderState() {
+  noInterrupts();
+  encTransitionAccum = 0;
+  encPrevAB = readEncoderAB();
+  interrupts();
+}
+
+void setupEncoderInterrupts() {
+  syncEncoderState();
+  attachInterrupt(digitalPinToInterrupt(ENC_CLK_PIN), encoderISR, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(ENC_DT_PIN), encoderISR, CHANGE);
+}
+
+void executeNeutral(int idx) {
+  if (idx < 0 || idx >= 10) return;
+  if (neutralMap[idx].key == 0) return;
+  executeKeyCombo(neutralMap[idx].mods, neutralMap[idx].key);
+}
+
+void executeEncAction(int action, int direction) {
+  if (direction == 0) return;
+  switch (action) {
+    case 0:
+      if (direction > 0) Consumer.press(CONSUMER_CONTROL_VOLUME_INCREMENT);
+      else Consumer.press(CONSUMER_CONTROL_VOLUME_DECREMENT);
+      Consumer.release();
+      break;
+    case 1:
+      // 屏幕亮度由 Windows 辅助程序处理；无辅助程序时不产生错误 HID。
+      txEventf("BRIGHTNESS:%d", direction);
+      break;
+    case 2:
+      // 鼠标滚轮由 Windows 辅助程序处理。
+      txEventf("WHEEL:%d", direction);
+      break;
+    case 3:
+      executeKeyCombo(0x01, direction > 0 ? '+' : '-');
+      break;
+    case 4:
+      executeKeyCombo(0x09, direction > 0 ? KEY_RIGHT_ARROW : KEY_LEFT_ARROW);
+      break;
+    case 5:
+      executeKeyCombo(direction > 0 ? 0x01 : 0x03, KEY_TAB);
+      break;
+    default:
+      break;
+  }
+}
+
+void processEncoderRotation(uint32_t now) {
+  const int mIdx = modeIndex(currentMode);
+  if (mIdx < 0) {
+    noInterrupts();
+    encTransitionAccum = 0;
+    interrupts();
+    return;
+  }
+
+  int16_t detents = 0;
+  noInterrupts();
+  while (encTransitionAccum >= ENC_TRANSITIONS_PER_DETENT && detents < 8) {
+    encTransitionAccum -= ENC_TRANSITIONS_PER_DETENT;
+    detents++;
+  }
+  while (encTransitionAccum <= -ENC_TRANSITIONS_PER_DETENT && detents > -8) {
+    encTransitionAccum += ENC_TRANSITIONS_PER_DETENT;
+    detents--;
+  }
+  interrupts();
+
+  if (!detents) return;
+
+  static uint32_t lastDetentAt = 0;
+  uint32_t interval = lastDetentAt ? now - lastDetentAt : 999;
+  lastDetentAt = now;
+
+  int multiplier = 1;
+  if (interval < 35) multiplier = 4;
+  else if (interval < 75) multiplier = 2;
+
+  int sign = detents > 0 ? 1 : -1;
+  int count = abs(detents) * multiplier;
+  if (count > 12) count = 12;
+
+  for (int i = 0; i < count; i++) {
+    executeEncAction(encActionMode[mIdx], sign);
+  }
+  lastEncChange = now;
+}
+
+// ================= 模式管理 =================
+const char* modeName(Mode mode) {
+  switch (mode) {
+    case MODE_MACRO: return "macro";
+    case MODE_GAMEPAD: return "gamepad";
+    case MODE_NEUTRAL: return "neutral";
+    case MODE_ERROR: return "error";
+    case MODE_NONE:
+    default: return "none";
+  }
+}
+
+int modeIndex(Mode mode) {
+  switch (mode) {
+    case MODE_MACRO:   return 0;
+    case MODE_GAMEPAD: return 1;
+    case MODE_NEUTRAL: return 2;
+    default: return -1;
+  }
+}
+
+Mode readModeFromPins() {
+  bool macroOn = digitalRead(MODE_MACRO_PIN) == LOW;
+  bool gamepadOn = digitalRead(MODE_GAMEPAD_PIN) == LOW;
+
+  if (macroOn && !gamepadOn) return MODE_MACRO;
+  if (gamepadOn && !macroOn) return MODE_GAMEPAD;
+  if (!macroOn && !gamepadOn) return MODE_NEUTRAL;
+  return MODE_ERROR;
+}
+
+void updateMode(bool force) {
+  Mode sampledMode = readModeFromPins();
+
+  if (!force) {
+    if (sampledMode != pendingMode) {
+      pendingMode = sampledMode;
+      pendingModeStableReads = 1;
+      return;
+    }
+    if (pendingModeStableReads < MODE_STABLE_READS_REQUIRED + 1) {
+      pendingModeStableReads++;
+      return;
+    }
+    if (sampledMode == currentMode) return;
+  }
+
+  pendingMode = sampledMode;
+  pendingModeStableReads = MODE_STABLE_READS_REQUIRED + 1;
+
+  Mode newMode = sampledMode;
+  Mode oldMode = currentMode;
+
+  if (oldMode == MODE_GAMEPAD || newMode != oldMode) resetHIDStates();
+
+  currentMode = newMode;
+  syncEncoderState();
+  modeChangeCount++;
+
+  for (int i = 0; i < 10; i++) {
+    bool held = btnStates[i].debouncedState;
+    advBtnStates[i] = {held, millis(), 0, 0, false, false};
+    btnStates[i].armedForPress = !held;
+    btnStates[i].candidateState = held;
+    btnStates[i].rawState = held;
+    btnStates[i].stableSamples = STABLE_SAMPLE_COUNT;
+    btnStates[i].candidateSince = millis();
+    btnStates[i].pressGeneration = 0;
+    btnStates[i].dispatchedGeneration = 0;
+  }
+
+  if (currentMode == MODE_MACRO) {
+    digitalWrite(LED_MACRO, HIGH);
+    digitalWrite(LED_GAMEPAD, LOW);
+  } else if (currentMode == MODE_GAMEPAD) {
+    digitalWrite(LED_MACRO, LOW);
+    digitalWrite(LED_GAMEPAD, HIGH);
+  } else if (currentMode == MODE_NEUTRAL || currentMode == MODE_ERROR) {
+    digitalWrite(LED_MACRO, HIGH);
+    digitalWrite(LED_GAMEPAD, HIGH);
+  } else {
+    digitalWrite(LED_MACRO, LOW);
+    digitalWrite(LED_GAMEPAD, LOW);
+  }
+
+  if (oldMode != newMode && modeIndex(currentMode) >= 0) announceMode(currentMode);
+}
+
+// ================= 串口配置协议 =================
+int parsePairs(const String& body, KvPair* out, int maxPairs) {
+  int n = 0;
+  int start = 0;
+  while (start <= (int)body.length() && n < maxPairs) {
+    int semi = body.indexOf(';', start);
+    String token = (semi < 0) ? body.substring(start) : body.substring(start, semi);
+    token.trim();
+    if (token.length()) {
+      int eq = token.indexOf('=');
+      if (eq > 0) {
+        out[n].key = token.substring(0, eq);
+        out[n].key.trim();
+        out[n].value = token.substring(eq + 1);
+        out[n].value.trim();
+        n++;
+      }
+    }
+    if (semi < 0) break;
+    start = semi + 1;
+  }
+  return n;
+}
+
+const String* pairValue(const KvPair* kv, int n, const char* key) {
+  for (int i = 0; i < n; i++) {
+    if (kv[i].key == key) return &kv[i].value;
+  }
+  return nullptr;
+}
+
+int parseIntArg(const String& args, const char* key) {
+  KvPair kv[8];
+  int n = parsePairs(args, kv, 8);
+  const String* v = pairValue(kv, n, key);
+  if (v) return v->toInt();
+  String t = args;
+  t.trim();
+  return t.toInt();
+}
+
+int modeIndexFromString(const String& s) {
+  if (s == "macro" || s == "0") return 0;
+  if (s == "gamepad" || s == "1") return 1;
+  if (s == "neutral" || s == "2") return 2;
+  return -1;
+}
+
+void cmdMode() {
+  txJson(String("{\"mode\":\"") + modeName(currentMode) + "\"}");
+}
+
+void cmdStatus() {
+  String j;
+  j.reserve(420);
+  j = "{\"mode\":\"";
+  j += modeName(currentMode);
+  j += "\",\"uptime\":";
+  j += String((unsigned long)(millis() / 1000UL));
+  j += ",\"heap\":";
+  j += String((unsigned long)ESP.getFreeHeap());
+  j += ",\"minHeap\":";
+  j += String((unsigned long)ESP.getMinFreeHeap());
+  j += ",\"modeChanges\":";
+  j += String((unsigned long)modeChangeCount);
+  j += ",\"sound\":";
+  j += keySoundEnabled ? "true" : "false";
+  j += ",\"pressed\":[";
+  for (int i = 0; i < 10; i++) {
+    j += btnStates[i].debouncedState ? "1" : "0";
+    if (i < 9) j += ",";
+  }
+  j += "],\"counts\":[";
+  for (int i = 0; i < 10; i++) {
+    j += String((unsigned long)btnClickCounts[i]);
+    if (i < 9) j += ",";
+  }
+  j += "],\"link\":\"usb\",\"version\":\"";
+  j += FW_VERSION;
+  j += "\"}";
+  txJson(j);
+}
+
+void cmdButtons() {
+  String j;
+  j.reserve(260);
+  j = "{\"pressed\":[";
+  for (int i = 0; i < 10; i++) {
+    j += btnStates[i].debouncedState ? "1" : "0";
+    if (i < 9) j += ",";
+  }
+  j += "],\"counts\":[";
+  for (int i = 0; i < 10; i++) {
+    j += String((unsigned long)btnClickCounts[i]);
+    if (i < 9) j += ",";
+  }
+  j += "]}";
+  txJson(j);
+}
+
+void cmdMacro(const String& modeArg) {
+  int idx = modeIndexFromString(modeArg);
+  if (idx < 0) { txErr("bad mode"); return; }
+  static const char* names[3] = {"macro", "gamepad", "neutral"};
+
+  String j;
+  j.reserve(300);
+  if (idx == 0) {
+    j = "{\"btn\":[";
+    for (int i = 0; i < 10; i++) {
+      j += String(btnAction[i]);
+      if (i < 9) j += ",";
+    }
+    j += "],";
+  } else {
+    j = "{";
+  }
+  j += "\"enc\":";
+  j += String(encActionMode[idx]);
+  j += ",\"encSw\":";
+  j += String(encSwActionMode[idx]);
+  j += ",\"mode\":\"";
+  j += names[idx];
+  j += "\"}";
+  txJson(j);
+}
+
+void cmdAdvanced() {
+  String j;
+  j.reserve(520);
+  j = "{\"flags\":[";
+  for (int i = 0; i < 10; i++) {
+    j += String(btnAdvancedFlags[i]);
+    if (i < 9) j += ",";
+  }
+  j += "],\"double\":[";
+  for (int i = 0; i < 10; i++) {
+    j += String(btnDoubleAction[i]);
+    if (i < 9) j += ",";
+  }
+  j += "],\"long\":[";
+  for (int i = 0; i < 10; i++) {
+    j += String(btnLongAction[i]);
+    if (i < 9) j += ",";
+  }
+  j += "]}";
+  txJson(j);
+}
+
+void cmdMaps() {
+  String j;
+  j.reserve(1000);
+  j = "[";
+  for (int i = 0; i < 10; i++) {
+    j += "{\"idx\":";
+    j += String(i);
+    j += ",\"mods\":";
+    j += String(neutralMap[i].mods);
+    j += ",\"key\":";
+    j += String(neutralMap[i].key);
+    j += ",\"name\":\"";
+    j += jsonEscape(neutralMap[i].name);
+    j += "\"}";
+    if (i < 9) j += ",";
+  }
+  j += "]";
+  txJson(j);
+}
+
+void cmdCustoms() {
+  String j;
+  j.reserve(2800);
+  j = "[";
+  bool first = true;
+  for (int i = 0; i < CUSTOM_MACRO_MAX; i++) {
+    if (!customMacros[i].enabled) continue;
+    if (!first) j += ",";
+    first = false;
+    j += "{\"id\":";
+    j += String(i);
+    j += ",\"action\":";
+    j += String(CUSTOM_ACTION_BASE + i);
+    j += ",\"mods\":";
+    j += String(customMacros[i].mods);
+    j += ",\"key\":";
+    j += String(customMacros[i].key);
+    j += ",\"name\":\"";
+    j += jsonEscape(customMacros[i].name);
+    j += "\"}";
+  }
+  j += "]";
+  txJson(j);
+}
+
+void cmdSound() {
+  txJson(String("{\"enabled\":") + (keySoundEnabled ? "true}" : "false}"));
+}
+
+void cmdInfo() {
+  String j;
+  j.reserve(260);
+  j = "{\"version\":\"";
+  j += FW_VERSION;
+  j += "\",\"build\":\"";
+  j += FW_BUILD;
+  j += "\",\"protocol\":1,\"builtinActions\":";
+  j += String(BUILTIN_ACTION_COUNT);
+  j += ",\"customMax\":";
+  j += String(CUSTOM_MACRO_MAX);
+  j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":false}";
+  txJson(j);
+}
+
+void cmdSave(const String& args) {
+  KvPair kv[16];
+  int n = parsePairs(args, kv, 16);
+  if (!n) { txErr("empty"); return; }
+
+  String mode = "macro";
+  if (const String* v = pairValue(kv, n, "mode")) mode = *v;
+  int idx = modeIndexFromString(mode);
+  if (idx < 0) { txErr("bad mode"); return; }
+
+  int newEnc = encActionMode[idx];
+  int newEncSw = encSwActionMode[idx];
+  int newBtn[10];
+  for (int i = 0; i < 10; i++) newBtn[i] = btnAction[i];
+
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    if (k == "mode") {
+      continue;
+    } else if (k == "enc") {
+      int v = kv[i].value.toInt();
+      if (!validEncAction(v)) { txErr("bad enc"); return; }
+      newEnc = v;
+    } else if (k == "encSw") {
+      int v = kv[i].value.toInt();
+      if (!validAction(v)) { txErr("bad encSw"); return; }
+      newEncSw = v;
+    } else if (k.startsWith("btn")) {
+      int bi = k.substring(3).toInt();
+      int v = kv[i].value.toInt();
+      if (bi < 0 || bi > 9 || !validAction(v)) { txErr("bad btn"); return; }
+      if (idx == 0) newBtn[bi] = v;
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+
+  encActionMode[idx] = newEnc;
+  encSwActionMode[idx] = newEncSw;
+  if (idx == 0) {
+    for (int i = 0; i < 10; i++) btnAction[i] = newBtn[i];
+  }
+  saveCoreConfigNVS();
+  txOk();
+}
+
+void cmdAdvSave(const String& args) {
+  KvPair kv[12];
+  int n = parsePairs(args, kv, 12);
+  if (n <= 0) { txErr("empty"); return; }
+
+  int d[10], l[10], f[10];
+  for (int i = 0; i < 10; i++) {
+    d[i] = btnDoubleAction[i];
+    l[i] = btnLongAction[i];
+    f[i] = btnAdvancedFlags[i];
+  }
+
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    if (k.length() != 2 || k[0] != 'i') { txErr("bad key"); return; }
+    int bidx = k[1] - '0';
+    if (bidx < 0 || bidx > 9) { txErr("bad idx"); return; }
+    int p1 = kv[i].value.indexOf(',');
+    int p2 = (p1 >= 0) ? kv[i].value.indexOf(',', p1 + 1) : -1;
+    if (p1 < 0 || p2 < 0) { txErr("bad value"); return; }
+    int nd = kv[i].value.substring(0, p1).toInt();
+    int nl = kv[i].value.substring(p1 + 1, p2).toInt();
+    int nf = kv[i].value.substring(p2 + 1).toInt();
+    if (!validAction(nd) || !validAction(nl) || nf < 0 || nf > 3) {
+      txErr("bad action");
+      return;
+    }
+    d[bidx] = nd;
+    l[bidx] = nl;
+    f[bidx] = nf;
+  }
+
+  for (int i = 0; i < 10; i++) {
+    btnDoubleAction[i] = d[i];
+    btnLongAction[i] = l[i];
+    btnAdvancedFlags[i] = (uint8_t)f[i];
+  }
+  saveCoreConfigNVS();
+  txOk();
+}
+
+void cmdSetMap(const String& args) {
+  KvPair kv[8];
+  int n = parsePairs(args, kv, 8);
+  const String* pIdx = pairValue(kv, n, "idx");
+  const String* pMods = pairValue(kv, n, "mods");
+  const String* pKey = pairValue(kv, n, "key");
+  if (!pIdx || !pMods || !pKey) { txErr("missing idx/mods/key"); return; }
+
+  int idx = pIdx->toInt();
+  int mods = pMods->toInt();
+  int key = pKey->toInt();
+  if (idx < 0 || idx > 9 || !validMap(mods, key)) { txErr("invalid"); return; }
+
+  neutralMap[idx].mods = (uint8_t)mods;
+  neutralMap[idx].key = (uint8_t)key;
+
+  const String* pName = pairValue(kv, n, "name");
+  if (key == 0) {
+    strlcpy(neutralMap[idx].name, "未映射", sizeof(neutralMap[idx].name));
+  } else if (pName && pName->length()) {
+    strlcpy(neutralMap[idx].name, pName->c_str(), sizeof(neutralMap[idx].name));
+  } else if (neutralMap[idx].name[0] == '\0') {
+    strlcpy(neutralMap[idx].name, "自定义", sizeof(neutralMap[idx].name));
+  }
+
+  saveNeutralConfigNVS();
+  txOk();
+}
+
+void cmdClearMap(const String& args) {
+  int idx = parseIntArg(args, "idx");
+  if (idx < 0 || idx > 9) { txErr("invalid"); return; }
+  neutralMap[idx] = {0, 0, "未映射"};
+  saveNeutralConfigNVS();
+  txOk();
+}
+
+void cmdResetMaps() {
+  for (int i = 0; i < 10; i++) {
+    neutralMap[i] = {0, 0, "未映射"};
+  }
+  saveNeutralConfigNVS();
+  txOk();
+}
+
+void cmdResetCounts() {
+  for (int i = 0; i < 10; i++) btnClickCounts[i] = 0;
+  txOk();
+}
+
+void cmdCustomSave(const String& args) {
+  KvPair kv[8];
+  int n = parsePairs(args, kv, 8);
+  const String* pMods = pairValue(kv, n, "mods");
+  const String* pKey = pairValue(kv, n, "key");
+  const String* pName = pairValue(kv, n, "name");
+  if (!pMods || !pKey || !pName) { txErr("missing"); return; }
+
+  int mods = pMods->toInt();
+  int key = pKey->toInt();
+  String name = *pName;
+  name.trim();
+
+  if (!validMap(mods, key) || key == 0 || name.length() == 0 || name.length() >= 64) {
+    txErr("invalid");
+    return;
+  }
+
+  int idx = -1;
+  if (const String* pId = pairValue(kv, n, "id")) idx = pId->toInt();
+  if (idx < 0 || idx >= CUSTOM_MACRO_MAX) {
+    idx = -1;
+    for (int i = 0; i < CUSTOM_MACRO_MAX; i++) {
+      if (!customMacros[i].enabled) { idx = i; break; }
+    }
+  }
+  if (idx < 0) { txErr("full"); return; }
+
+  customMacros[idx].mods = (uint8_t)mods;
+  customMacros[idx].key = (uint8_t)key;
+  customMacros[idx].enabled = true;
+  strlcpy(customMacros[idx].name, name.c_str(), sizeof(customMacros[idx].name));
+  saveCustomConfigNVS();
+  txOk();
+}
+
+void cmdCustomDel(const String& args) {
+  int idx = parseIntArg(args, "id");
+  if (idx < 0 || idx >= CUSTOM_MACRO_MAX) { txErr("invalid"); return; }
+
+  int action = CUSTOM_ACTION_BASE + idx;
+  bool coreChanged = false;
+
+  for (int i = 0; i < 10; i++) {
+    if (btnAction[i] == action) { btnAction[i] = ACTION_NONE; coreChanged = true; }
+    if (btnDoubleAction[i] == action) { btnDoubleAction[i] = ACTION_NONE; coreChanged = true; }
+    if (btnLongAction[i] == action) { btnLongAction[i] = ACTION_NONE; coreChanged = true; }
+  }
+  for (int i = 0; i < 3; i++) {
+    if (encSwActionMode[i] == action) { encSwActionMode[i] = ACTION_NONE; coreChanged = true; }
+  }
+  if (coreChanged) saveCoreConfigNVS();
+
+  customMacros[idx].mods = 0;
+  customMacros[idx].key = 0;
+  customMacros[idx].enabled = false;
+  customMacros[idx].name[0] = '\0';
+  saveCustomConfigNVS();
+  txOk();
+}
+
+void cmdSetSound(const String& args) {
+  String v = args;
+  v.trim();
+  if (v.startsWith("enabled=")) v = v.substring(8);
+  v.toLowerCase();
+
+  bool on;
+  if (v == "1" || v == "true" || v == "on") on = true;
+  else if (v == "0" || v == "false" || v == "off") on = false;
+  else { txErr("bad value"); return; }
+
+  keySoundEnabled = on;
+  saveCoreConfigNVS();
+  txOk();
+}
+
+void cmdFactory() {
+  prefs.clear();
+
+  for (int i = 0; i < 10; i++) {
+    btnAction[i] = i % BUILTIN_ACTION_COUNT;
+    btnDoubleAction[i] = ACTION_NONE;
+    btnLongAction[i] = ACTION_NONE;
+    btnAdvancedFlags[i] = 0;
+    neutralMap[i] = {0, 0, "未映射"};
+    btnClickCounts[i] = 0;
+  }
+  for (int i = 0; i < 3; i++) {
+    encActionMode[i] = 0;
+    encSwActionMode[i] = ACTION_NONE;
+  }
+  for (int i = 0; i < CUSTOM_MACRO_MAX; i++) {
+    customMacros[i] = {0, 0, false, ""};
+  }
+  keySoundEnabled = true;
+
+  saveCoreConfigNVS();
+  saveNeutralConfigNVS();
+  saveCustomConfigNVS();
+
+  txOk();
+  serialDrain(400);
+  delay(80);
+  ESP.restart();
+}
+
+void handleCommand(const String& raw) {
+  String line = raw;
+  line.trim();
+  if (!line.length()) return;
+
+  // ---------- 兼容原有 Windows 辅助程序 ----------
+  if (line == "PING") { txLine("PONG"); return; }
+  if (line == "GETMODE") {
+    String m;
+    switch (currentMode) {
+      case MODE_MACRO: m = "MACRO"; break;
+      case MODE_GAMEPAD: m = "GAMEPAD"; break;
+      case MODE_NEUTRAL: m = "KEYBOARD"; break;
+      case MODE_ERROR: m = "ERROR"; break;
+      default: m = "NONE"; break;
+    }
+    txLine(String("MODE:") + m);
+    return;
+  }
+
+  // ---------- 读取 ----------
+  if (line == "MODE?") { cmdMode(); return; }
+  if (line == "STATUS?") { cmdStatus(); return; }
+  if (line == "BTN?") { cmdButtons(); return; }
+  if (line == "ADV?") { cmdAdvanced(); return; }
+  if (line == "MAPS?") { cmdMaps(); return; }
+  if (line == "CUSTOMS?") { cmdCustoms(); return; }
+  if (line == "SOUND?") { cmdSound(); return; }
+  if (line == "INFO?") { cmdInfo(); return; }
+  if (line == "HELP?") {
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? CUSTOMS? SOUND? INFO? | SAVE ... | SETMAP ... | CLEARMAP ... | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY");
+    return;
+  }
+  if (line.startsWith("MACRO?")) {
+    String m = line.substring(6);
+    m.trim();
+    cmdMacro(m);
+    return;
+  }
+
+  // ---------- 写入 ----------
+  if (line.startsWith("SAVE ")) { cmdSave(line.substring(5)); return; }
+  if (line.startsWith("ADVSAVE ")) { cmdAdvSave(line.substring(8)); return; }
+  if (line.startsWith("SETMAP ")) { cmdSetMap(line.substring(7)); return; }
+  if (line.startsWith("CLEARMAP ")) { cmdClearMap(line.substring(9)); return; }
+  if (line == "RESETMAPS") { cmdResetMaps(); return; }
+  if (line == "RESETCOUNTS") { cmdResetCounts(); return; }
+  if (line.startsWith("CUSTOMSAVE ")) { cmdCustomSave(line.substring(11)); return; }
+  if (line.startsWith("CUSTOMDEL ")) { cmdCustomDel(line.substring(10)); return; }
+  if (line.startsWith("SOUND ")) { cmdSetSound(line.substring(6)); return; }
+  if (line == "SOUNDTEST") {
+    beepKey();
+    txEvent("SOUND:TEST");
+    txOk();
+    return;
+  }
+  if (line == "FACTORY") { cmdFactory(); return; }
+
+  txErr("unknown command");
+}
+
+// 逐行读取 USB 串口命令，不阻塞主循环
+void handleSerialInput() {
+  static char rbuf[256];
+  static uint16_t rlen = 0;
+
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      rbuf[rlen] = '\0';
+      if (rlen > 0) handleCommand(String(rbuf));
+      rlen = 0;
+      continue;
+    }
+    if (rlen < sizeof(rbuf) - 1) {
+      rbuf[rlen++] = c;
+    } else {
+      rlen = 0;
+      txErr("line too long");
+    }
+  }
+}
+
+// ================= 输入扫描 =================
+void triggerMacroSingle(int idx) {
+  if (idx < 0 || idx >= 10) return;
+  executeAction(btnAction[idx]);
+}
+
+void handleAdvancedButtonPress(int idx, uint32_t now) {
+  AdvancedButtonState& s = advBtnStates[idx];
+  s.pressed = true;
+  s.pressTime = now;
+  s.longTriggered = false;
+
+  // 未启用双击/长按时，完全保持原始即时响应（按下立即执行）。
+  if (!advancedDoubleEnabled(idx) && !advancedLongEnabled(idx)) {
+    triggerMacroSingle(idx);
+    return;
+  }
+}
+
+void handleAdvancedButtonRelease(int idx, uint32_t now) {
+  AdvancedButtonState& s = advBtnStates[idx];
+  if (!s.pressed) return;
+  s.pressed = false;
+
+  if (!advancedDoubleEnabled(idx) && !advancedLongEnabled(idx)) {
+    return;
+  }
+
+  if (s.longTriggered) {
+    s.clickCount = 0;
+    s.waitingDouble = false;
+    return;
+  }
+
+  if (advancedDoubleEnabled(idx)) {
+    if (s.clickCount == 1 && (uint32_t)(now - s.lastReleaseTime) <= DOUBLE_CLICK_WINDOW_MS) {
+      executeAction(btnDoubleAction[idx]);
+      s.clickCount = 0;
+      s.waitingDouble = false;
+    } else {
+      s.clickCount = 1;
+      s.lastReleaseTime = now;
+      s.waitingDouble = true;
+    }
+  } else if (advancedLongEnabled(idx)) {
+    triggerMacroSingle(idx);
+  }
+}
+
+void processAdvancedButtonTimers(uint32_t now) {
+  for (int i = 0; i < 10; i++) {
+    AdvancedButtonState& s = advBtnStates[i];
+
+    if (s.pressed && advancedLongEnabled(i) && !s.longTriggered &&
+        (uint32_t)(now - s.pressTime) >= LONG_PRESS_MS) {
+      executeAction(btnLongAction[i]);
+      s.longTriggered = true;
+      s.clickCount = 0;
+      s.waitingDouble = false;
+      beepKey();
+    }
+
+    if (!s.pressed && s.waitingDouble &&
+        (uint32_t)(now - s.lastReleaseTime) > DOUBLE_CLICK_WINDOW_MS) {
+      triggerMacroSingle(i);
+      s.clickCount = 0;
+      s.waitingDouble = false;
+    }
+  }
+}
+
+void dispatchButtonActionOnce(int idx, uint32_t now) {
+  if (idx < 0 || idx >= 10) return;
+
+  ButtonState& state = btnStates[idx];
+
+  if (state.dispatchedGeneration == state.pressGeneration) return;
+
+  if (state.lastEventTime != 0 &&
+      (uint32_t)(now - state.lastEventTime) < ACTION_DUP_GUARD_MS) {
+    return;
+  }
+
+  state.dispatchedGeneration = state.pressGeneration;
+  state.lastEventTime = now;
+  btnClickCounts[idx]++;
+  beepKey();
+
+  if (currentMode == MODE_GAMEPAD) return;
+
+  if (currentMode == MODE_MACRO) {
+    handleAdvancedButtonPress(idx, now);
+  } else if (currentMode == MODE_NEUTRAL) {
+    executeNeutral(idx);
+  }
+
+  txEventf("BTN_ACTION K%d GEN=%lu MODE=%d",
+           idx + 1,
+           (unsigned long)state.pressGeneration,
+           (int)currentMode);
+}
+
+void scanButton(int idx, uint32_t now) {
+  if (idx < 0 || idx >= 10) return;
+
+  ButtonState& state = btnStates[idx];
+  const bool raw = (digitalRead(BTN_PINS[idx]) == LOW);
+
+  if (raw != state.candidateState) {
+    state.candidateState = raw;
+    state.candidateSince = now;
+    state.stableSamples = 1;
+    return;
+  }
+
+  if (state.stableSamples < STABLE_SAMPLE_COUNT) {
+    state.stableSamples++;
+  }
+
+  if (state.candidateState == state.debouncedState) {
+    if (!raw && !state.armedForPress &&
+        (uint32_t)(now - state.candidateSince) >= RELEASE_REARM_MS) {
+      state.armedForPress = true;
+    }
+    return;
+  }
+
+  if ((uint32_t)(now - state.candidateSince) < DEBOUNCE_DELAY) return;
+  if (state.stableSamples < STABLE_SAMPLE_COUNT) return;
+
+  state.debouncedState = state.candidateState;
+
+  if (!state.debouncedState) {
+    if ((uint32_t)(now - state.candidateSince) >= RELEASE_REARM_MS) {
+      state.armedForPress = true;
+    }
+
+    if (currentMode == MODE_MACRO) {
+      handleAdvancedButtonRelease(idx, now);
+    }
+    return;
+  }
+
+  if (!state.armedForPress) return;
+
+  state.armedForPress = false;
+  state.pressGeneration++;
+
+  dispatchButtonActionOnce(idx, now);
+}
+
+void scanEncoderSwitch(int mIdx, uint32_t now) {
+  if (mIdx < 0 || mIdx >= 3) return;
+
+  ButtonState& state = encSwState;
+  const bool raw = (digitalRead(ENC_SW_PIN) == LOW);
+
+  if (raw != state.candidateState) {
+    state.candidateState = raw;
+    state.candidateSince = now;
+    state.stableSamples = 1;
+    return;
+  }
+
+  if (state.stableSamples < STABLE_SAMPLE_COUNT) {
+    state.stableSamples++;
+  }
+
+  if (state.candidateState == state.debouncedState) {
+    if (!raw && !state.armedForPress &&
+        (uint32_t)(now - state.candidateSince) >= RELEASE_REARM_MS) {
+      state.armedForPress = true;
+    }
+    return;
+  }
+
+  if ((uint32_t)(now - state.candidateSince) < DEBOUNCE_DELAY) return;
+  if (state.stableSamples < STABLE_SAMPLE_COUNT) return;
+
+  state.debouncedState = state.candidateState;
+
+  if (!state.debouncedState) {
+    if ((uint32_t)(now - state.candidateSince) >= RELEASE_REARM_MS) {
+      state.armedForPress = true;
+    }
+    return;
+  }
+
+  if (!state.armedForPress) return;
+  state.armedForPress = false;
+  state.lastEventTime = now;
+
+  beepKey();
+  executeAction(encSwActionMode[mIdx]);
+}
+
+// ================= Setup =================
+void setup() {
+  Serial.begin(115200);
+  bootTime = millis();
+  delayMicroseconds(500);
+
+  pinMode(MODE_MACRO_PIN, INPUT_PULLUP);
+  pinMode(MODE_GAMEPAD_PIN, INPUT_PULLUP);
+  pinMode(LED_MACRO, OUTPUT);
+  pinMode(LED_GAMEPAD, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  digitalWrite(LED_MACRO, LOW);
+  digitalWrite(LED_GAMEPAD, LOW);
+
+  for (int i = 0; i < 10; i++) {
+    pinMode(BTN_PINS[i], INPUT_PULLUP);
+    bool initial = (digitalRead(BTN_PINS[i]) == LOW);
+    btnStates[i] = {initial, initial, initial, !initial, 0, millis(), 0, 0, 0};
+  }
+
+  pinMode(ENC_CLK_PIN, INPUT_PULLUP);
+  pinMode(ENC_DT_PIN, INPUT_PULLUP);
+  pinMode(ENC_SW_PIN, INPUT_PULLUP);
+  {
+    bool initial = (digitalRead(ENC_SW_PIN) == LOW);
+    encSwState = {initial, initial, initial, !initial, 0, millis(), 0, 0, 0};
+  }
+  setupEncoderInterrupts();
+
+  prefs.begin("macropad", false);
+  loadConfig();
+
+  Keyboard.begin();
+  Consumer.begin();
+  Gamepad.begin();
+  USB.begin();
+
+  updateMode(true);
+
+  Serial.println();
+  Serial.println("====================================");
+  Serial.println("ESP32-S3 MacroPad ready (USB HID)");
+  Serial.printf("Firmware: %s (%s)\n", FW_VERSION, FW_BUILD);
+  Serial.println("WiFi: disabled");
+  Serial.println("Config: USB serial, type HELP? for commands");
+  Serial.println("====================================");
+}
+
+// ================= Loop 主循环 =================
+void loop() {
+  const uint32_t now = millis();
+
+  serialPump();
+  handleSerialInput();
+
+  processAdvancedButtonTimers(now);
+
+  if ((uint32_t)(now - lastModePoll) >= MODE_POLL_INTERVAL) {
+    lastModePoll = now;
+    updateMode();
+  }
+
+  for (int i = 0; i < 10; i++) {
+    scanButton(i, now);
+  }
+
+  if (currentMode == MODE_GAMEPAD) {
+    for (int i = 0; i < 10; i++) {
+      bool pressed = btnStates[i].debouncedState;
+      if (pressed == lastGamepadState[i]) continue;
+
+      if (pressed) Gamepad.pressButton(i);
+      else Gamepad.releaseButton(i);
+
+      lastGamepadState[i] = pressed;
+    }
+  } else {
+    bool anyPressed = false;
+    for (int i = 0; i < 10; i++) {
+      if (lastGamepadState[i]) {
+        anyPressed = true;
+        break;
+      }
+    }
+    if (anyPressed) resetHIDStates();
+  }
+
+  int mIdx = modeIndex(currentMode);
+  if (mIdx >= 0) {
+    processEncoderRotation(now);
+    scanEncoderSwitch(mIdx, now);
+  }
+
+  serialPump();
+}
+
+

@@ -1,0 +1,1362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32-S3 按键配置工具 · USB</title>
+<style>
+:root{
+  --bg:#0f1117; --card:#181c24; --card2:#11141c; --line:#262c38; --line2:#2d3545;
+  --text:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
+  --blue:#3b82f6; --green:#10b981; --purple:#8b5cf6; --red:#ef4444; --amber:#f59e0b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.5;padding:16px 16px 40px;touch-action:manipulation}
+h1{font-size:19px;font-weight:700}
+h2{font-size:15px;font-weight:600;color:#f8fafc}
+button,select,input{font-family:inherit}
+button{cursor:pointer;border:none;border-radius:10px;font-size:13px;font-weight:600;
+  padding:10px 16px;min-height:40px;transition:.15s;white-space:nowrap}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:hover:not(:disabled){filter:brightness(1.12)}
+.btn-primary{background:var(--blue);color:#fff}
+.btn-green{background:#059669;color:#fff}
+.btn-red{background:#dc2626;color:#fff}
+.btn-ghost{background:var(--line2);color:var(--text)}
+.btn-sm{padding:6px 10px;min-height:30px;border-radius:8px;font-size:12px}
+.wrap{max-width:900px;margin:0 auto}
+header{max-width:900px;margin:0 auto 16px;display:flex;align-items:center;justify-content:space-between;
+  gap:14px;flex-wrap:wrap;padding:4px 2px}
+.brand small{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400}
+.conn{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dot{width:11px;height:11px;border-radius:50%;background:#475569;flex-shrink:0}
+.dot.on{background:var(--green);box-shadow:0 0 10px var(--green)}
+#connText{font-size:13px;color:var(--muted);min-width:64px}
+.banner{border-radius:12px;padding:12px 14px;font-size:13px;margin-bottom:14px}
+.banner.warn{background:#2a1f12;border:1px solid #7c5312;color:#fbbf24}
+.banner.info{background:#122033;border:1px solid #1e4976;color:#93c5fd}
+.tabs{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{background:var(--line2);color:var(--muted);flex-shrink:0}
+.tabs button.active{background:var(--blue);color:#fff}
+.tab{display:none}
+.tab.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;
+  margin-bottom:16px;box-shadow:0 8px 24px rgba(0,0,0,.32)}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-bottom:14px;flex-wrap:wrap}
+.hint{font-size:12px;color:var(--muted);font-weight:400}
+.note{font-size:12px;color:var(--dim);margin-top:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.keycard{background:var(--card2);border:1px solid #222834;border-radius:12px;padding:11px 10px}
+.keycard.learning{border-color:var(--purple);box-shadow:0 0 0 1px var(--purple) inset}
+.keycard .num{font-size:11px;color:var(--dim);font-weight:600;margin-bottom:6px;display:flex;
+  justify-content:space-between;align-items:center}
+.keycard .num .cnt{background:#0b0e13;border-radius:9px;padding:1px 7px;color:var(--muted);font-weight:500}
+.keycard .val{font-size:13px;font-weight:600;min-height:34px;display:flex;align-items:center;
+  word-break:break-word}
+.keycard .acts{display:flex;gap:6px;margin-top:8px}
+.keycard .acts button{flex:1;padding:5px 4px;min-height:28px;font-size:12px}
+.keycard select{width:100%;margin-top:2px}
+select,input[type=text]{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line2);
+  background:#202632;color:#f1f5f9;font-size:13px;outline:none}
+select:focus,input[type=text]:focus{border-color:var(--blue)}
+label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
+.mods{display:flex;gap:7px;flex-wrap:wrap}
+.mod{background:#202632;color:#cbd5e1;border:1px solid var(--line2);padding:8px 13px;
+  min-height:34px;border-radius:8px;font-size:12px}
+.mod.on{background:var(--blue);border-color:#60a5fa;color:#fff}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row .grow{flex:1;min-width:180px}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.btnrow button{flex:1;min-width:130px}
+.learnbar{display:none;margin-top:14px;padding:13px;border:1px dashed var(--purple);
+  border-radius:11px;background:#221a35;color:#c4b5fd;font-size:13px;text-align:center}
+.learnbar.show{display:block}
+.adv-head,.adv-row{display:grid;grid-template-columns:52px 1fr 1fr 88px;gap:8px;align-items:center}
+.adv-head{font-size:11px;color:var(--dim);padding:0 4px 8px}
+.adv-row{background:var(--card2);border:1px solid #222834;border-radius:10px;padding:8px 6px;margin-bottom:7px}
+.adv-row select{margin:0;padding:7px 8px;font-size:12px}
+.adv-check{display:flex;gap:10px;justify-content:center;font-size:11px;color:var(--muted)}
+.adv-check label{display:flex;flex-direction:column;align-items:center;gap:3px}
+.adv-check input{width:17px;height:17px}
+.list{display:grid;gap:8px}
+.item{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card2);
+  border:1px solid #222834;border-radius:10px;padding:10px 12px}
+.item .t{font-size:13px;font-weight:600;word-break:break-word}
+.item .s{font-size:11px;color:var(--muted);margin-top:2px}
+.item .ops{display:flex;gap:6px;flex-shrink:0}
+.status-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.status-grid>div{background:var(--card2);border:1px solid #222834;border-radius:10px;padding:10px}
+.status-grid span{display:block;font-size:11px;color:var(--dim)}
+.status-grid b{display:block;margin-top:3px;font-size:13px;color:#e2e8f0;word-break:break-all}
+.switch{display:flex;align-items:center;gap:9px;font-size:13px;color:#cbd5e1;cursor:pointer}
+.switch input{width:20px;height:20px}
+.toast{position:fixed;right:18px;top:18px;z-index:9999;background:#202632;border:1px solid #334155;
+  color:#f8fafc;padding:12px 16px;border-radius:11px;box-shadow:0 12px 30px rgba(0,0,0,.4);
+  opacity:0;transform:translateY(-8px);pointer-events:none;transition:.2s;font-size:13px;max-width:min(360px,90vw)}
+.toast.show{opacity:1;transform:translateY(0)}
+.toast.err{border-color:#7f1d1d;background:#2a1215}
+.divider{height:1px;background:var(--line2);margin:16px 0}
+@media(max-width:620px){
+  body{padding:12px 10px 30px}
+  .card{padding:14px}
+  .status-grid{grid-template-columns:repeat(2,1fr)}
+  .adv-head,.adv-row{grid-template-columns:40px 1fr 1fr 62px}
+  .adv-head{font-size:10px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(135px,1fr))}
+}
+</style>
+</head>
+<body>
+<div class="toast" id="toast"></div>
+
+<header>
+  <div class="brand">
+    <h1>ESP32-S3 按键配置工具</h1>
+    <small>无需 WiFi · 用 USB 数据线直接配置</small>
+  </div>
+  <div class="conn">
+    <span class="dot" id="dot"></span>
+    <span id="connText">未连接</span>
+    <button class="btn-primary" id="btnConnect">连接设备</button>
+    <button class="btn-ghost" id="btnDisconnect" disabled>断开</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="banner warn" id="browserWarn" hidden>
+    当前浏览器不支持 Web Serial。请使用 <b>Chrome</b> 或 <b>Edge</b> 打开本页面（Firefox / Safari 不支持）。
+  </div>
+  <div class="banner info" id="busyWarn" hidden>
+    提示：如果连接失败，请先关闭 Windows 辅助程序、Arduino 串口监视器或其他占用串口的软件。
+  </div>
+
+  <nav class="tabs">
+    <button data-tab="macro" class="active">宏按键</button>
+    <button data-tab="neutral">键盘映射</button>
+    <button data-tab="custom">自定义快捷键</button>
+    <button data-tab="advanced">高级触发</button>
+    <button data-tab="sound">声音</button>
+    <button data-tab="device">设备 / 备份</button>
+  </nav>
+
+  <!-- ================= 宏按键 ================= -->
+  <section class="tab active" id="tab-macro">
+    <div class="card">
+      <div class="card-head">
+        <h2>宏按键功能分配</h2>
+        <span class="hint">每个实体按键对应一个功能</span>
+      </div>
+      <div class="grid" id="macroGrid"></div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveMacro">保存到设备</button>
+        <button class="btn-ghost" id="btnReloadMacro">重新读取</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>本模式 · 编码器</h2></div>
+      <label class="field">旋转编码器（旋转）</label>
+      <select id="macroEnc"></select>
+      <label class="field">旋转编码器（按下）</label>
+      <select id="macroEncSw"></select>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveMacroEnc">保存编码器设置</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>手柄模式 · 编码器</h2></div>
+      <label class="field">旋转编码器（旋转）</label>
+      <select id="gamepadEnc"></select>
+      <label class="field">旋转编码器（按下）</label>
+      <select id="gamepadEncSw"></select>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveGamepadEnc">保存编码器设置</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 键盘映射 ================= -->
+  <section class="tab" id="tab-neutral">
+    <div class="card">
+      <div class="card-head">
+        <h2>键盘映射（NEUTRAL 模式）</h2>
+        <span class="hint">点“学习”后直接按电脑键盘即可</span>
+      </div>
+      <div class="grid" id="mapGrid"></div>
+      <div class="learnbar" id="learnBar">
+        <span id="learnText">请按下电脑键盘上的按键…</span>
+        <button class="btn-ghost btn-sm" id="btnCancelLearn" style="margin-left:10px">取消</button>
+      </div>
+      <div class="btnrow">
+        <button class="btn-ghost" id="btnResetMaps">重置全部映射</button>
+        <button class="btn-ghost" id="btnResetCounts">按键计数清零</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>手动设置某个按键</h2></div>
+      <div class="row">
+        <div class="grow">
+          <label class="field">映射到哪个实体按键</label>
+          <select id="manualIdx"></select>
+        </div>
+        <div class="grow">
+          <label class="field">名称（可留空自动生成）</label>
+          <input type="text" id="manualName" maxlength="40" placeholder="例如：截图">
+        </div>
+      </div>
+      <label class="field">修饰键</label>
+      <div class="mods" id="manualMods">
+        <button class="mod" data-mod="1">Ctrl</button>
+        <button class="mod" data-mod="2">Shift</button>
+        <button class="mod" data-mod="4">Alt</button>
+        <button class="mod" data-mod="8">Win</button>
+      </div>
+      <label class="field">按键</label>
+      <select id="manualKey"></select>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveManual">保存到该按键</button>
+        <button class="btn-ghost" id="btnClearManual">清除该按键</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>本模式 · 编码器</h2></div>
+      <label class="field">旋转编码器（旋转）</label>
+      <select id="neutralEnc"></select>
+      <label class="field">旋转编码器（按下）</label>
+      <select id="neutralEncSw"></select>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveNeutralEnc">保存编码器设置</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 自定义快捷键 ================= -->
+  <section class="tab" id="tab-custom">
+    <div class="card">
+      <div class="card-head">
+        <h2>新建 / 编辑自定义快捷键</h2>
+        <span class="hint" id="customEditing">新建</span>
+      </div>
+      <label class="field">功能名称</label>
+      <input type="text" id="customName" maxlength="40" placeholder="例如：打开浏览器">
+      <label class="field">修饰键</label>
+      <div class="mods" id="customMods">
+        <button class="mod" data-mod="1">Ctrl</button>
+        <button class="mod" data-mod="2">Shift</button>
+        <button class="mod" data-mod="4">Alt</button>
+        <button class="mod" data-mod="8">Win</button>
+      </div>
+      <label class="field">最后一个按键</label>
+      <select id="customKey"></select>
+      <div class="note" id="customPreview">当前组合：未选择</div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveCustom">保存为快捷键功能</button>
+        <button class="btn-ghost" id="btnClearCustom">清空表单</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>已保存的自定义功能</h2>
+        <span class="hint">保存后可在“宏按键 / 高级触发”里选择</span>
+      </div>
+      <div class="list" id="customList"></div>
+    </div>
+  </section>
+
+  <!-- ================= 高级触发 ================= -->
+  <section class="tab" id="tab-advanced">
+    <div class="card">
+      <div class="card-head">
+        <h2>双击 / 长按触发</h2>
+        <span class="hint">不勾选时保持“按下立即执行”</span>
+      </div>
+      <div class="adv-head">
+        <span>按键</span><span>双击动作</span><span>长按动作</span><span>启用</span>
+      </div>
+      <div id="advGrid"></div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnSaveAdv">保存高级触发配置</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 声音 ================= -->
+  <section class="tab" id="tab-sound">
+    <div class="card">
+      <div class="card-head"><h2>声音反馈</h2></div>
+      <label class="switch">
+        <input type="checkbox" id="soundEnabled">
+        按键时蜂鸣器响一声
+      </label>
+      <div class="note">修改后立即保存到设备；三个模式都生效。</div>
+      <div class="btnrow">
+        <button class="btn-ghost" id="btnTestSound">测试蜂鸣器</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 设备 / 备份 ================= -->
+  <section class="tab" id="tab-device">
+    <div class="card">
+      <div class="card-head">
+        <h2>设备状态</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshStatus">刷新</button>
+      </div>
+      <div class="status-grid">
+        <div><span>当前模式</span><b id="stMode">--</b></div>
+        <div><span>运行时间</span><b id="stUptime">--</b></div>
+        <div><span>固件版本</span><b id="stVersion">--</b></div>
+        <div><span>可用内存</span><b id="stHeap">--</b></div>
+        <div><span>最低内存</span><b id="stMinHeap">--</b></div>
+        <div><span>模式切换次数</span><b id="stChanges">--</b></div>
+      </div>
+      <div class="note" id="stPressed">按下状态：--</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>备份与恢复</h2></div>
+      <div class="note" style="margin-bottom:12px">
+        导出会把当前按键、映射、自定义功能、高级触发和声音设置保存成一个 JSON 文件；
+        以后换设备或刷固件后可一键导入。
+      </div>
+      <div class="row">
+        <button class="btn-ghost grow" id="btnExport">导出配置到文件</button>
+        <button class="btn-ghost grow" id="btnImport">从文件导入配置</button>
+        <input type="file" id="fileImport" accept=".json,application/json" hidden>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>恢复出厂设置</h2></div>
+      <div class="note" style="margin-bottom:12px">
+        清除设备内的按键、编码器、映射、自定义功能和声音设置，并自动重启。
+      </div>
+      <button class="btn-red" id="btnFactory" style="width:100%">恢复出厂配置</button>
+    </div>
+  </section>
+</div>
+
+<script>
+// ===================== 常量 =====================
+const ACTION_NAMES = [
+  '复制 (Ctrl+C)','粘贴 (Ctrl+V)','剪切 (Ctrl+X)','全选 (Ctrl+A)',
+  '音量+','音量-','静音','播放/暂停','下一曲','上一曲',
+  '显示桌面 (Win+D)','任务视图 (Win+Tab)','Alt+Tab','后退','前进',
+  '撤销 (Ctrl+Z)','保存 (Ctrl+S)','无动作'
+];
+const ENC_NAMES = ['系统音量','屏幕亮度','鼠标滚轮','页面缩放','虚拟桌面切换','标签页切换','无动作'];
+
+const SPECIAL = {
+  Enter:0xB0, Escape:0xB1, Backspace:0xB2, Tab:0xB3, Space:0x20,
+  ArrowUp:0xDA, ArrowDown:0xD9, ArrowLeft:0xD8, ArrowRight:0xD7,
+  Insert:0xD1, Delete:0xD4, Home:0xD2, End:0xD5, PageUp:0xD3, PageDown:0xD6,
+  CapsLock:0xC1, F1:0xC2, F2:0xC3, F3:0xC4, F4:0xC5, F5:0xC6,
+  F6:0xC7, F7:0xC8, F8:0xC9, F9:0xCA, F10:0xCB, F11:0xCC, F12:0xCD,
+  PrintScreen:0xCE, ScrollLock:0xCF, Pause:0xD0
+};
+
+const KEY_OPTIONS = (() => {
+  const list = [
+    {value:0xB1,name:'Esc'},{value:0xB0,name:'Enter'},{value:0xB2,name:'Backspace'},
+    {value:0xB3,name:'Tab'},{value:0x20,name:'Space'},
+    {value:0xD1,name:'Insert'},{value:0xD4,name:'Delete'},{value:0xD2,name:'Home'},
+    {value:0xD5,name:'End'},{value:0xD3,name:'Page Up'},{value:0xD6,name:'Page Down'},
+    {value:0xD8,name:'←'},{value:0xD9,name:'↓'},{value:0xDA,name:'↑'},{value:0xD7,name:'→'},
+    {value:0xC1,name:'Caps Lock'},{value:0xC2,name:'F1'},{value:0xC3,name:'F2'},
+    {value:0xC4,name:'F3'},{value:0xC5,name:'F4'},{value:0xC6,name:'F5'},
+    {value:0xC7,name:'F6'},{value:0xC8,name:'F7'},{value:0xC9,name:'F8'},
+    {value:0xCA,name:'F9'},{value:0xCB,name:'F10'},{value:0xCC,name:'F11'},
+    {value:0xCD,name:'F12'},{value:0xCE,name:'Print Screen'},{value:0xCF,name:'Scroll Lock'},
+    {value:0xD0,name:'Pause'}
+  ];
+  for (let c = 65; c <= 90; c++) list.push({value:c + 32, name:String.fromCharCode(c)});
+  for (let c = 48; c <= 57; c++) list.push({value:c, name:String.fromCharCode(c)});
+  [[45,'-'],[61,'='],[91,'['],[93,']'],[92,'\\'],[59,';'],[39,"'"],
+   [44,','],[46,'.'],[47,'/'],[96,'`']].forEach(x => list.push({value:x[0], name:x[1]}));
+  return list;
+})();
+
+// ===================== 状态 =====================
+const state = {
+  connected: false,
+  mode: 'none',
+  version: '',
+  macro: {btn:Array(10).fill(17), enc:0, encSw:17},
+  gamepad: {enc:0, encSw:17},
+  neutral: {enc:0, encSw:17},
+  maps: Array.from({length:10}, () => ({mods:0, key:0, name:'未映射'})),
+  customs: [],
+  adv: {flags:Array(10).fill(0), double:Array(10).fill(17), long:Array(10).fill(17)},
+  sound: true,
+  learnIdx: -1,
+  editingCustomId: -1,
+  counts: Array(10).fill(0),
+  pressed: Array(10).fill(0)
+};
+
+const $ = id => document.getElementById(id);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const delay = ms => new Promise(r => setTimeout(r, ms));
+
+// ===================== 串口通信 =====================
+const serial = {
+  port: null, writer: null, reader: null, buffer: '',
+  pending: null, chain: Promise.resolve(), encoder: new TextEncoder(),
+  keepReading: false, desync: false
+};
+
+async function connect() {
+  if (!('serial' in navigator)) {
+    toast('当前浏览器不支持 Web Serial，请用 Chrome 或 Edge', true);
+    return;
+  }
+  if (serial.port) return;
+
+  $('btnConnect').disabled = true;
+  $('btnConnect').textContent = '正在连接…';
+  try {
+    let port = null;
+    try {
+      const ports = await navigator.serial.getPorts();
+      if (ports.length === 1) port = ports[0];
+    } catch (e) { /* ignore */ }
+
+    if (!port) port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200, bufferSize: 65536 });
+    // 某些 ESP32-S3 原生 USB CDC 需要 DTR=1 才会开始收发数据
+    try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (e) {}
+
+    serial.port = port;
+    serial.writer = port.writable.getWriter();
+    serial.buffer = '';
+    serial.keepReading = true;
+    serial.connected = true;
+    readLoop();
+
+    updateConnUI();
+    await delay(600);
+
+    // 有些板子打开串口时会自动复位一次，这里重试几次握手
+    let pong = false;
+    for (let i = 0; i < 4 && !pong; i++) {
+      try {
+        const r = await send('PING', 1200);
+        if (r === 'PONG') pong = true;
+      } catch (e) {
+        await delay(400);
+      }
+    }
+    if (!pong) throw new Error('设备无响应');
+
+    await refreshAll();
+    toast('设备已连接');
+  } catch (e) {
+    toast('连接失败：' + (e.message || e) + '（请关闭占用串口的辅助程序/串口监视器）', true);
+    try { await disconnect(true); } catch (_) {}
+  } finally {
+    $('btnConnect').disabled = false;
+    $('btnConnect').textContent = '连接设备';
+  }
+}
+
+async function disconnect(silent) {
+  serial.keepReading = false;
+  if (serial.pending) {
+    clearTimeout(serial.pending.timer);
+    serial.pending.reject(new Error('已断开连接'));
+    serial.pending = null;
+  }
+  try { if (serial.reader) await serial.reader.cancel(); } catch (e) {}
+  await delay(60);
+  try { if (serial.writer) serial.writer.releaseLock(); } catch (e) {}
+  try { if (serial.port) await serial.port.close(); } catch (e) {}
+  serial.port = null;
+  serial.writer = null;
+  serial.reader = null;
+  serial.connected = false;
+  updateConnUI();
+  if (!silent) toast('已断开连接');
+}
+
+async function readLoop() {
+  const decoder = new TextDecoder();
+  while (serial.port && serial.port.readable && serial.keepReading) {
+    let reader;
+    try {
+      reader = serial.port.readable.getReader();
+      serial.reader = reader;
+    } catch (e) { break; }
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        serial.buffer += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = serial.buffer.indexOf('\n')) >= 0) {
+          const line = serial.buffer.slice(0, idx).replace(/\r$/, '');
+          serial.buffer = serial.buffer.slice(idx + 1);
+          handleLine(line);
+        }
+        if (serial.buffer.length > 200000) serial.buffer = '';
+      }
+    } catch (e) {
+      // 端口关闭/取消读取
+    } finally {
+      try { reader.releaseLock(); } catch (e) {}
+      serial.reader = null;
+    }
+    if (serial.keepReading) await delay(60);
+  }
+}
+
+function handleLine(line) {
+  if (!line) return;
+
+  if (line.startsWith('JSON:')) {
+    try {
+      finishPending(null, JSON.parse(line.slice(5)));
+    } catch (e) {
+      finishPending(new Error('设备返回的数据格式错误'));
+    }
+    return;
+  }
+  if (line === 'PONG') { finishPending(null, 'PONG'); return; }
+  if (line === 'OK' || line.startsWith('OK:')) { finishPending(null, line); return; }
+  if (line.startsWith('ERR:')) { finishPending(new Error(line.slice(4) || '设备返回错误')); return; }
+
+  // 其余为设备事件日志（SOUND:/BTN_ACTION/BRIGHTNESS:/WHEEL:），忽略即可
+}
+
+function finishPending(err, value) {
+  const p = serial.pending;
+  if (!p) return;
+  serial.pending = null;
+  clearTimeout(p.timer);
+  if (err) p.reject(err);
+  else p.resolve(value);
+}
+
+function send(cmd, timeout = 5000) {
+  const run = async () => {
+    if (serial.desync) {
+      serial.desync = false;
+      await delay(300);
+      serial.buffer = '';
+    }
+    return new Promise((resolve, reject) => {
+      if (!serial.port || !serial.writer) {
+        reject(new Error('设备未连接'));
+        return;
+      }
+      if (serial.pending) {
+        reject(new Error('上一条命令尚未完成'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        serial.pending = null;
+        serial.desync = true;
+        reject(new Error('设备无响应：' + cmd));
+      }, timeout);
+      serial.pending = { resolve, reject, timer, cmd };
+      serial.writer.write(serial.encoder.encode(cmd + '\n')).catch(err => {
+        if (serial.pending) {
+          clearTimeout(serial.pending.timer);
+          serial.pending = null;
+        }
+        reject(err);
+      });
+    });
+  };
+  const p = serial.chain.then(run, run);
+  serial.chain = p.catch(() => {});
+  return p;
+}
+
+function updateConnUI() {
+  const on = !!serial.port;
+  $('dot').classList.toggle('on', on);
+  $('connText').textContent = on ? '已连接 USB' : '未连接';
+  $('btnDisconnect').disabled = !on;
+  $('btnConnect').disabled = on;
+}
+
+// ===================== 小工具 =====================
+function toast(msg, isErr) {
+  const el = $('toast');
+  el.textContent = (isErr ? '✕ ' : '✓ ') + msg;
+  el.classList.toggle('err', !!isErr);
+  el.classList.add('show');
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function byteLen(s) {
+  return new TextEncoder().encode(s).length;
+}
+
+function sanitizeName(s) {
+  return String(s || '').replace(/[;=]/g, ' ').trim();
+}
+
+function comboLabel(mods, key) {
+  const parts = [];
+  if (mods & 1) parts.push('Ctrl');
+  if (mods & 2) parts.push('Shift');
+  if (mods & 4) parts.push('Alt');
+  if (mods & 8) parts.push('Win');
+  const item = KEY_OPTIONS.find(k => k.value === key);
+  if (item) parts.push(item.name);
+  else if (key >= 32 && key <= 126) parts.push(String.fromCharCode(key).toUpperCase());
+  else parts.push('Key ' + key);
+  return parts.join('+');
+}
+
+function setOptions(select, items, selected) {
+  select.innerHTML = '';
+  items.forEach(it => {
+    const o = document.createElement('option');
+    o.value = it.value;
+    o.textContent = it.label;
+    if (String(it.value) === String(selected)) o.selected = true;
+    select.appendChild(o);
+  });
+}
+
+function actionItems() {
+  const items = ACTION_NAMES.map((name, i) => ({ value: i, label: name }));
+  state.customs.forEach(m => {
+    items.push({ value: m.action, label: '自定义 · ' + m.name + ' (' + comboLabel(m.mods, m.key) + ')' });
+  });
+  return items;
+}
+
+function encItems() {
+  return ENC_NAMES.map((name, i) => ({ value: i, label: name }));
+}
+
+function keyItems() {
+  return KEY_OPTIONS.map(k => ({ value: k.value, label: k.name }));
+}
+
+function fillMods(container, mods) {
+  $$('.mod', container).forEach(b => {
+    b.classList.toggle('on', !!(mods & Number(b.dataset.mod)));
+  });
+}
+
+function getMods(container) {
+  let mods = 0;
+  $$('.mod.on', container).forEach(b => { mods |= Number(b.dataset.mod); });
+  return mods;
+}
+
+function download(filename, text) {
+  const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ===================== 渲染 =====================
+function renderMacro() {
+  const g = $('macroGrid');
+  g.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const card = document.createElement('div');
+    card.className = 'keycard';
+    const num = document.createElement('div');
+    num.className = 'num';
+    num.textContent = '按键 ' + (i + 1);
+    const sel = document.createElement('select');
+    setOptions(sel, actionItems(), state.macro.btn[i]);
+    sel.onchange = () => { state.macro.btn[i] = Number(sel.value); };
+    card.append(num, sel);
+    g.appendChild(card);
+  }
+  setOptions($('macroEnc'), encItems(), state.macro.enc);
+  setOptions($('macroEncSw'), actionItems(), state.macro.encSw);
+  setOptions($('gamepadEnc'), encItems(), state.gamepad.enc);
+  setOptions($('gamepadEncSw'), actionItems(), state.gamepad.encSw);
+
+  $('macroEnc').onchange = () => { state.macro.enc = Number($('macroEnc').value); };
+  $('macroEncSw').onchange = () => { state.macro.encSw = Number($('macroEncSw').value); };
+  $('gamepadEnc').onchange = () => { state.gamepad.enc = Number($('gamepadEnc').value); };
+  $('gamepadEncSw').onchange = () => { state.gamepad.encSw = Number($('gamepadEncSw').value); };
+}
+
+function renderNeutral() {
+  const g = $('mapGrid');
+  g.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const m = state.maps[i];
+    const card = document.createElement('div');
+    card.className = 'keycard' + (state.learnIdx === i ? ' learning' : '');
+
+    const num = document.createElement('div');
+    num.className = 'num';
+    const label = document.createElement('span');
+    label.textContent = '按键 ' + (i + 1);
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.id = 'cnt' + i;
+    cnt.textContent = state.counts[i] || 0;
+    num.append(label, cnt);
+
+    const val = document.createElement('div');
+    val.className = 'val';
+    val.textContent = m.key ? (m.name || comboLabel(m.mods, m.key)) : '未映射';
+
+    const acts = document.createElement('div');
+    acts.className = 'acts';
+    const lb = document.createElement('button');
+    lb.className = 'btn-primary btn-sm';
+    lb.textContent = state.learnIdx === i ? '监听中…' : '学习';
+    lb.onclick = () => startLearn(i);
+    const cb = document.createElement('button');
+    cb.className = 'btn-ghost btn-sm';
+    cb.textContent = '清除';
+    cb.onclick = () => clearMap(i);
+    acts.append(lb, cb);
+
+    card.append(num, val, acts);
+    g.appendChild(card);
+  }
+
+  setOptions($('neutralEnc'), encItems(), state.neutral.enc);
+  setOptions($('neutralEncSw'), actionItems(), state.neutral.encSw);
+
+  $('neutralEnc').onchange = () => { state.neutral.enc = Number($('neutralEnc').value); };
+  $('neutralEncSw').onchange = () => { state.neutral.encSw = Number($('neutralEncSw').value); };
+}
+
+function renderManualEditor() {
+  const sel = $('manualIdx');
+  const current = Number(sel.value || 0);
+  setOptions(sel, Array.from({length:10}, (_, i) => ({ value:i, label:'按键 ' + (i + 1) })), current);
+  const m = state.maps[current] || {mods:0, key:0, name:''};
+  fillMods($('manualMods'), m.mods);
+  setOptions($('manualKey'), keyItems(), m.key);
+  $('manualName').value = m.key ? (m.name || '') : '';
+}
+
+function renderCustomList() {
+  const box = $('customList');
+  box.innerHTML = '';
+  if (!state.customs.length) {
+    box.innerHTML = '<div class="hint" style="padding:6px 2px">还没有自定义快捷键功能。</div>';
+    return;
+  }
+  state.customs.forEach(m => {
+    const item = document.createElement('div');
+    item.className = 'item';
+
+    const info = document.createElement('div');
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = m.name;
+    const s = document.createElement('div');
+    s.className = 's';
+    s.textContent = comboLabel(m.mods, m.key);
+    info.append(t, s);
+
+    const ops = document.createElement('div');
+    ops.className = 'ops';
+    const edit = document.createElement('button');
+    edit.className = 'btn-ghost btn-sm';
+    edit.textContent = '编辑';
+    edit.onclick = () => editCustom(m.id);
+    const del = document.createElement('button');
+    del.className = 'btn-red btn-sm';
+    del.textContent = '删除';
+    del.onclick = () => deleteCustom(m.id);
+    ops.append(edit, del);
+
+    item.append(info, ops);
+    box.appendChild(item);
+  });
+}
+
+function renderAdvanced() {
+  const g = $('advGrid');
+  g.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const row = document.createElement('div');
+    row.className = 'adv-row';
+
+    const n = document.createElement('div');
+    n.textContent = 'K' + (i + 1);
+    n.style.fontWeight = '600';
+
+    const d = document.createElement('select');
+    setOptions(d, actionItems(), state.adv.double[i]);
+    d.onchange = () => { state.adv.double[i] = Number(d.value); };
+
+    const l = document.createElement('select');
+    setOptions(l, actionItems(), state.adv.long[i]);
+    l.onchange = () => { state.adv.long[i] = Number(l.value); };
+
+    const wrap = document.createElement('div');
+    wrap.className = 'adv-check';
+    const makeCheck = (bit, text) => {
+      const lab = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!(state.adv.flags[i] & bit);
+      cb.onchange = () => {
+        state.adv.flags[i] = cb.checked
+          ? (state.adv.flags[i] | bit)
+          : (state.adv.flags[i] & ~bit);
+      };
+      lab.append(cb, document.createTextNode(text));
+      return lab;
+    };
+    wrap.append(makeCheck(1, '双击'), makeCheck(2, '长按'));
+
+    row.append(n, d, l, wrap);
+    g.appendChild(row);
+  }
+}
+
+function renderSound() {
+  $('soundEnabled').checked = !!state.sound;
+}
+
+function formatUptime(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return (h ? h + 'h ' : '') + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
+}
+
+function renderStatus(st) {
+  if (!st) return;
+  state.mode = st.mode || state.mode;
+  state.version = st.version || state.version;
+  $('stMode').textContent = ({macro:'宏按键', gamepad:'手柄', neutral:'键盘映射', error:'模式冲突', none:'未知'})[st.mode] || st.mode;
+  $('stUptime').textContent = formatUptime(st.uptime);
+  $('stVersion').textContent = st.version || '--';
+  $('stHeap').textContent = Math.round((st.heap || 0) / 1024) + ' KB';
+  $('stMinHeap').textContent = Math.round((st.minHeap || 0) / 1024) + ' KB';
+  $('stChanges').textContent = st.modeChanges || 0;
+  if (Array.isArray(st.pressed)) {
+    state.pressed = st.pressed;
+    const names = st.pressed.map((v, i) => v ? 'K' + (i + 1) : null).filter(Boolean);
+    $('stPressed').textContent = '按下状态：' + (names.length ? names.join(' ') : '无');
+  }
+  if (Array.isArray(st.counts)) {
+    state.counts = st.counts;
+    for (let i = 0; i < 10; i++) {
+      const el = $('cnt' + i);
+      if (el) el.textContent = state.counts[i] || 0;
+    }
+  }
+}
+
+// ===================== 读取全部配置 =====================
+function renderAll() {
+  renderMacro();
+  renderNeutral();
+  renderManualEditor();
+  renderCustomList();
+  renderAdvanced();
+  renderSound();
+}
+
+async function refreshAll() {
+  if (!serial.port) return;
+  try {
+    const info = await send('INFO?');
+    state.version = info.version || '';
+
+    renderStatus(await send('STATUS?'));
+
+    const macro = await send('MACRO?macro');
+    if (macro.btn) state.macro.btn = macro.btn;
+    state.macro.enc = macro.enc;
+    state.macro.encSw = macro.encSw;
+
+    const gamepad = await send('MACRO?gamepad');
+    state.gamepad.enc = gamepad.enc;
+    state.gamepad.encSw = gamepad.encSw;
+
+    const neutral = await send('MACRO?neutral');
+    state.neutral.enc = neutral.enc;
+    state.neutral.encSw = neutral.encSw;
+
+    const maps = await send('MAPS?');
+    if (Array.isArray(maps)) state.maps = maps;
+
+    const customs = await send('CUSTOMS?');
+    if (Array.isArray(customs)) state.customs = customs;
+
+    const adv = await send('ADV?');
+    if (adv && adv.flags) state.adv = adv;
+
+    const sound = await send('SOUND?');
+    state.sound = !!sound.enabled;
+
+    renderAll();
+  } catch (e) {
+    toast('读取配置失败：' + e.message, true);
+  }
+}
+
+async function reloadAfterCustomChange() {
+  try {
+    const customs = await send('CUSTOMS?');
+    if (Array.isArray(customs)) state.customs = customs;
+
+    const macro = await send('MACRO?macro');
+    if (macro.btn) state.macro.btn = macro.btn;
+    state.macro.enc = macro.enc;
+    state.macro.encSw = macro.encSw;
+
+    const adv = await send('ADV?');
+    if (adv && adv.flags) state.adv = adv;
+
+    renderMacro();
+    renderCustomList();
+    renderAdvanced();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function runCmd(cmd, okMsg) {
+  try {
+    await send(cmd);
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch (e) {
+    toast(e.message, true);
+    return false;
+  }
+}
+
+function clampName(s) {
+  s = sanitizeName(s);
+  while (byteLen(s) > 60) s = s.slice(0, -1);
+  return s;
+}
+
+// ===================== 保存：宏 / 编码器 =====================
+async function saveMacro() {
+  let cmd = 'SAVE mode=macro';
+  for (let i = 0; i < 10; i++) cmd += ';btn' + i + '=' + state.macro.btn[i];
+  cmd += ';enc=' + $('macroEnc').value;
+  cmd += ';encSw=' + $('macroEncSw').value;
+  if (await runCmd(cmd, '宏按键配置已保存')) {
+    state.macro.enc = Number($('macroEnc').value);
+    state.macro.encSw = Number($('macroEncSw').value);
+  }
+}
+
+async function saveEncMode(mode, encId, swId) {
+  const enc = Number($(encId).value);
+  const sw = Number($(swId).value);
+  if (await runCmd('SAVE mode=' + mode + ';enc=' + enc + ';encSw=' + sw, '编码器设置已保存')) {
+    state[mode].enc = enc;
+    state[mode].encSw = sw;
+  }
+}
+
+// ===================== 键盘映射：学习 / 手动 =====================
+function startLearn(idx) {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  state.learnIdx = idx;
+  $('learnBar').classList.add('show');
+  $('learnText').textContent = '正在监听 按键 ' + (idx + 1) + '：请按下电脑键盘上的组合键（Esc 取消）';
+  renderNeutral();
+}
+
+function stopLearn() {
+  state.learnIdx = -1;
+  $('learnBar').classList.remove('show');
+  renderNeutral();
+}
+
+async function clearMap(idx) {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  if (!(await runCmd('CLEARMAP idx=' + idx, '按键 ' + (idx + 1) + ' 已清除'))) return;
+  state.maps[idx] = { idx, mods: 0, key: 0, name: '未映射' };
+  renderNeutral();
+  renderManualEditor();
+}
+
+document.addEventListener('keydown', async (e) => {
+  if (state.learnIdx < 0) return;
+
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    stopLearn();
+    return;
+  }
+  if (e.repeat) return;
+  if (['Control', 'Shift', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+
+  let key = SPECIAL[e.code];
+  if (key === undefined) {
+    if (e.key === 'Enter') key = 0xB0;
+    else if (e.key.length === 1) key = e.key.toLowerCase().charCodeAt(0);
+    else return;
+  }
+
+  e.preventDefault();
+
+  let mods = 0;
+  if (e.ctrlKey) mods |= 1;
+  if (e.shiftKey) mods |= 2;
+  if (e.altKey) mods |= 4;
+  if (e.metaKey) mods |= 8;
+
+  const idx = state.learnIdx;
+  const label = comboLabel(mods, key);
+  const name = clampName(label);
+
+  try {
+    await send('SETMAP idx=' + idx + ';mods=' + mods + ';key=' + key + ';name=' + name);
+    state.maps[idx] = { idx, mods, key, name };
+    stopLearn();
+    renderManualEditor();
+    toast('按键 ' + (idx + 1) + ' 已设为 ' + label);
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+async function saveManual() {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  const idx = Number($('manualIdx').value);
+  const mods = getMods($('manualMods'));
+  const key = Number($('manualKey').value);
+  let name = clampName($('manualName').value);
+
+  if (!key) {
+    await clearMap(idx);
+    return;
+  }
+  if (!name) name = clampName(comboLabel(mods, key));
+
+  if (await runCmd('SETMAP idx=' + idx + ';mods=' + mods + ';key=' + key + ';name=' + name, '映射已保存')) {
+    state.maps[idx] = { idx, mods, key, name };
+    renderNeutral();
+    renderManualEditor();
+  }
+}
+
+// ===================== 自定义快捷键 =====================
+function customPreview() {
+  const key = Number($('customKey').value);
+  const mods = getMods($('customMods'));
+  $('customPreview').textContent = '当前组合：' + (key ? comboLabel(mods, key) : '未选择');
+}
+
+function clearCustomForm() {
+  state.editingCustomId = -1;
+  $('customName').value = '';
+  fillMods($('customMods'), 0);
+  $('customKey').value = '0';
+  $('customEditing').textContent = '新建';
+  customPreview();
+}
+
+function editCustom(id) {
+  const m = state.customs.find(x => x.id === id);
+  if (!m) return;
+  state.editingCustomId = id;
+  $('customName').value = m.name;
+  fillMods($('customMods'), m.mods);
+  setOptions($('customKey'), [{ value: 0, label: '请选择按键' }].concat(keyItems()), m.key);
+  $('customEditing').textContent = '编辑：' + m.name;
+  customPreview();
+  $('customName').focus();
+}
+
+async function saveCustom() {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  const name = clampName($('customName').value);
+  const key = Number($('customKey').value);
+  const mods = getMods($('customMods'));
+
+  if (!name) { toast('请输入功能名称', true); return; }
+  if (!key) { toast('请选择最后一个按键', true); return; }
+
+  const id = state.editingCustomId;
+  if (await runCmd('CUSTOMSAVE id=' + id + ';mods=' + mods + ';key=' + key + ';name=' + name, '自定义功能已保存')) {
+    clearCustomForm();
+    await reloadAfterCustomChange();
+  }
+}
+
+async function deleteCustom(id) {
+  const m = state.customs.find(x => x.id === id);
+  if (!m) return;
+  if (!confirm('删除“' + m.name + '”？已绑定它的按键会变成“无动作”。')) return;
+  if (await runCmd('CUSTOMDEL id=' + id, '已删除')) {
+    if (state.editingCustomId === id) clearCustomForm();
+    await reloadAfterCustomChange();
+  }
+}
+
+// ===================== 高级触发 =====================
+async function saveAdvanced() {
+  const parts = [];
+  for (let i = 0; i < 10; i++) {
+    parts.push('i' + i + '=' + state.adv.double[i] + ',' + state.adv.long[i] + ',' + state.adv.flags[i]);
+  }
+  await runCmd('ADVSAVE ' + parts.join(';'), '高级触发配置已保存');
+}
+
+// ===================== 声音 =====================
+async function saveSound() {
+  const on = $('soundEnabled').checked;
+  if (!serial.port) {
+    $('soundEnabled').checked = !on;
+    toast('请先连接设备', true);
+    return;
+  }
+  if (await runCmd('SOUND ' + (on ? '1' : '0'), on ? '按键声音已开启' : '按键声音已关闭')) {
+    state.sound = on;
+  } else {
+    $('soundEnabled').checked = !on;
+  }
+}
+
+// ===================== 状态 / 备份 =====================
+async function refreshStatus() {
+  if (!serial.port) return;
+  try {
+    renderStatus(await send('STATUS?'));
+  } catch (e) { /* 静默 */ }
+}
+
+async function exportConfig() {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  try {
+    await refreshAll();
+    const data = {
+      type: 'esp32-macropad-config',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      macro: state.macro,
+      gamepad: state.gamepad,
+      neutral: state.neutral,
+      maps: state.maps,
+      customs: state.customs,
+      adv: state.adv,
+      sound: state.sound
+    };
+    download('macropad-config-' + new Date().toISOString().slice(0, 10) + '.json',
+             JSON.stringify(data, null, 2));
+    toast('配置已导出');
+  } catch (e) {
+    toast('导出失败：' + e.message, true);
+  }
+}
+
+async function importConfig(file) {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || data.type !== 'esp32-macropad-config') {
+      throw new Error('不是本工具导出的配置文件');
+    }
+    if (!confirm('导入会覆盖设备当前的全部按键配置，继续？')) return;
+
+    // 1. 先删除现有自定义功能
+    const current = await send('CUSTOMS?');
+    for (const m of current) await send('CUSTOMDEL id=' + m.id);
+
+    // 2. 写入自定义功能（保留原 id，按键引用才不会错位）
+    for (const m of (data.customs || [])) {
+      const name = clampName(m.name);
+      if (!m.key || !name) continue;
+      await send('CUSTOMSAVE id=' + m.id + ';mods=' + (m.mods || 0) + ';key=' + m.key + ';name=' + name);
+    }
+
+    // 3. 键盘映射
+    for (let i = 0; i < 10; i++) {
+      const m = (data.maps || [])[i];
+      if (!m) continue;
+      const name = clampName(m.name) || '未映射';
+      await send('SETMAP idx=' + i + ';mods=' + (m.mods || 0) + ';key=' + (m.key || 0) + ';name=' + name);
+    }
+
+    // 4. 宏按键
+    if (data.macro) {
+      let cmd = 'SAVE mode=macro';
+      (data.macro.btn || []).forEach((v, i) => { cmd += ';btn' + i + '=' + v; });
+      if (data.macro.enc !== undefined) cmd += ';enc=' + data.macro.enc;
+      if (data.macro.encSw !== undefined) cmd += ';encSw=' + data.macro.encSw;
+      await send(cmd);
+    }
+
+    // 5. 手柄 / 键盘映射模式的编码器
+    for (const mode of ['gamepad', 'neutral']) {
+      const d = data[mode];
+      if (!d) continue;
+      let cmd = 'SAVE mode=' + mode;
+      if (d.enc !== undefined) cmd += ';enc=' + d.enc;
+      if (d.encSw !== undefined) cmd += ';encSw=' + d.encSw;
+      await send(cmd);
+    }
+
+    // 6. 高级触发
+    if (data.adv && Array.isArray(data.adv.double)) {
+      const parts = [];
+      for (let i = 0; i < 10; i++) {
+        parts.push('i' + i + '=' + data.adv.double[i] + ',' + data.adv.long[i] + ',' + (data.adv.flags[i] || 0));
+      }
+      await send('ADVSAVE ' + parts.join(';'));
+    }
+
+    // 7. 声音
+    if (data.sound !== undefined) await send('SOUND ' + (data.sound ? '1' : '0'));
+
+    await refreshAll();
+    toast('配置已导入');
+  } catch (e) {
+    toast('导入失败：' + e.message, true);
+  } finally {
+    $('fileImport').value = '';
+  }
+}
+
+async function factoryReset() {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  if (!confirm('恢复出厂配置会清除所有按键、映射、自定义功能和声音设置，并重启设备。继续？')) return;
+  try {
+    await send('FACTORY');
+    toast('正在恢复出厂配置并重启…');
+    await delay(1600);
+    try { await disconnect(true); } catch (e) {}
+    toast('设备已重启，请重新点击“连接设备”');
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// ===================== 标签页 / 绑定 =====================
+function switchTab(name) {
+  $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
+
+  if (name === 'macro') renderMacro();
+  if (name === 'neutral') renderNeutral();
+  if (name === 'custom') renderCustomList();
+  if (name === 'advanced') renderAdvanced();
+  if (name === 'device') refreshStatus();
+}
+
+function init() {
+  if (!('serial' in navigator)) $('browserWarn').hidden = false;
+
+  setOptions($('customKey'), [{ value: 0, label: '请选择按键' }].concat(keyItems()), 0);
+  setOptions($('manualKey'), [{ value: 0, label: '（未绑定）' }].concat(keyItems()), 0);
+  setOptions($('manualIdx'), Array.from({ length: 10 }, (_, i) => ({ value: i, label: '按键 ' + (i + 1) })), 0);
+
+  $$('.tabs button').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
+
+  $('btnConnect').onclick = connect;
+  $('btnDisconnect').onclick = () => disconnect(false);
+
+  $('btnSaveMacro').onclick = saveMacro;
+  $('btnReloadMacro').onclick = refreshAll;
+  $('btnReloadMacro').textContent = '重新读取';
+  $('btnSaveMacroEnc').onclick = () => saveEncMode('macro', 'macroEnc', 'macroEncSw');
+  $('btnSaveGamepadEnc').onclick = () => saveEncMode('gamepad', 'gamepadEnc', 'gamepadEncSw');
+  $('btnSaveNeutralEnc').onclick = () => saveEncMode('neutral', 'neutralEnc', 'neutralEncSw');
+
+  $('btnCancelLearn').onclick = stopLearn;
+  $('btnResetMaps').onclick = async () => {
+    if (!serial.port) { toast('请先连接设备', true); return; }
+    if (!confirm('重置全部键盘映射？')) return;
+    if (!(await runCmd('RESETMAPS', '全部映射已重置'))) return;
+    state.maps = Array.from({ length: 10 }, (_, i) => ({ idx: i, mods: 0, key: 0, name: '未映射' }));
+    renderNeutral();
+    renderManualEditor();
+  };
+  $('btnResetCounts').onclick = async () => {
+    if (!serial.port) { toast('请先连接设备', true); return; }
+    if (!(await runCmd('RESETCOUNTS', '按键计数已清零'))) return;
+    state.counts.fill(0);
+    renderNeutral();
+  };
+
+  $('manualIdx').onchange = renderManualEditor;
+  $$('.mod', $('manualMods')).forEach(b => {
+    b.onclick = () => { b.classList.toggle('on'); };
+  });
+  $('btnSaveManual').onclick = saveManual;
+  $('btnClearManual').onclick = () => clearMap(Number($('manualIdx').value));
+
+  $$('.mod', $('customMods')).forEach(b => {
+    b.onclick = () => { b.classList.toggle('on'); customPreview(); };
+  });
+  $('customKey').onchange = customPreview;
+  $('btnSaveCustom').onclick = saveCustom;
+  $('btnClearCustom').onclick = clearCustomForm;
+
+  $('btnSaveAdv').onclick = saveAdvanced;
+
+  $('soundEnabled').onchange = saveSound;
+  $('btnTestSound').onclick = async () => {
+    if (!serial.port) { toast('请先连接设备', true); return; }
+    if (await runCmd('SOUNDTEST', '已触发蜂鸣器')) {}
+  };
+
+  $('btnRefreshStatus').onclick = refreshStatus;
+  $('btnExport').onclick = exportConfig;
+  $('btnImport').onclick = () => $('fileImport').click();
+  $('fileImport').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) importConfig(f);
+  };
+  $('btnFactory').onclick = factoryReset;
+
+  renderAll();
+  updateConnUI();
+}
+
+// 定时刷新：键盘映射页轮询按键次数，设备页轮询状态
+setInterval(async () => {
+  if (!serial.port || serial.pending) return;
+  if ($('tab-neutral').classList.contains('active')) {
+    try {
+      const b = await send('BTN?', 2000);
+      state.counts = b.counts || state.counts;
+      state.pressed = b.pressed || state.pressed;
+      for (let i = 0; i < 10; i++) {
+        const el = $('cnt' + i);
+        if (el) el.textContent = state.counts[i] || 0;
+      }
+    } catch (e) { /* 静默 */ }
+  }
+}, 600);
+
+setInterval(async () => {
+  if (!serial.port || serial.pending) return;
+  if ($('tab-device').classList.contains('active')) {
+    refreshStatus();
+  }
+}, 5000);
+
+init();
+
+
+</script>
+</body>
+</html>
