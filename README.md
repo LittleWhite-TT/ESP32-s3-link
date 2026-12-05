@@ -105,7 +105,7 @@ ESP32-s3-link/
 firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ```
 
-安装 **ESP32 by Espressif Systems** 开发板包（本工程在 3.x 上验证），
+安装 **ESP32 by Espressif Systems** 开发板包（本工程使用 3.3.x 构建），
 然后选择开发板 **ESP32S3 Dev Module**，并务必设置：
 
 | 选项 | 必须选择 |
