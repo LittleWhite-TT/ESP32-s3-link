@@ -130,7 +130,7 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     当前浏览器不支持 Web Serial。请使用 <b>Chrome</b> 或 <b>Edge</b> 打开本页面（Firefox / Safari 不支持）。
   </div>
   <div class="banner info" id="busyWarn" hidden>
-    提示：如果连接失败，请先关闭 Windows 辅助程序、Arduino 串口监视器或其他占用串口的软件。
+    连接提示：同一时间只能有一个程序占用串口。若提示“串口占用”，请关闭 Windows 辅助程序、Arduino 串口监视器和其他配置工具标签页；若仍失败，刷新本页（F5）后再连接。
   </div>
 
   <nav class="tabs">
@@ -407,45 +407,204 @@ const delay = ms => new Promise(r => setTimeout(r, ms));
 
 // ===================== 串口通信 =====================
 const serial = {
-  port: null, writer: null, reader: null, buffer: '',
+  port: null, stalePort: null, writer: null, reader: null, buffer: '',
   pending: null, chain: Promise.resolve(), encoder: new TextEncoder(),
-  keepReading: false, desync: false
+  keepReading: false, desync: false,
+  readTask: null, connecting: false, connected: false, onDisconnect: null
 };
+
+// 把底层异常翻译成用户能看懂的提示
+function serialErrorText(e) {
+  const raw = String((e && (e.message || e.name)) || e || '未知错误');
+  const m = raw.toLowerCase();
+  if (m.includes('no port selected') || m.includes('notfounderror')) {
+    return '没有选择串口（请确认数据线已插好，并在弹窗中选择 ESP32 对应的 COM 口）';
+  }
+  if (m.includes('already open') || m.includes('invalidstateerror')) {
+    return '串口仍被上一次连接占用，已尝试自动释放；若仍失败请刷新页面（F5）';
+  }
+  if (m.includes('failed to open') || m.includes('access denied') ||
+      m.includes('busy') || m.includes('resource')) {
+    return '串口无法打开：可能被 Windows 辅助程序、Arduino 串口监视器或其他配置工具标签页占用；也可能是设备已拔出或 COM 口不存在';
+  }
+  if (m.includes('device lost') || m.includes('disconnected') || m.includes('no device')) {
+    return '设备已断开，请重新插好 USB 数据线';
+  }
+  return raw;
+}
+
+function isAlreadyOpenError(e) {
+  const m = String((e && (e.message || e.name)) || e || '').toLowerCase();
+  return m.includes('already open') || m.includes('invalidstateerror');
+}
+
+async function openPort(port) {
+  const opts = { baudRate: 115200, bufferSize: 65536 };
+  try {
+    await port.open(opts);
+    return;
+  } catch (e) {
+    if (!isAlreadyOpenError(e)) throw e;
+  }
+  // 句柄还开着（上一次连接泄漏或另一个标签页占用），先尝试关掉再重开一次
+  try { await port.close(); } catch (_) {}
+  await delay(120);
+  await port.open(opts);
+}
+
+function bindPortEvents(port) {
+  unbindPortEvents();
+  serial.onDisconnect = () => {
+    if (!serial.port) return;
+    serial.connected = false;
+    serial.keepReading = false;
+    updateConnUI();
+    toast('USB 设备已断开，请重新插好后点击“连接设备”', true);
+    releaseSerial().catch(() => {});
+  };
+  try { port.addEventListener('disconnect', serial.onDisconnect); } catch (_) {}
+}
+
+function unbindPortEvents() {
+  const p = serial.port || serial.stalePort;
+  if (p && serial.onDisconnect) {
+    try { p.removeEventListener('disconnect', serial.onDisconnect); } catch (_) {}
+  }
+  serial.onDisconnect = null;
+}
+
+// 完整释放：等读取循环退出、释放读写锁，再关闭端口；失败时保留句柄以便下次重试
+async function releaseSerial() {
+  serial.keepReading = false;
+  unbindPortEvents();
+
+  if (serial.pending) {
+    clearTimeout(serial.pending.timer);
+    serial.pending.reject(new Error('已断开连接'));
+    serial.pending = null;
+  }
+
+  const reader = serial.reader;
+  serial.reader = null;
+  if (reader) {
+    try { await reader.cancel(); } catch (_) {}
+  }
+
+  if (serial.readTask) {
+    const task = serial.readTask;
+    serial.readTask = null;
+    try { await task; } catch (_) {}
+  }
+
+  const writer = serial.writer;
+  serial.writer = null;
+  if (writer) {
+    // 等正在进行的写入结束，避免 releaseLock 抛错
+    try { await Promise.race([writer.ready, delay(1000)]); } catch (_) {}
+    try { writer.releaseLock(); } catch (_) {}
+  }
+
+  const port = serial.port || serial.stalePort;
+  serial.port = null;
+  serial.stalePort = null;
+  if (!port) { serial.buffer = ''; return; }
+
+  try {
+    await port.close();
+  } catch (e) {
+    const m = String((e && (e.message || e.name)) || e || '').toLowerCase();
+    // 端口本来就没开、或设备已经拔掉，都视为已释放
+    const alreadyGone = m.includes('not open') || m.includes('notopenerror') ||
+      m.includes('device lost') || m.includes('no device') || m.includes('disconnected');
+    if (!alreadyGone) {
+      // 关不掉就把句柄留着，下次连接前再试，避免“假释放”后一直提示占用
+      serial.stalePort = port;
+      throw e;
+    }
+  }
+  serial.buffer = '';
+}
+
+// 只自动选择真正的 USB 串口，避免误开主板自带的 COM1
+async function choosePort() {
+  let ports = [];
+  try { ports = await navigator.serial.getPorts(); } catch (e) { /* ignore */ }
+
+  const usbPorts = [];
+  for (const p of ports) {
+    try {
+      const info = await p.getInfo();
+      if (info && (info.usbVendorId || info.usbProductId)) usbPorts.push(p);
+    } catch (e) { /* ignore */ }
+  }
+
+  let port;
+  if (usbPorts.length === 1) port = usbPorts[0];
+  else port = await navigator.serial.requestPort();
+
+  let info = {};
+  try { info = await port.getInfo(); } catch (e) { /* ignore */ }
+  if (!info.usbVendorId && !info.usbProductId) {
+    throw new Error('选中的是电脑自带串口（如 COM1），不是 ESP32 的 USB 串口。设备目前没有出现 USB 串口，请先在 Arduino IDE 中把 USB CDC On Boot 设为 Enabled，并重新烧录 USB配置版固件');
+  }
+  return port;
+}
 
 async function connect() {
   if (!('serial' in navigator)) {
     toast('当前浏览器不支持 Web Serial，请用 Chrome 或 Edge', true);
     return;
   }
-  if (serial.port) return;
+  if (serial.connecting || serial.connected) return;
 
-  $('btnConnect').disabled = true;
-  $('btnConnect').textContent = '正在连接…';
-  try {
-    let port = null;
+  // 上次释放失败的残留句柄，先尝试关掉
+  if (serial.stalePort) {
     try {
-      const ports = await navigator.serial.getPorts();
-      if (ports.length === 1) port = ports[0];
-    } catch (e) { /* ignore */ }
+      const p = serial.stalePort;
+      serial.stalePort = null;
+      await p.close();
+    } catch (e) {
+      toast('上一次的串口没有释放成功，请刷新页面（F5）后再连接', true);
+      updateConnUI();
+      return;
+    }
+  }
+  if (serial.port) {
+    try { await releaseSerial(); }
+    catch (e) {
+      toast('上一次的串口没有释放成功，请刷新页面（F5）后再连接', true);
+      updateConnUI();
+      return;
+    }
+  }
 
-    if (!port) port = await navigator.serial.requestPort();
-    await port.open({ baudRate: 115200, bufferSize: 65536 });
+  serial.connecting = true;
+  $('btnConnect').textContent = '正在连接…';
+  updateConnUI();
+
+  try {
+    const port = await choosePort();
+
+    // 先记下句柄，open 失败时也能在收尾阶段正确释放
+    serial.port = port;
+    await openPort(port);
+    bindPortEvents(port);
+
     // 某些 ESP32-S3 原生 USB CDC 需要 DTR=1 才会开始收发数据
     try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (e) {}
 
-    serial.port = port;
     serial.writer = port.writable.getWriter();
     serial.buffer = '';
     serial.keepReading = true;
-    serial.connected = true;
-    readLoop();
-
+    serial.readTask = readLoop();
     updateConnUI();
     await delay(600);
+    if (!serial.port || !serial.keepReading) throw new Error('连接已取消');
 
     // 有些板子打开串口时会自动复位一次，这里重试几次握手
     let pong = false;
     for (let i = 0; i < 4 && !pong; i++) {
+      if (!serial.port || !serial.keepReading) throw new Error('连接已取消');
       try {
         const r = await send('PING', 1200);
         if (r === 'PONG') pong = true;
@@ -453,67 +612,72 @@ async function connect() {
         await delay(400);
       }
     }
-    if (!pong) throw new Error('设备无响应');
+    if (!pong) {
+      throw new Error('设备无响应：串口已打开，但没有收到 PING 回复。请确认固件已烧录、USB CDC On Boot 已开启，然后按一下复位键');
+    }
 
     await refreshAll();
+    serial.connected = true;
+    updateConnUI();
     toast('设备已连接');
   } catch (e) {
-    toast('连接失败：' + (e.message || e) + '（请关闭占用串口的辅助程序/串口监视器）', true);
-    try { await disconnect(true); } catch (_) {}
+    const msg = serialErrorText(e);
+    let releaseErr = null;
+    try { await releaseSerial(); }
+    catch (re) { releaseErr = re; }
+    if (releaseErr) {
+      toast('连接失败：' + msg + '；串口释放失败（' + serialErrorText(releaseErr) + '），请刷新页面（F5）后重试', true);
+    } else {
+      toast('连接失败：' + msg, true);
+    }
   } finally {
-    $('btnConnect').disabled = false;
+    serial.connecting = false;
     $('btnConnect').textContent = '连接设备';
+    updateConnUI();
   }
 }
 
 async function disconnect(silent) {
-  serial.keepReading = false;
-  if (serial.pending) {
-    clearTimeout(serial.pending.timer);
-    serial.pending.reject(new Error('已断开连接'));
-    serial.pending = null;
-  }
-  try { if (serial.reader) await serial.reader.cancel(); } catch (e) {}
-  await delay(60);
-  try { if (serial.writer) serial.writer.releaseLock(); } catch (e) {}
-  try { if (serial.port) await serial.port.close(); } catch (e) {}
-  serial.port = null;
-  serial.writer = null;
-  serial.reader = null;
   serial.connected = false;
-  updateConnUI();
-  if (!silent) toast('已断开连接');
+  try {
+    await releaseSerial();
+    updateConnUI();
+    if (!silent) toast('已断开连接');
+  } catch (e) {
+    updateConnUI();
+    toast('串口释放失败，请刷新页面（F5）后重试：' + serialErrorText(e), true);
+  }
 }
 
 async function readLoop() {
   const decoder = new TextDecoder();
-  while (serial.port && serial.port.readable && serial.keepReading) {
-    let reader;
-    try {
-      reader = serial.port.readable.getReader();
-      serial.reader = reader;
-    } catch (e) { break; }
+  const port = serial.port;
+  if (!port || !port.readable) return;
 
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        serial.buffer += decoder.decode(value, { stream: true });
-        let idx;
-        while ((idx = serial.buffer.indexOf('\n')) >= 0) {
-          const line = serial.buffer.slice(0, idx).replace(/\r$/, '');
-          serial.buffer = serial.buffer.slice(idx + 1);
-          handleLine(line);
-        }
-        if (serial.buffer.length > 200000) serial.buffer = '';
+  let reader;
+  try {
+    reader = port.readable.getReader();
+    serial.reader = reader;
+  } catch (e) { return; }
+
+  try {
+    while (serial.keepReading) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      serial.buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = serial.buffer.indexOf('\n')) >= 0) {
+        const line = serial.buffer.slice(0, idx).replace(/\r$/, '');
+        serial.buffer = serial.buffer.slice(idx + 1);
+        handleLine(line);
       }
-    } catch (e) {
-      // 端口关闭/取消读取
-    } finally {
-      try { reader.releaseLock(); } catch (e) {}
-      serial.reader = null;
+      if (serial.buffer.length > 200000) serial.buffer = '';
     }
-    if (serial.keepReading) await delay(60);
+  } catch (e) {
+    // 端口关闭/取消读取
+  } finally {
+    try { reader.releaseLock(); } catch (e) {}
+    if (serial.reader === reader) serial.reader = null;
   }
 }
 
@@ -552,8 +716,8 @@ function send(cmd, timeout = 5000) {
       serial.buffer = '';
     }
     return new Promise((resolve, reject) => {
-      if (!serial.port || !serial.writer) {
-        reject(new Error('设备未连接'));
+      if (!serial.port || !serial.writer || !serial.keepReading) {
+        reject(new Error(serial.stalePort ? '串口未释放，请刷新页面（F5）后重试' : '设备未连接'));
         return;
       }
       if (serial.pending) {
@@ -581,11 +745,13 @@ function send(cmd, timeout = 5000) {
 }
 
 function updateConnUI() {
-  const on = !!serial.port;
+  const on = !!serial.connected;
+  const busy = !!serial.connecting;
+  const leftover = !on && !busy && (!!serial.stalePort || !!serial.port);
   $('dot').classList.toggle('on', on);
-  $('connText').textContent = on ? '已连接 USB' : '未连接';
-  $('btnDisconnect').disabled = !on;
-  $('btnConnect').disabled = on;
+  $('connText').textContent = on ? '已连接 USB' : (busy ? '正在连接…' : (leftover ? '串口未释放' : '未连接'));
+  $('btnDisconnect').disabled = !on && !serial.port;
+  $('btnConnect').disabled = on || busy;
 }
 
 // ===================== 小工具 =====================
@@ -595,7 +761,7 @@ function toast(msg, isErr) {
   el.classList.toggle('err', !!isErr);
   el.classList.add('show');
   clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  window.__toastTimer = setTimeout(() => el.classList.remove('show'), isErr ? 6000 : 2600);
 }
 
 function byteLen(s) {
@@ -1272,6 +1438,13 @@ function init() {
 
   $('btnConnect').onclick = connect;
   $('btnDisconnect').onclick = () => disconnect(false);
+
+  // 关闭/刷新页面前尽量释放串口，避免下次打开时提示“已被占用”
+  window.addEventListener('pagehide', () => {
+    serial.keepReading = false;
+    try { if (serial.reader) serial.reader.cancel(); } catch (e) {}
+    try { if (serial.port) serial.port.close(); } catch (e) {}
+  });
 
   $('btnSaveMacro').onclick = saveMacro;
   $('btnReloadMacro').onclick = refreshAll;

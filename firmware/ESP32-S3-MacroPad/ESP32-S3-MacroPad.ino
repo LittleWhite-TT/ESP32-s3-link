@@ -11,9 +11,9 @@
  *   - 完全移除 WiFi / WiFiManager / WebServer / mDNS / DNS 服务器
  *   - 开机不再连 WiFi，启动快、功耗低、不占用无线资源
  *   - 所有设置改为通过 USB 串口（就是插着的那根 USB 线）完成
- *   - PC 端用 Chrome/Edge 打开“PC配置工具/配置工具.html”即可，无需装软件
+ *   - PC 端用 Chrome/Edge 打开“pc-tool/config-tool.html”即可，无需装软件
  *
- * 串口协议：每行一条命令，详见 使用说明.md
+ * 串口协议：每行一条命令，详见 docs/usage.zh-CN.md
  */
 
 #include <Preferences.h>
