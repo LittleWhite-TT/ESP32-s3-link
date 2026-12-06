@@ -64,6 +64,8 @@
 
 - 从官网下载并安装 **Arduino IDE 2.x**：
   <https://www.arduino.cc/en/software>
+- Windows 64 位可直接下载安装包：
+  <https://downloads.arduino.cc/arduino-ide/arduino-ide_latest_Windows_64bit.exe>
 - Windows 安装过程中如果询问是否安装驱动，选择允许。
 - **不需要额外安装“串口调试助手”**。Arduino IDE 自带串口监视器，
   后面的 `PING` 验证就用它。
@@ -93,21 +95,24 @@
 
 #### 3.0.3 安装 USB 转串口驱动（关键）
 
-不同板子需要的驱动不同：
+不同板子需要的驱动不同，**直接点下面的链接下载**：
 
-| 板子类型 | 设备管理器里的名字 | 驱动 |
+| 板子类型 | 设备管理器里的名字 | 驱动下载 |
 | --- | --- | --- |
-| **原生 USB**（ESP32-S3 直连） | `USB 串行设备 (COMx)` | Windows 10/11 通常免驱 |
-| **CH340**（UART 口） | `USB-SERIAL CH340 (COMx)` | WCH CH340 驱动 |
-| **CP2102**（UART 口） | `Silicon Labs CP210x (COMx)` | Silicon Labs CP210x 驱动 |
+| **原生 USB**（ESP32-S3 直连） | `USB 串行设备 (COMx)` | Windows 10/11 免驱，无需下载 |
+| **CH340**（UART 口） | `USB-SERIAL CH340 (COMx)` | [CH341SER.EXE](https://www.wch.cn/downloads/CH341SER_EXE.html) |
+| **CP2102**（UART 口） | `Silicon Labs CP210x (COMx)` | [CP210x Universal Windows Driver.zip](https://www.silabs.com/documents/public/software/CP210x_Universal_Windows_Driver.zip) |
 
 > **原生 USB 板注意：** 烧录前可能只显示 `USB JTAG/serial debug unit`，
 > 甚至没有 `COMx`；烧录本固件并启用 `USB CDC On Boot` 后，
 > 才会出现 `USB 串行设备 (COMx)`。这是正常现象，不一定代表驱动有问题。
 
-- **CH340**：到 WCH 官网搜索并安装 **CH341SER**（CH340/CH341 通用驱动）。
-- **CP2102**：到 Silicon Labs 官网安装
-  **CP210x Universal Windows Driver**。
+- **CH340 驱动（Windows）**：<https://www.wch.cn/downloads/CH341SER_EXE.html>
+  - 打开页面点 **下载**，得到 `CH341SER.EXE`，双击安装即可（CH340 / CH341 通用）。
+  - 英文站备用：<https://www.wch-ic.com/downloads/CH341SER_EXE.html>
+- **CP210x 驱动（Windows）**：<https://www.silabs.com/documents/public/software/CP210x_Universal_Windows_Driver.zip>
+  - 解压后运行 `CP210xVCPInstaller_x64.exe`。
+  - 官方页面（含 macOS / Linux 版本）：<https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers>
 - 安装驱动后**拔插一次 USB**，再打开设备管理器确认。
 
 > **Linux / macOS 用户：**
@@ -116,6 +121,8 @@
 >   `sudo usermod -aG dialout $USER`，然后重新登录。
 > - macOS 的 CH340 / CP210x 也需要安装对应驱动；
 >   原生 USB 板通常免驱。
+>   - CH340：<https://www.wch.cn/downloads/CH34XSER_MAC_ZIP.html>
+>   - CP210x：同上 Silicon Labs 官方页面里的 macOS 版本。
 > - 浏览器仍然使用 Chrome / Edge（或 Chromium）。
 
 如何判断：
