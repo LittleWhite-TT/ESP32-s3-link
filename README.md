@@ -1,7 +1,8 @@
 # ESP32-S3 MacroPad
 
 **一台完全离线、只用 USB 的 3 模式宏键盘 / 手柄。**
-无需 WiFi、无需装驱动、无需上位机，插上线就能用；改键时用 Chrome/Edge 打开一个网页即可。
+无需 WiFi、无需上位机，插上线就能用；改键时用 Chrome/Edge 打开一个网页即可。
+原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
 [![USB](https://img.shields.io/badge/USB-HID%20%2B%20CDC-success)]()
@@ -12,6 +13,11 @@
 > 保留原来的 3 模式、10 键、旋转编码器、蜂鸣器、双击/长按和自定义宏，
 > 但彻底移除 WiFi / WebServer，所有配置改走 USB 串口。
 
+> **在线使用（GitHub Pages）：**
+> <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
+>
+> 用 Chrome / Edge 打开后点“连接设备”即可，不需要下载 HTML。
+
 ---
 
 ## 目录
@@ -19,6 +25,13 @@
 - [功能特性](#功能特性)
 - [三种模式](#三种模式)
 - [仓库结构](#仓库结构)
+- [第一次使用：环境准备](#第一次使用环境准备)
+  - [1. 安装 Arduino IDE](#1-安装-arduino-ide)
+  - [2. 安装 ESP32 开发板包](#2-安装-esp32-开发板包)
+  - [3. 安装 USB 转串口驱动](#3-安装-usb-转串口驱动)
+  - [4. 选择开发板和端口](#4-选择开发板和端口)
+  - [5. 首次上传](#5-首次上传)
+  - [6. 首次检查清单](#6-首次检查清单)
 - [快速开始](#快速开始)
   - [1. 准备硬件](#1-准备硬件)
   - [2. 烧录固件（关键）](#2-烧录固件关键)
@@ -83,6 +96,109 @@ ESP32-s3-link/
 
 ---
 
+## 第一次使用：环境准备
+
+> **第一次用 Arduino IDE 连 ESP32，常见现象：**
+>
+> - `工具 → 开发板` 里找不到 `ESP32S3 Dev Module`
+> - `工具 → 端口` 是灰的，或者只有 `COM1`
+> - 设备管理器里有黄色感叹号 / “未知设备”
+>
+> 这不是固件问题，而是电脑还缺 **ESP32 开发板支持包** 或 **USB 转串口驱动**。
+> 已经装好环境、能看到 `COMx` 的可以直接跳到 [快速开始](#快速开始)。
+
+### 1. 安装 Arduino IDE
+
+- 从官网下载 **Arduino IDE 2.x**：
+  <https://www.arduino.cc/en/software>
+- Windows 安装过程中如果询问是否安装驱动，选择允许。
+- **不需要额外安装“串口调试助手”**：Arduino IDE 自带串口监视器，
+  后面验证 `PING` 就用它。
+
+### 2. 安装 ESP32 开发板包
+
+1. 打开 Arduino IDE → **File → Preferences**
+2. 在 **Additional boards manager URLs** 里填入：
+
+   ```text
+   https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   ```
+
+3. 打开 **Tools → Board → Boards Manager**
+4. 搜索 `esp32`，安装 **ESP32 by Espressif Systems**
+5. 建议使用 **3.3.x**（本项目在 3.3.11 上构建）
+
+安装完成后，`Tools → Board` 里才会出现 **ESP32S3 Dev Module**。
+
+> 如果 Board 菜单里没有 ESP32S3：检查 URL 是否填对、安装是否完成，
+> 必要时重启 Arduino IDE。
+
+### 3. 安装 USB 转串口驱动
+
+这一步最容易被忽略。不同板子需要的驱动不同：
+
+| 板子类型 | 设备管理器里的名字 | 驱动 |
+| --- | --- | --- |
+| **原生 USB**（ESP32-S3 直连） | `USB 串行设备 (COMx)` | Windows 10/11 通常免驱 |
+| **CH340**（UART 口） | `USB-SERIAL CH340 (COMx)` | WCH CH340 驱动 |
+| **CP2102**（UART 口） | `Silicon Labs CP210x (COMx)` | Silicon Labs CP210x 驱动 |
+
+> **原生 USB 板注意：** 烧录前可能只显示 `USB JTAG/serial debug unit`，
+> 甚至没有 `COMx`；烧录本固件并启用 `USB CDC On Boot` 后，
+> 才会出现 `USB 串行设备 (COMx)`。这是正常现象，不一定代表驱动有问题。
+
+- CH340 驱动：WCH 官网搜索 **CH341SER**（CH340/CH341 通用）。
+- CP210x 驱动：Silicon Labs 官网搜索 **CP210x Universal Windows Driver**。
+- 设备管理器 → **端口 (COM 和 LPT)**：
+  - 有 `COMx` 且名字如上 → 驱动正常
+  - 显示“未知设备”“USB2.0-Serial”或带黄色感叹号 → 先装驱动
+  - 只有 `COM1` → ESP32 还没有枚举出来，继续检查驱动/线/口
+- 安装驱动后**拔插一次 USB**，再打开设备管理器确认。
+- **不要选 `COM1`**，那是主板自带串口，不是 ESP32。
+
+> 如果装完驱动仍然没有 `COMx`：
+> 换一根确认能传数据的 USB 线 → 换一个 USB 口 → 按住 **BOOT** 点一下 **RESET**
+> 再松开 **BOOT**，看是否出现下载模式端口。
+
+### 4. 选择开发板和端口
+
+- **Board**：`ESP32S3 Dev Module`
+- **Port**：设备对应的 `COMx`
+
+如果 Port 菜单是灰的或为空，回到第 3 步检查驱动和 USB 线。
+
+### 5. 首次上传
+
+1. 按 [烧录固件](#2-烧录固件关键) 里的 USB 设置选好：
+   - `USB Mode = USB-OTG (TinyUSB)`
+   - `USB CDC On Boot = Enabled`
+2. 点击上传。
+3. 第一次编译可能需要几分钟，属于正常现象。
+4. 成功标志：`Hash of data verified`、`Hard resetting via RTS pin...`
+5. 失败时：
+   - 按住 **BOOT** → 点一下 **RESET** → 松开 **BOOT**，再上传
+   - 把 **Upload Speed** 从 `921600` 降到 `115200`
+   - 关闭 Arduino 串口监视器、配置工具网页等占用串口的程序
+
+### 6. 首次检查清单
+
+- [ ] 已安装 Arduino IDE 2.x
+- [ ] 已安装 **ESP32 by Espressif Systems**（3.3.x）
+- [ ] CH340 / CP2102 板已安装对应驱动
+- [ ] 使用的是 **USB 数据线**，不是纯充电线
+- [ ] 设备管理器能看到 `COMx`
+- [ ] Board 选的是 `ESP32S3 Dev Module`
+- [ ] Port 选的是设备的 `COMx`
+- [ ] `USB Mode = USB-OTG (TinyUSB)`
+- [ ] `USB CDC On Boot = Enabled`
+- [ ] 上传成功
+- [ ] 串口监视器发 `PING` 能返回 `PONG`
+
+> 详细步骤、报错处理和驱动判断见
+> **[docs/usage.zh-CN.md 第 3.0 节](docs/usage.zh-CN.md#30-第一次使用装好-arduino-ide开发板包和串口驱动)**。
+
+---
+
 ## 快速开始
 
 ### 1. 准备硬件
@@ -98,6 +214,8 @@ ESP32-s3-link/
 完整 BOM 和接线图见 **[docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**。
 
 ### 2. 烧录固件（关键）
+
+> 第一次使用先完成上一节 **环境准备**，否则会出现“找不到开发板”或“没有 COM 口”。
 
 用 Arduino IDE 打开：
 
@@ -128,13 +246,20 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ### 3. 连接配置工具
 
 1. 确认设备管理器 → **端口 (COM 和 LPT)** 中出现 `USB 串行设备 (COMx)`。
-2. 用 **Chrome 或 Edge** 打开 `pc-tool/config-tool.html`。
+2. 用 **Chrome 或 Edge** 打开在线配置工具：
+
+   ```text
+   https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
+   ```
+
+   也可以本地打开 `pc-tool/config-tool.html`。
 3. 点击右上角 **“连接设备”**，选择带 USB 标识的 `COMx`（不要选 `COM1`）。
 4. 连接成功后即可改键、配置宏、备份/恢复、恢复出厂。
 
-> 也可以直接双击打开 HTML；如果浏览器提示不支持 Web Serial，
-> 在 `pc-tool` 目录执行 `python -m http.server 8000`，
-> 然后访问 `http://localhost:8000/config-tool.html`。
+> 在线版和本地版是同一个文件。如果浏览器提示不支持 Web Serial，
+> 换 Chrome / Edge，或本地打开；也可以在 `pc-tool` 目录执行
+> `python -m http.server 8000`，访问
+> `http://localhost:8000/config-tool.html`。
 
 ---
 
@@ -167,7 +292,10 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 ## 配置工具
 
-`pc-tool/config-tool.html` 是一个**单文件网页**，不需要安装任何软件：
+`pc-tool/config-tool.html` 是一个**单文件网页**，不需要安装任何软件。
+
+**在线打开：** <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
+（Chrome / Edge）
 
 | 页面 | 功能 |
 | --- | --- |
@@ -223,6 +351,11 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
+| 开发板菜单里没有 `ESP32S3 Dev Module` | ESP32 开发板包没装 / URL 填错 | 按“环境准备”第 2 步安装 **ESP32 by Espressif Systems** |
+| 端口菜单是灰的 / 只有 `COM1` | USB 转串口驱动没装、线不对、USB 口不对 | 按“环境准备”第 3 步装 CH340 / CP210x 驱动，换数据线 |
+| 设备管理器有黄色感叹号 / “未知设备” | 缺少 USB 转串口驱动 | 装对应驱动后拔插 USB |
+| 上传报 `Failed to connect` / `No serial data received` | 板子没进下载模式 | 按住 BOOT → 点 RESET → 松开 BOOT，再上传；速度降到 115200 |
+| 上传报 `Access denied` / 端口被占用 | 串口监视器或配置工具正占用 COM | 关闭占用程序后重试 |
 | 只有 HID 键盘/手柄，没有 `COMx` | `USB Mode` 选成了 `Hardware CDC and JTAG` | 改成 `USB-OTG (TinyUSB)`，`USB CDC On Boot = Enabled`，重新烧录 |
 | 有 `COMx`，但提示“设备无响应” | 选错 COM 口 / 固件没跑起来 | 串口监视器发 `PING`，应返回 `PONG` |
 | 提示“串口被占用” | 串口监视器 / 辅助程序 / 多个标签页 | 关闭占用程序，断开重连，必要时 F5 |
@@ -239,7 +372,8 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 ## 文档
 
-- **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：烧录设置、连接流程、配置、串口协议、完整 FAQ。
+- **在线配置工具**：<https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
+- **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：Arduino IDE 环境准备、烧录、连接、配置、串口协议、完整 FAQ。
 - **[硬件接线 docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**：引脚表、按键/模式开关/编码器/LED/蜂鸣器接法、BOM、装配顺序、GPIO 注意事项。
 
 ---

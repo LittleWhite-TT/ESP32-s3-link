@@ -4,6 +4,9 @@
 插上 USB 线就能直接用键盘/手柄，需要改键时也用同一根 USB 线。
 
 > 开源仓库：<https://github.com/LittleWhite-TT/ESP32-s3-link>
+>
+> 在线配置工具：
+> <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 
 ---
 
@@ -45,6 +48,125 @@
 
 这一版固件同时使用 **TinyUSB HID**（键盘/手柄）和 **USB 串口配置**，
 所以 Arduino IDE 的 USB 选项必须配套，否则会出现“HID 能用，但没有 COM 口”。
+
+### 3.0 第一次使用：装好 Arduino IDE、开发板包和串口驱动
+
+> **第一次用 Arduino IDE 连 ESP32，常见现象：**
+>
+> - `工具 → 开发板` 里找不到 `ESP32S3 Dev Module`
+> - `工具 → 端口` 是灰的，或者只有 `COM1`
+> - 设备管理器里有黄色感叹号 / “未知设备”
+>
+> 这通常不是固件问题，而是电脑还缺 **ESP32 开发板支持包** 或
+> **USB 转串口驱动**。已经装好环境、能看到 `COMx` 的可以跳到 3.1。
+
+#### 3.0.1 安装 Arduino IDE
+
+- 从官网下载并安装 **Arduino IDE 2.x**：
+  <https://www.arduino.cc/en/software>
+- Windows 安装过程中如果询问是否安装驱动，选择允许。
+- **不需要额外安装“串口调试助手”**。Arduino IDE 自带串口监视器，
+  后面的 `PING` 验证就用它。
+- 建议使用 Arduino IDE 2.x；1.8.x 也能用，但界面和菜单名称略有不同。
+
+#### 3.0.2 安装 ESP32 开发板支持包
+
+1. 打开 Arduino IDE → **File → Preferences**。
+2. 在 **Additional boards manager URLs** 里填入：
+
+   ```text
+   https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   ```
+
+3. 打开 **Tools → Board → Boards Manager**。
+4. 搜索 `esp32`，安装 **ESP32 by Espressif Systems**。
+5. 建议使用 **3.3.x**（本项目在 3.3.11 上构建）。
+
+安装完成后，`Tools → Board` 里才会出现 **ESP32S3 Dev Module**。
+
+> **如果 Board 菜单里没有 ESP32S3：**
+>
+> - 确认 URL 拼写正确，并且已经点了 OK
+> - 确认 Boards Manager 里的 ESP32 包安装完成（不是只下载了一半）
+> - 重启 Arduino IDE
+> - 网络不好时多试几次，或使用 Espressif 官方离线包
+
+#### 3.0.3 安装 USB 转串口驱动（关键）
+
+不同板子需要的驱动不同：
+
+| 板子类型 | 设备管理器里的名字 | 驱动 |
+| --- | --- | --- |
+| **原生 USB**（ESP32-S3 直连） | `USB 串行设备 (COMx)` | Windows 10/11 通常免驱 |
+| **CH340**（UART 口） | `USB-SERIAL CH340 (COMx)` | WCH CH340 驱动 |
+| **CP2102**（UART 口） | `Silicon Labs CP210x (COMx)` | Silicon Labs CP210x 驱动 |
+
+> **原生 USB 板注意：** 烧录前可能只显示 `USB JTAG/serial debug unit`，
+> 甚至没有 `COMx`；烧录本固件并启用 `USB CDC On Boot` 后，
+> 才会出现 `USB 串行设备 (COMx)`。这是正常现象，不一定代表驱动有问题。
+
+- **CH340**：到 WCH 官网搜索并安装 **CH341SER**（CH340/CH341 通用驱动）。
+- **CP2102**：到 Silicon Labs 官网安装
+  **CP210x Universal Windows Driver**。
+- 安装驱动后**拔插一次 USB**，再打开设备管理器确认。
+
+> **Linux / macOS 用户：**
+>
+> - Linux 需要把当前用户加入 `dialout` 组：
+>   `sudo usermod -aG dialout $USER`，然后重新登录。
+> - macOS 的 CH340 / CP210x 也需要安装对应驱动；
+>   原生 USB 板通常免驱。
+> - 浏览器仍然使用 Chrome / Edge（或 Chromium）。
+
+如何判断：
+
+1. 右键“开始” → **设备管理器**。
+2. 展开 **端口 (COM 和 LPT)**：
+   - 有 `COMx`，名字如上 → 驱动正常
+   - 显示“未知设备”“USB2.0-Serial”或带黄色感叹号 → 先装驱动
+   - 只有 `COM1` → ESP32 还没有枚举出来
+3. **不要选 `COM1`**，那是主板自带串口，不是 ESP32。
+
+> **装完驱动仍然没有 `COMx`：**
+>
+> 1. 换一根确认能传数据的 USB 线（不是纯充电线）。
+> 2. 换一个 USB 口，优先插主板后置 USB 口。
+> 3. 按住 **BOOT** → 点一下 **RESET** → 松开 **BOOT**，
+>    看是否出现下载模式端口。
+> 4. 双口板确认插的是正确的口：原生 `USB` 口或 `UART/COM` 口，
+>    具体见 3.2。
+
+#### 3.0.4 选择开发板和端口
+
+- **Board**：`ESP32S3 Dev Module`
+- **Port**：设备对应的 `COMx`
+
+如果 Port 菜单是灰的或为空，回到 3.0.3 检查驱动和 USB 线。
+
+#### 3.0.5 第一次编译和上传
+
+1. 按 3.1 检查 USB Mode 和 USB CDC On Boot。
+2. 点击上传。
+3. 第一次编译可能需要几分钟，属于正常现象。
+4. 成功标志：`Hash of data verified`、`Hard resetting via RTS pin...`。
+5. 失败时：
+   - 按住 **BOOT** → 点一下 **RESET** → 松开 **BOOT**，再上传
+   - 把 **Upload Speed** 从 `921600` 降到 `115200`
+   - 关闭串口监视器、配置工具网页等占用串口的程序
+
+#### 3.0.6 首次检查清单
+
+- [ ] 已安装 Arduino IDE 2.x
+- [ ] 已安装 **ESP32 by Espressif Systems**（3.3.x）
+- [ ] CH340 / CP2102 板已安装对应驱动
+- [ ] 使用的是 **USB 数据线**，不是纯充电线
+- [ ] 设备管理器能看到 `COMx`
+- [ ] Board 选的是 `ESP32S3 Dev Module`
+- [ ] Port 选的是设备的 `COMx`
+- [ ] `USB Mode = USB-OTG (TinyUSB)`
+- [ ] `USB CDC On Boot = Enabled`
+- [ ] 上传成功
+- [ ] 串口监视器发 `PING` 能返回 `PONG`
 
 ### 3.1 必选的板子设置
 
@@ -230,9 +352,15 @@ Arduino IDE → **Tools** 菜单：
 
 ### 6.2 打开并连接
 
-1. 用 **Chrome 或 Edge** 打开 `pc-tool/config-tool.html`。
-   - 直接双击打开即可；如果浏览器提示不支持 Web Serial，
-     可在该目录执行 `python -m http.server 8000`，
+1. 用 **Chrome 或 Edge** 打开在线配置工具：
+
+   ```text
+   https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
+   ```
+
+   - 在线版和本地版是同一个文件。
+   - 也可以直接双击本地 `pc-tool/config-tool.html`；如果浏览器提示
+     不支持 Web Serial，可在该目录执行 `python -m http.server 8000`，
      然后访问 `http://localhost:8000/config-tool.html`。
 2. 点击右上角 **“连接设备”**。
 3. 在弹窗里选择带 USB 标识的 `COMx`，**不要选 `COM1`**。
@@ -351,6 +479,11 @@ Arduino IDE → **Tools** 菜单：
 
 | 现象 | 最可能原因 | 处理 |
 | --- | --- | --- |
+| 开发板菜单里没有 `ESP32S3 Dev Module` | ESP32 开发板包没装 / URL 填错 | 按 **3.0.2** 安装 **ESP32 by Espressif Systems** |
+| 端口菜单是灰的 / 只有 `COM1` | USB 转串口驱动没装、线不对、USB 口不对 | 按 **3.0.3** 装 CH340 / CP210x 驱动，换数据线 |
+| 设备管理器有黄色感叹号 / “未知设备” | 缺少 USB 转串口驱动 | 装对应驱动后拔插 USB |
+| 上传报 `Failed to connect` / `No serial data received` | 板子没进下载模式 | BOOT + RESET 后重试，速度降到 115200 |
+| 上传报 `Access denied` / 端口被占用 | 串口监视器或配置工具正占用 COM | 关闭占用程序后重试 |
 | 设备管理器只有 HID 键盘/手柄，没有 `COMx` | `USB Mode` 选成了 `Hardware CDC and JTAG`，或 `USB CDC On Boot` 没开 | 按 **3.1** 重设两项并重新烧录 |
 | 有 `COMx`，但提示“设备无响应” | 选错 COM 口 / 烧的不是本固件 / 设备没复位 | 按 **6.3** 用串口监视器发 `PING` 验证 |
 | 提示“串口被其他程序占用” | 辅助程序、串口监视器、重复的浏览器标签页 | 关闭后断开重连，必要时 F5 |
