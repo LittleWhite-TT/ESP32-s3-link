@@ -7,7 +7,12 @@
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
 [![USB](https://img.shields.io/badge/USB-HID%20%2B%20CDC-success)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![Version](https://img.shields.io/badge/version-v2.1.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
+
+> **当前版本 v2.1.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+>
+> 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**。
 
 > 这是“增高架按键项目”的 USB 免 WiFi 版本：
 > 保留原来的 3 模式、10 键、旋转编码器、蜂鸣器、双击/长按和自定义宏，
@@ -52,10 +57,12 @@
 - **10 个可编程按键**：每个按键可单独配置功能。
 - **3 种工作模式**：宏按键 / 手柄 / 键盘映射，用三档开关切换。
 - **旋转编码器**：支持旋转 + 按下，每个模式可独立配置。
-- **双击 / 长按**：每个按键可配置额外动作。
-- **自定义快捷键**：最多 20 组，可分配给任意按键。
+- **双击 / 长按**：每个按键可配置额外动作，宏模式与键盘映射模式都生效。
+- **自定义快捷键**：最多 20 组，可分配给任意按键（两种模式通用）。
+- **原生鼠标滚轮**：编码器可直接输出滚轮，不需要任何上位机程序。
+- **改键时自动锁定**：网页连接设备后按键不会发到电脑，可以放心按。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
-- **配置保存在 NVS**：断电不丢，刷固件通常也不会清空。
+- **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空。
 - **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备。
 - **开源**：MIT 许可证，欢迎修改和二次开发。
 
@@ -67,7 +74,7 @@
 | --- | --- | --- |
 | **MACRO** | GPIO8 接 GND | 每个按键执行预设宏 / 媒体键，编码器默认调音量 |
 | **GAMEPAD** | GPIO9 接 GND | 10 个按键变成 USB HID 手柄按钮 |
-| **NEUTRAL** | 两个都不接 | 每个按键执行自定义键盘映射 |
+| **NEUTRAL** | 两个都不接 | 每个按键执行键盘映射，也可以直接绑内置动作 / 自定义快捷键 |
 | **ERROR** | 两个都接 GND | 接线错误，两个 LED 同时亮 |
 
 > 模式开关使用 **单刀三掷、中间断开**（`ON-OFF-ON`）开关，
@@ -80,19 +87,26 @@
 ```text
 ESP32-s3-link/
 ├── firmware/
-│   └── ESP32-S3-MacroPad/
-│       └── ESP32-S3-MacroPad.ino   # 固件（Arduino IDE 打开这个）
+│   ├── ESP32-S3-MacroPad/
+│   │   └── ESP32-S3-MacroPad.ino   # 当前版本固件（Arduino IDE 打开这个）
+│   └── archive/                    # 旧版固件，原样保留，可直接打开烧录
+│       └── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   └── config-tool.html            # 电脑端配置工具（Chrome / Edge）
+│   ├── config-tool.html            # 电脑端配置工具（Chrome / Edge）
+│   └── archive/                    # 旧版配置工具
+│       └── v2.0-usb/config-tool.html
 ├── docs/
 │   ├── usage.zh-CN.md              # 使用说明：烧录、连接、配置、排障
-│   └── wiring.zh-CN.md             # 硬件接线：引脚表、BOM、接线图
+│   ├── wiring.zh-CN.md             # 硬件接线：引脚表、BOM、接线图
+│   └── VERSIONS.md                 # 版本保留策略与回滚方法
+├── CHANGELOG.md                    # 每个版本改了什么
 ├── LICENSE
 └── README.md
 ```
 
 > Arduino IDE 要求 **文件夹名与 `.ino` 文件名一致**，
 > 所以固件放在 `firmware/ESP32-S3-MacroPad/` 目录下，直接打开即可。
+> 归档目录同样遵守这个规则，所以 **旧版固件也能直接打开烧录**，不需要改名。
 
 ---
 
@@ -336,8 +350,9 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | `CUSTOMS?` | 读取自定义快捷键 |
 | `ADV?` | 读取双击/长按配置 |
 | `SOUND?` / `SOUND 1` / `SOUND 0` | 读取 / 开关蜂鸣器 |
+| `LOCK?` / `LOCK 1` / `LOCK 0` | 读取 / 锁定 / 解锁 HID 输出（锁定期间不往电脑发任何按键） |
 | `SAVE ...` | 保存宏按键 / 编码器配置 |
-| `SETMAP ...` / `CLEARMAP ...` | 设置 / 清除键盘映射 |
+| `SETMAP ...` / `CLEARMAP ...` | 设置 / 清除键盘映射（支持 `action=` 直接绑内置动作或自定义快捷键） |
 | `CUSTOMSAVE ...` / `CUSTOMDEL ...` | 新建 / 删除自定义快捷键 |
 | `ADVSAVE ...` | 保存双击/长按 |
 | `FACTORY` | 恢复出厂并重启（会清空配置） |
@@ -348,6 +363,9 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 - 失败：`ERR:原因`
 - 数据：`JSON:{...}`（单行）
 - 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`
+
+> 从 **v2.1.0** 起，`INFO?` 会返回 `caps` 能力位（`lock` / `mouse` / `action-map` / `neutral-advanced`），
+> 配置工具据此决定显示哪些功能，新旧固件搭配不会互相报错。
 
 完整协议见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 7 节。
 

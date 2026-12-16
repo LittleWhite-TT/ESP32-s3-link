@@ -425,11 +425,12 @@ Arduino IDE → **Tools** 菜单：
 | `MACRO?macro` | 宏按键 10 个功能 + 编码器配置 |
 | `MACRO?gamepad` | 手柄模式编码器配置 |
 | `MACRO?neutral` | 键盘映射模式编码器配置 |
-| `MAPS?` | 10 个键盘映射（mods/key/name） |
+| `MAPS?` | 10 个键盘映射（mods/key/action/name） |
 | `CUSTOMS?` | 已启用的自定义快捷键 |
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
-| `INFO?` | 固件版本、协议版本、动作数量 |
+| `LOCK?` | `JSON:{"lock":true}`（v2.1.0+） |
+| `INFO?` | 固件版本、协议版本、动作数量、能力位 `caps` |
 | `HELP?` | 一行命令帮助 |
 
 ### 写入命令
@@ -439,7 +440,9 @@ Arduino IDE → **Tools** 菜单：
 | `SAVE mode=macro;btn0=0;btn1=1;enc=0;encSw=17` | 保存宏按键/编码器 |
 | `SAVE mode=gamepad;enc=0;encSw=17` | 保存手柄模式编码器 |
 | `SAVE mode=neutral;enc=0;encSw=17` | 保存键盘映射模式编码器 |
-| `SETMAP idx=0;mods=1;key=99;name=复制` | 设置某个键盘映射 |
+| `SETMAP idx=0;mods=1;key=99;name=复制` | 设置某个键盘映射（组合键） |
+| `SETMAP idx=0;action=4;name=音量+` | 把某个键直接绑到内置动作/自定义快捷键（v2.1.0+） |
+| `SETMAP idx=0;action=-1` | 从“动作”切回“组合键”（v2.1.0+） |
 | `CLEARMAP idx=0` | 清除某个映射 |
 | `RESETMAPS` | 重置全部映射 |
 | `RESETCOUNTS` | 按键计数清零 |
@@ -448,6 +451,7 @@ Arduino IDE → **Tools** 菜单：
 | `ADVSAVE i0=17,17,0;i1=0,0,3;...` | 保存双击/长按（动作,动作,flags） |
 | `SOUND 1` / `SOUND 0` | 开/关蜂鸣器 |
 | `SOUNDTEST` | 测试蜂鸣器 |
+| `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v2.1.0+） |
 | `FACTORY` | 恢复出厂并重启 |
 
 返回约定：
@@ -459,6 +463,10 @@ Arduino IDE → **Tools** 菜单：
   （旧辅助程序使用的这几类输出保持原样）
 
 名称最长 63 字节（约 21 个汉字），名称里不要使用 `;` 和 `=`。
+
+> **能力位 `caps`（v2.1.0+）**：`INFO?` 返回 `lock` / `mouse` / `action-map` / `neutral-advanced`，
+> 表示固件支持锁定、原生鼠标滚轮、键盘映射绑动作、键盘映射支持双击长按。
+> 自己写上位机时先读 `caps`，再决定发哪些命令，就不会在旧固件上报错。
 
 ---
 

@@ -14,6 +14,13 @@
  *   - PC 端用 Chrome/Edge 打开“pc-tool/config-tool.html”即可，无需装软件
  *
  * 串口协议：每行一条命令，详见 docs/usage.zh-CN.md
+ *
+ * v2.1.0 变更要点（详见 CHANGELOG.md）：
+ *   - 新增 USBHIDMouse：编码器“鼠标滚轮”改为原生 HID，不再依赖辅助程序
+ *   - 新增 LOCK 命令：配置期间锁定 HID 输出，测试按键不会真的打到电脑
+ *   - 键盘映射模式（NEUTRAL）也支持内置动作 / 自定义快捷键 / 双击 / 长按
+ *   - 按下与释放之间 250us -> 5ms，修复偶发漏键与按键粘住
+ *   - 配置版本迁移：升级固件不再清空已有配置
  */
 
 #include <Preferences.h>
@@ -21,11 +28,13 @@
 #include "USBHIDKeyboard.h"
 #include "USBHIDConsumerControl.h"
 #include "USBHIDGamepad.h"
+#include "USBHIDMouse.h"
 #include <driver/gpio.h>
 #include <stdarg.h>
 
-#define FW_VERSION "2.0-usb"
-#define FW_BUILD   "2026-12-05"
+#define FW_VERSION "2.1.0"
+#define FW_BUILD   "2026-12-16"
+#define FW_PROTOCOL 2
 
 // ================= 引脚定义 =================
 const int MODE_MACRO_PIN   = 8;
@@ -44,7 +53,16 @@ const int ENC_SW_PIN       = 14;  // 编码器中间按键
 USBHIDKeyboard Keyboard;
 USBHIDConsumerControl Consumer;
 USBHIDGamepad Gamepad;
+USBHIDMouse Mouse;
 Preferences prefs;
+
+// ================= 设备锁定 =================
+// 网页在连接设备后会自动发送 LOCK 1。
+// 锁定期间：按键事件照常上报（网页能显示“哪个键被按下”），
+// 但不产生任何 HID 输出，避免测试按键时真的往电脑里打字。
+// 锁定状态不写入 NVS，重启后自动解锁。
+bool hidLocked = false;
+
 
 // ================= 数据结构 =================
 struct KeyMap {
@@ -82,6 +100,12 @@ Mode currentMode = MODE_NONE;
 
 int btnAction[10];
 KeyMap neutralMap[10];
+
+// NEUTRAL 模式每个按键可以绑定“内置动作 / 自定义快捷键”（与宏模式同一套动作 id）。
+// 值为 NEUTRAL_USE_COMBO 时，回落到 neutralMap[].mods/.key 的普通组合键。
+const int16_t NEUTRAL_USE_COMBO = -1;
+int16_t neutralAction[10];
+
 CustomMacro customMacros[CUSTOM_MACRO_MAX];
 
 // 每个模式独立的编码器配置
@@ -118,7 +142,6 @@ bool lastGamepadState[10] = {false};
 // Product-grade button filter.
 const uint32_t DEBOUNCE_DELAY = 28;
 const uint32_t RELEASE_REARM_MS = 70;
-const uint32_t ACTION_DUP_GUARD_MS = 90;
 const uint8_t STABLE_SAMPLE_COUNT = 3;
 const unsigned long MODE_POLL_INTERVAL = 30;
 
@@ -139,6 +162,11 @@ enum AdvancedFlags : uint8_t {
 const uint32_t DOUBLE_CLICK_WINDOW_MS = 450;
 const uint32_t LONG_PRESS_MS = 520;
 const uint32_t INPUT_REPEAT_GUARD_MS = 18;
+
+// 按下与释放之间的保持时间。
+// 原来是 250us，短于 USB 1ms 帧间隔，两个报文在某些主机上会被合并或丢弃，
+// 表现为“偶尔按了没反应”或“按键粘住”。5ms 足够稳，人感觉不到延迟。
+const uint32_t HID_HOLD_MS = 5;
 
 int btnDoubleAction[10];
 int btnLongAction[10];
@@ -167,6 +195,7 @@ void initAdvancedStates() {
     btnDoubleAction[i] = ACTION_NONE;
     btnLongAction[i] = ACTION_NONE;
     btnAdvancedFlags[i] = 0;
+    neutralAction[i] = NEUTRAL_USE_COMBO;
     advBtnStates[i] = {false, 0, 0, 0, false, false};
   }
 }
@@ -341,6 +370,7 @@ static uint8_t asciiToHid(uint8_t key, uint8_t& extraMods) {
 }
 
 void executeKeyCombo(uint8_t mods, uint8_t key) {
+  if (hidLocked) return;
   if (key != 0) {
     uint8_t extra = 0;
     key = asciiToHid(key, extra);
@@ -351,8 +381,16 @@ void executeKeyCombo(uint8_t mods, uint8_t key) {
   if (mods & 0x04) Keyboard.press(KEY_LEFT_ALT);
   if (mods & 0x08) Keyboard.press(KEY_LEFT_GUI);
   if (key != 0) Keyboard.press(key);
-  delayMicroseconds(250);
+  delay(HID_HOLD_MS);
   Keyboard.releaseAll();
+}
+
+// 多媒体键：按下后同样保持 HID_HOLD_MS，避免 press/release 两个报文被合并。
+void tapConsumer(uint16_t code) {
+  if (hidLocked) return;
+  Consumer.press(code);
+  delay(HID_HOLD_MS);
+  Consumer.release();
 }
 
 void executeCustomMacro(int index) {
@@ -362,6 +400,7 @@ void executeCustomMacro(int index) {
 }
 
 void executeAction(int action) {
+  if (hidLocked) return;
   if (action >= CUSTOM_ACTION_BASE && action < CUSTOM_ACTION_BASE + CUSTOM_MACRO_MAX) {
     executeCustomMacro(action - CUSTOM_ACTION_BASE);
     return;
@@ -373,12 +412,12 @@ void executeAction(int action) {
     case 1:  executeKeyCombo(0x01, 'v'); break;
     case 2:  executeKeyCombo(0x01, 'x'); break;
     case 3:  executeKeyCombo(0x01, 'a'); break;
-    case 4:  Consumer.press(CONSUMER_CONTROL_VOLUME_INCREMENT); Consumer.release(); break;
-    case 5:  Consumer.press(CONSUMER_CONTROL_VOLUME_DECREMENT); Consumer.release(); break;
-    case 6:  Consumer.press(CONSUMER_CONTROL_MUTE); Consumer.release(); break;
-    case 7:  Consumer.press(CONSUMER_CONTROL_PLAY_PAUSE); Consumer.release(); break;
-    case 8:  Consumer.press(CONSUMER_CONTROL_SCAN_NEXT); Consumer.release(); break;
-    case 9:  Consumer.press(CONSUMER_CONTROL_SCAN_PREVIOUS); Consumer.release(); break;
+    case 4:  tapConsumer(CONSUMER_CONTROL_VOLUME_INCREMENT); break;
+    case 5:  tapConsumer(CONSUMER_CONTROL_VOLUME_DECREMENT); break;
+    case 6:  tapConsumer(CONSUMER_CONTROL_MUTE); break;
+    case 7:  tapConsumer(CONSUMER_CONTROL_PLAY_PAUSE); break;
+    case 8:  tapConsumer(CONSUMER_CONTROL_SCAN_NEXT); break;
+    case 9:  tapConsumer(CONSUMER_CONTROL_SCAN_PREVIOUS); break;
     case 10: executeKeyCombo(0x08, 'd'); break;
     case 11: executeKeyCombo(0x08, KEY_TAB); break;
     case 12: executeKeyCombo(0x04, KEY_TAB); break;
@@ -394,6 +433,23 @@ void executeAction(int action) {
 // 使用少量二进制 Blob 保存配置，避免一次保存产生大量 NVS 写操作。
 // 保留旧键读取逻辑，首次启动时自动迁移，不破坏已有配置。
 struct CoreConfigBlob {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t length;
+  int16_t btnAction[10];
+  int16_t encActionMode[3];
+  int16_t encSwActionMode[3];
+  int16_t btnDoubleAction[10];
+  int16_t btnLongAction[10];
+  int16_t neutralAction[10];      // v4 新增：NEUTRAL 模式的按键动作
+  uint8_t btnAdvancedFlags[10];
+  uint8_t keySoundEnabled;
+  uint32_t crc32;
+};
+
+// v3（v2.0-usb）实际写入 NVS 的布局，仅用于升级时读取迁移。
+// 字段顺序必须与 v2.0-usb 完全一致，否则迁移会读到错位数据。
+struct CoreConfigBlobV3 {
   uint32_t magic;
   uint16_t version;
   uint16_t length;
@@ -426,7 +482,11 @@ struct CustomConfigBlob {
 const uint32_t NVS_CORE_MAGIC = 0x44564332UL;
 const uint32_t NVS_NEUTRAL_MAGIC = 0x44564E32UL;
 const uint32_t NVS_CUSTOM_MAGIC = 0x44564D32UL;
-const uint16_t CONFIG_VERSION = 3;
+
+// 三个配置块各自独立版本号：改其中一个时，另外两个不会因为版本不匹配被清掉。
+const uint16_t CONFIG_VERSION = 4;          // core
+const uint16_t CONFIG_VERSION_NEUTRAL = 3;
+const uint16_t CONFIG_VERSION_CUSTOM = 3;
 
 uint32_t crc32Calc(const uint8_t* data, size_t len) {
   uint32_t crc = 0xFFFFFFFFUL;
@@ -454,6 +514,7 @@ void saveCoreConfigNVS() {
     blob.btnAction[i] = (int16_t)btnAction[i];
     blob.btnDoubleAction[i] = (int16_t)btnDoubleAction[i];
     blob.btnLongAction[i] = (int16_t)btnLongAction[i];
+    blob.neutralAction[i] = (int16_t)neutralAction[i];
     blob.btnAdvancedFlags[i] = btnAdvancedFlags[i];
   }
   for (int i = 0; i < 3; i++) {
@@ -470,17 +531,16 @@ void saveCoreConfigNVS() {
 void saveNeutralConfigNVS() {
   NeutralConfigBlob blob{};
   blob.magic = NVS_NEUTRAL_MAGIC;
-  blob.version = CONFIG_VERSION;
+  blob.version = CONFIG_VERSION_NEUTRAL;
   blob.length = sizeof(blob);
   memcpy(blob.maps, neutralMap, sizeof(neutralMap));
   blob.crc32 = blobCrc(blob);
-  prefs.putBytes("neutralCfg", &blob, sizeof(blob));
-}
+  prefs.putBytes("neutralCfg", &blob, sizeof(blob));}
 
 void saveCustomConfigNVS() {
   CustomConfigBlob blob{};
   blob.magic = NVS_CUSTOM_MAGIC;
-  blob.version = CONFIG_VERSION;
+  blob.version = CONFIG_VERSION_CUSTOM;
   blob.length = sizeof(blob);
   memcpy(blob.macros, customMacros, sizeof(customMacros));
   blob.crc32 = blobCrc(blob);
@@ -491,7 +551,7 @@ bool loadCustomConfigBlob() {
   CustomConfigBlob blob{};
   if (prefs.getBytesLength("customCfg") != sizeof(blob)) return false;
   if (prefs.getBytes("customCfg", &blob, sizeof(blob)) != sizeof(blob)) return false;
-  if (blob.magic != NVS_CUSTOM_MAGIC || blob.version != CONFIG_VERSION ||
+  if (blob.magic != NVS_CUSTOM_MAGIC || blob.version != CONFIG_VERSION_CUSTOM ||
       blob.length != sizeof(blob)) return false;
   uint32_t saved = blob.crc32;
   blob.crc32 = 0;
@@ -529,40 +589,74 @@ void loadCustomMacros() {
   if (!customLoaded) saveCustomConfigNVS();
 }
 
-bool loadCoreConfigBlob() {
-  CoreConfigBlob blob{};
-  if (prefs.getBytesLength("coreCfg") != sizeof(blob)) return false;
-  if (prefs.getBytes("coreCfg", &blob, sizeof(blob)) != sizeof(blob)) return false;
-  if (blob.magic != NVS_CORE_MAGIC || blob.version != CONFIG_VERSION ||
-      blob.length != sizeof(blob)) return false;
-  uint32_t saved = blob.crc32;
-  blob.crc32 = 0;
-  if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) != saved) return false;
-
+// 把一组原始数组值应用到全局配置（v4 正常读取与 v3 迁移共用）
+static void applyCoreValues(const int16_t* bAct, const int16_t* encA, const int16_t* encSw,
+                            const int16_t* dAct, const int16_t* lAct, const int16_t* nAct,
+                            const uint8_t* flags, uint8_t sound) {
   for (int i = 0; i < 10; i++) {
-    btnAction[i] = blob.btnAction[i];
+    btnAction[i] = bAct[i];
     if (!validAction(btnAction[i])) btnAction[i] = ACTION_NONE;
-    btnDoubleAction[i] = blob.btnDoubleAction[i];
+    btnDoubleAction[i] = dAct[i];
     if (!validAction(btnDoubleAction[i])) btnDoubleAction[i] = ACTION_NONE;
-    btnLongAction[i] = blob.btnLongAction[i];
+    btnLongAction[i] = lAct[i];
     if (!validAction(btnLongAction[i])) btnLongAction[i] = ACTION_NONE;
-    btnAdvancedFlags[i] = blob.btnAdvancedFlags[i] & (ADV_DOUBLE | ADV_LONG);
+    neutralAction[i] = nAct ? (int16_t)nAct[i] : (int16_t)NEUTRAL_USE_COMBO;
+    if (neutralAction[i] != NEUTRAL_USE_COMBO && !validAction(neutralAction[i]))
+      neutralAction[i] = NEUTRAL_USE_COMBO;
+    btnAdvancedFlags[i] = flags[i] & (ADV_DOUBLE | ADV_LONG);
   }
   for (int i = 0; i < 3; i++) {
-    encActionMode[i] = blob.encActionMode[i];
+    encActionMode[i] = encA[i];
     if (!validEncAction(encActionMode[i])) encActionMode[i] = 0;
-    encSwActionMode[i] = blob.encSwActionMode[i];
+    encSwActionMode[i] = encSw[i];
     if (!validAction(encSwActionMode[i])) encSwActionMode[i] = ACTION_NONE;
   }
-  keySoundEnabled = blob.keySoundEnabled != 0;
-  return true;
+  keySoundEnabled = sound != 0;
+}
+
+bool loadCoreConfigBlob() {
+  // ---------- v4：当前版本 ----------
+  if (prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlob)) {
+    CoreConfigBlob blob{};
+    if (prefs.getBytes("coreCfg", &blob, sizeof(blob)) == sizeof(blob) &&
+        blob.magic == NVS_CORE_MAGIC && blob.version == CONFIG_VERSION &&
+        blob.length == sizeof(blob)) {
+      uint32_t saved = blob.crc32;
+      blob.crc32 = 0;
+      if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) == saved) {
+        applyCoreValues(blob.btnAction, blob.encActionMode, blob.encSwActionMode,
+                        blob.btnDoubleAction, blob.btnLongAction, blob.neutralAction,
+                        blob.btnAdvancedFlags, blob.keySoundEnabled);
+        return true;
+      }
+    }
+  }
+
+  // ---------- v3（v2.0-usb）：按字段迁移，不丢用户配置 ----------
+  if (prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlobV3)) {
+    CoreConfigBlobV3 old{};
+    if (prefs.getBytes("coreCfg", &old, sizeof(old)) == sizeof(old) &&
+        old.magic == NVS_CORE_MAGIC && old.version == 3 &&
+        old.length == sizeof(old)) {
+      uint32_t saved = old.crc32;
+      old.crc32 = 0;
+      if (crc32Calc(reinterpret_cast<const uint8_t*>(&old), sizeof(old)) == saved) {
+        applyCoreValues(old.btnAction, old.encActionMode, old.encSwActionMode,
+                        old.btnDoubleAction, old.btnLongAction, nullptr,
+                        old.btnAdvancedFlags, old.keySoundEnabled);
+        saveCoreConfigNVS();   // 就地升级到 v4，下次启动直接走 v4 分支
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool loadNeutralConfigBlob() {
   NeutralConfigBlob blob{};
   if (prefs.getBytesLength("neutralCfg") != sizeof(blob)) return false;
   if (prefs.getBytes("neutralCfg", &blob, sizeof(blob)) != sizeof(blob)) return false;
-  if (blob.magic != NVS_NEUTRAL_MAGIC || blob.version != CONFIG_VERSION ||
+  if (blob.magic != NVS_NEUTRAL_MAGIC || blob.version != CONFIG_VERSION_NEUTRAL ||
       blob.length != sizeof(blob)) return false;
   uint32_t saved = blob.crc32;
   blob.crc32 = 0;
@@ -678,25 +772,36 @@ void setupEncoderInterrupts() {
 
 void executeNeutral(int idx) {
   if (idx < 0 || idx >= 10) return;
+  // 绑定了动作（内置动作 / 自定义快捷键）时优先走动作通道，
+  // 这样键盘映射模式也能用媒体键、也能被双击/长按复用。
+  if (neutralAction[idx] != NEUTRAL_USE_COMBO) {
+    executeAction(neutralAction[idx]);
+    return;
+  }
   if (neutralMap[idx].key == 0) return;
   executeKeyCombo(neutralMap[idx].mods, neutralMap[idx].key);
 }
 
 void executeEncAction(int action, int direction) {
   if (direction == 0) return;
+
+  // 亮度是唯一需要系统级支持的一项：标准 HID 无法调节外部显示器亮度。
+  // 保留事件输出，便于将来由上位机接管；网页端已禁用该选项。
+  if (action == 1) {
+    txEventf("BRIGHTNESS:%d", direction);
+    return;
+  }
+
+  if (hidLocked) return;
+
   switch (action) {
     case 0:
-      if (direction > 0) Consumer.press(CONSUMER_CONTROL_VOLUME_INCREMENT);
-      else Consumer.press(CONSUMER_CONTROL_VOLUME_DECREMENT);
-      Consumer.release();
-      break;
-    case 1:
-      // 屏幕亮度由 Windows 辅助程序处理；无辅助程序时不产生错误 HID。
-      txEventf("BRIGHTNESS:%d", direction);
+      tapConsumer(direction > 0 ? CONSUMER_CONTROL_VOLUME_INCREMENT
+                                : CONSUMER_CONTROL_VOLUME_DECREMENT);
       break;
     case 2:
-      // 鼠标滚轮由 Windows 辅助程序处理。
-      txEventf("WHEEL:%d", direction);
+      // 原生鼠标滚轮（v2.1 起不再依赖辅助程序）
+      Mouse.move(0, 0, (int8_t)(direction > 0 ? 1 : -1));
       break;
     case 3:
       executeKeyCombo(0x01, direction > 0 ? '+' : '-');
@@ -918,7 +1023,9 @@ void cmdStatus() {
     j += String((unsigned long)btnClickCounts[i]);
     if (i < 9) j += ",";
   }
-  j += "],\"link\":\"usb\",\"version\":\"";
+  j += "],\"link\":\"usb\",\"lock\":";
+  j += hidLocked ? "true" : "false";
+  j += ",\"version\":\"";
   j += FW_VERSION;
   j += "\"}";
   txJson(j);
@@ -1001,6 +1108,8 @@ void cmdMaps() {
     j += String(neutralMap[i].mods);
     j += ",\"key\":";
     j += String(neutralMap[i].key);
+    j += ",\"action\":";
+    j += String((int)neutralAction[i]);
     j += ",\"name\":\"";
     j += jsonEscape(neutralMap[i].name);
     j += "\"}";
@@ -1041,17 +1150,26 @@ void cmdSound() {
 
 void cmdInfo() {
   String j;
-  j.reserve(260);
+  j.reserve(320);
   j = "{\"version\":\"";
   j += FW_VERSION;
   j += "\",\"build\":\"";
   j += FW_BUILD;
-  j += "\",\"protocol\":1,\"builtinActions\":";
+  j += "\",\"protocol\":";
+  j += String(FW_PROTOCOL);
+  j += ",\"builtinActions\":";
   j += String(BUILTIN_ACTION_COUNT);
   j += ",\"customMax\":";
   j += String(CUSTOM_MACRO_MAX);
-  j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":false}";
+  j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":false";
+  // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\"]";
+  j += ",\"encActions\":7}";
   txJson(j);
+}
+
+void cmdLock() {
+  txJson(String("{\"lock\":") + (hidLocked ? "true}" : "false}"));
 }
 
 void cmdSave(const String& args) {
@@ -1085,7 +1203,8 @@ void cmdSave(const String& args) {
       int bi = k.substring(3).toInt();
       int v = kv[i].value.toInt();
       if (bi < 0 || bi > 9 || !validAction(v)) { txErr("bad btn"); return; }
-      if (idx == 0) newBtn[bi] = v;
+      if (idx != 0) { txErr("btn only in macro mode"); return; }
+      newBtn[bi] = v;
     } else {
       txErr("unknown field");
       return;
@@ -1146,20 +1265,43 @@ void cmdSetMap(const String& args) {
   KvPair kv[8];
   int n = parsePairs(args, kv, 8);
   const String* pIdx = pairValue(kv, n, "idx");
-  const String* pMods = pairValue(kv, n, "mods");
-  const String* pKey = pairValue(kv, n, "key");
-  if (!pIdx || !pMods || !pKey) { txErr("missing idx/mods/key"); return; }
+  if (!pIdx) { txErr("missing idx"); return; }
 
   int idx = pIdx->toInt();
-  int mods = pMods->toInt();
-  int key = pKey->toInt();
-  if (idx < 0 || idx > 9 || !validMap(mods, key)) { txErr("invalid"); return; }
+  if (idx < 0 || idx > 9) { txErr("bad idx"); return; }
 
-  neutralMap[idx].mods = (uint8_t)mods;
-  neutralMap[idx].key = (uint8_t)key;
-
+  const String* pAction = pairValue(kv, n, "action");
+  const String* pMods = pairValue(kv, n, "mods");
+  const String* pKey = pairValue(kv, n, "key");
   const String* pName = pairValue(kv, n, "name");
-  if (key == 0) {
+
+  int newAction = neutralAction[idx];
+  int newMods = neutralMap[idx].mods;
+  int newKey = neutralMap[idx].key;
+
+  if (pAction) {
+    // 方式一：绑定动作（内置动作 / 自定义快捷键），与宏模式同一套 id
+    int action = pAction->toInt();
+    if (action != NEUTRAL_USE_COMBO && !validAction(action)) { txErr("bad action"); return; }
+    newAction = action;
+    if (action != NEUTRAL_USE_COMBO) { newMods = 0; newKey = 0; }
+  } else {
+    // 方式二：普通组合键
+    if (!pMods || !pKey) { txErr("missing mods/key"); return; }
+    int mods = pMods->toInt();
+    int key = pKey->toInt();
+    if (!validMap(mods, key)) { txErr("invalid"); return; }
+    newMods = mods;
+    newKey = key;
+    newAction = NEUTRAL_USE_COMBO;
+  }
+
+  neutralAction[idx] = (int16_t)newAction;
+  neutralMap[idx].mods = (uint8_t)newMods;
+  neutralMap[idx].key = (uint8_t)newKey;
+
+  bool empty = (newAction == NEUTRAL_USE_COMBO && newKey == 0);
+  if (empty) {
     strlcpy(neutralMap[idx].name, "未映射", sizeof(neutralMap[idx].name));
   } else if (pName && pName->length()) {
     strlcpy(neutralMap[idx].name, pName->c_str(), sizeof(neutralMap[idx].name));
@@ -1168,6 +1310,7 @@ void cmdSetMap(const String& args) {
   }
 
   saveNeutralConfigNVS();
+  saveCoreConfigNVS();   // neutralAction 保存在 core 块
   txOk();
 }
 
@@ -1175,15 +1318,19 @@ void cmdClearMap(const String& args) {
   int idx = parseIntArg(args, "idx");
   if (idx < 0 || idx > 9) { txErr("invalid"); return; }
   neutralMap[idx] = {0, 0, "未映射"};
+  neutralAction[idx] = NEUTRAL_USE_COMBO;
   saveNeutralConfigNVS();
+  saveCoreConfigNVS();
   txOk();
 }
 
 void cmdResetMaps() {
   for (int i = 0; i < 10; i++) {
     neutralMap[i] = {0, 0, "未映射"};
+    neutralAction[i] = NEUTRAL_USE_COMBO;
   }
   saveNeutralConfigNVS();
+  saveCoreConfigNVS();
   txOk();
 }
 
@@ -1239,6 +1386,7 @@ void cmdCustomDel(const String& args) {
     if (btnAction[i] == action) { btnAction[i] = ACTION_NONE; coreChanged = true; }
     if (btnDoubleAction[i] == action) { btnDoubleAction[i] = ACTION_NONE; coreChanged = true; }
     if (btnLongAction[i] == action) { btnLongAction[i] = ACTION_NONE; coreChanged = true; }
+    if (neutralAction[i] == action) { neutralAction[i] = NEUTRAL_USE_COMBO; coreChanged = true; }
   }
   for (int i = 0; i < 3; i++) {
     if (encSwActionMode[i] == action) { encSwActionMode[i] = ACTION_NONE; coreChanged = true; }
@@ -1269,14 +1417,35 @@ void cmdSetSound(const String& args) {
   txOk();
 }
 
-void cmdFactory() {
-  prefs.clear();
+// LOCK 1 / LOCK 0 / LOCK?
+// 锁定期间不产生任何 HID 输出（键盘、媒体键、手柄、鼠标全部静默），
+// 但按键事件与蜂鸣照常，网页依然能显示“哪个键被按下”。
+void cmdSetLock(const String& args) {
+  String v = args;
+  v.trim();
+  if (v.startsWith("lock=")) v = v.substring(5);
+  if (v.startsWith("enabled=")) v = v.substring(8);
+  v.toLowerCase();
+
+  bool on;
+  if (v == "1" || v == "true" || v == "on") on = true;
+  else if (v == "0" || v == "false" || v == "off") on = false;
+  else { txErr("bad value"); return; }
+
+  // 无论加锁还是解锁，先把手里的按键全部松掉，避免残留按下状态。
+  resetHIDStates();
+  hidLocked = on;
+  cmdLock();
+}
+
+void cmdFactory() {  prefs.clear();
 
   for (int i = 0; i < 10; i++) {
     btnAction[i] = i % BUILTIN_ACTION_COUNT;
     btnDoubleAction[i] = ACTION_NONE;
     btnLongAction[i] = ACTION_NONE;
     btnAdvancedFlags[i] = 0;
+    neutralAction[i] = NEUTRAL_USE_COMBO;
     neutralMap[i] = {0, 0, "未映射"};
     btnClickCounts[i] = 0;
   }
@@ -1328,8 +1497,9 @@ void handleCommand(const String& raw) {
   if (line == "CUSTOMS?") { cmdCustoms(); return; }
   if (line == "SOUND?") { cmdSound(); return; }
   if (line == "INFO?") { cmdInfo(); return; }
+  if (line == "LOCK?") { cmdLock(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? CUSTOMS? SOUND? INFO? | SAVE ... | SETMAP ... | CLEARMAP ... | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? CUSTOMS? SOUND? LOCK? INFO? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -1349,6 +1519,7 @@ void handleCommand(const String& raw) {
   if (line.startsWith("CUSTOMSAVE ")) { cmdCustomSave(line.substring(11)); return; }
   if (line.startsWith("CUSTOMDEL ")) { cmdCustomDel(line.substring(10)); return; }
   if (line.startsWith("SOUND ")) { cmdSetSound(line.substring(6)); return; }
+  if (line.startsWith("LOCK ")) { cmdSetLock(line.substring(5)); return; }
   if (line == "SOUNDTEST") {
     beepKey();
     txEvent("SOUND:TEST");
@@ -1362,7 +1533,7 @@ void handleCommand(const String& raw) {
 
 // 逐行读取 USB 串口命令，不阻塞主循环
 void handleSerialInput() {
-  static char rbuf[256];
+  static char rbuf[512];
   static uint16_t rlen = 0;
 
   while (Serial.available() > 0) {
@@ -1384,9 +1555,17 @@ void handleSerialInput() {
 }
 
 // ================= 输入扫描 =================
-void triggerMacroSingle(int idx) {
+// 高级触发（双击 / 长按）只在“宏”和“键盘映射”两种模式生效。
+bool advancedSupportedMode() {
+  return currentMode == MODE_MACRO || currentMode == MODE_NEUTRAL;
+}
+
+// 当前模式下按一下键的“主要动作”：
+// 宏模式 -> btnAction；键盘映射模式 -> neutralAction（无则回落到组合键）。
+void triggerPrimary(int idx) {
   if (idx < 0 || idx >= 10) return;
-  executeAction(btnAction[idx]);
+  if (currentMode == MODE_NEUTRAL) executeNeutral(idx);
+  else executeAction(btnAction[idx]);
 }
 
 void handleAdvancedButtonPress(int idx, uint32_t now) {
@@ -1397,7 +1576,7 @@ void handleAdvancedButtonPress(int idx, uint32_t now) {
 
   // 未启用双击/长按时，完全保持原始即时响应（按下立即执行）。
   if (!advancedDoubleEnabled(idx) && !advancedLongEnabled(idx)) {
-    triggerMacroSingle(idx);
+    triggerPrimary(idx);
     return;
   }
 }
@@ -1428,11 +1607,23 @@ void handleAdvancedButtonRelease(int idx, uint32_t now) {
       s.waitingDouble = true;
     }
   } else if (advancedLongEnabled(idx)) {
-    triggerMacroSingle(idx);
+    triggerPrimary(idx);
   }
 }
 
 void processAdvancedButtonTimers(uint32_t now) {
+  // 不在支持的模式时，必须把状态清干净。
+  // 否则“宏模式按住 -> 切到别的档 -> 松开”会让长按动作在错误的模式里补发一次。
+  if (!advancedSupportedMode()) {
+    for (int i = 0; i < 10; i++) {
+      advBtnStates[i].pressed = false;
+      advBtnStates[i].waitingDouble = false;
+      advBtnStates[i].clickCount = 0;
+      advBtnStates[i].longTriggered = false;
+    }
+    return;
+  }
+
   for (int i = 0; i < 10; i++) {
     AdvancedButtonState& s = advBtnStates[i];
 
@@ -1442,12 +1633,12 @@ void processAdvancedButtonTimers(uint32_t now) {
       s.longTriggered = true;
       s.clickCount = 0;
       s.waitingDouble = false;
-      beepKey();
+      // 长按不再额外蜂鸣：按下时已经响过一次，连响两声会让人以为触发了两次。
     }
 
     if (!s.pressed && s.waitingDouble &&
         (uint32_t)(now - s.lastReleaseTime) > DOUBLE_CLICK_WINDOW_MS) {
-      triggerMacroSingle(i);
+      triggerPrimary(i);
       s.clickCount = 0;
       s.waitingDouble = false;
     }
@@ -1459,12 +1650,9 @@ void dispatchButtonActionOnce(int idx, uint32_t now) {
 
   ButtonState& state = btnStates[idx];
 
+  // 一次“按下”只派发一次。之前还有一条 90ms 的时间守卫，
+  // 但它比 70ms 的重武装窗口更长，快速连点时会白白吞掉一次按键，已移除。
   if (state.dispatchedGeneration == state.pressGeneration) return;
-
-  if (state.lastEventTime != 0 &&
-      (uint32_t)(now - state.lastEventTime) < ACTION_DUP_GUARD_MS) {
-    return;
-  }
 
   state.dispatchedGeneration = state.pressGeneration;
   state.lastEventTime = now;
@@ -1473,16 +1661,16 @@ void dispatchButtonActionOnce(int idx, uint32_t now) {
 
   if (currentMode == MODE_GAMEPAD) return;
 
-  if (currentMode == MODE_MACRO) {
+  // 两种模式统一走高级触发引擎，键盘映射模式也支持双击 / 长按。
+  if (currentMode == MODE_MACRO || currentMode == MODE_NEUTRAL) {
     handleAdvancedButtonPress(idx, now);
-  } else if (currentMode == MODE_NEUTRAL) {
-    executeNeutral(idx);
   }
 
-  txEventf("BTN_ACTION K%d GEN=%lu MODE=%d",
+  txEventf("BTN_ACTION K%d GEN=%lu MODE=%d%s",
            idx + 1,
            (unsigned long)state.pressGeneration,
-           (int)currentMode);
+           (int)currentMode,
+           hidLocked ? " LOCK=1" : "");
 }
 
 void scanButton(int idx, uint32_t now) {
@@ -1520,7 +1708,7 @@ void scanButton(int idx, uint32_t now) {
       state.armedForPress = true;
     }
 
-    if (currentMode == MODE_MACRO) {
+    if (currentMode == MODE_MACRO || currentMode == MODE_NEUTRAL) {
       handleAdvancedButtonRelease(idx, now);
     }
     return;
@@ -1616,7 +1804,10 @@ void setup() {
   Keyboard.begin();
   Consumer.begin();
   Gamepad.begin();
+  Mouse.begin();
   USB.begin();
+
+  hidLocked = false;   // 上电默认解锁；网页连接后会自动 LOCK 1
 
   updateMode(true);
 
@@ -1649,7 +1840,9 @@ void loop() {
 
   if (currentMode == MODE_GAMEPAD) {
     for (int i = 0; i < 10; i++) {
-      bool pressed = btnStates[i].debouncedState;
+      // 锁定时按“全部松开”处理：既不会把手柄按键发给电脑，
+      // 解锁时也能立刻恢复真实状态。
+      bool pressed = hidLocked ? false : btnStates[i].debouncedState;
       if (pressed == lastGamepadState[i]) continue;
 
       if (pressed) Gamepad.pressButton(i);
