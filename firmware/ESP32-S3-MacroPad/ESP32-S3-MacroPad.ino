@@ -32,7 +32,7 @@
 #include <driver/gpio.h>
 #include <stdarg.h>
 
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 #define FW_BUILD   "2026-12-16"
 #define FW_PROTOCOL 2
 
@@ -106,6 +106,20 @@ KeyMap neutralMap[10];
 const int16_t NEUTRAL_USE_COMBO = -1;
 int16_t neutralAction[10];
 
+// 手柄模式：每个实体按键映射到哪个手柄按钮（0..31，-1 = 不映射）
+// 默认 0..9，与 v2.0 行为完全一致（K1 -> 按钮 1）。
+int16_t gamepadBtnMap[10];
+
+// 编码器当作摇杆/十字键时，只能“点一下”再回中。
+// 这里记录一个待复位的轴向脉冲，由 loop 里的定时处理复位，不用 delay。
+enum AxisKind : uint8_t { AX_NONE = 0, AX_LEFT_X, AX_RIGHT_X, AX_HAT };
+struct AxisPulse {
+  AxisKind kind;
+  int8_t value;
+  uint32_t until;
+};
+AxisPulse axisPulse = {AX_NONE, 0, 0};
+
 CustomMacro customMacros[CUSTOM_MACRO_MAX];
 
 // 每个模式独立的编码器配置
@@ -138,6 +152,9 @@ ButtonState btnStates[10];
 ButtonState encSwState;
 
 bool lastGamepadState[10] = {false};
+// 记录“上一次真正按下的手柄按钮号”。映射可以在按住时被改掉，
+// 松开时必须按旧的按钮号发 release，否则会留下卡住的按钮。
+int16_t lastGamepadButton[10] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 
 // Product-grade button filter.
 const uint32_t DEBOUNCE_DELAY = 28;
@@ -298,10 +315,16 @@ void resetHIDStates() {
   Keyboard.releaseAll();
   Consumer.release();
 
+  for (int i = 0; i < 32; i++) Gamepad.releaseButton((uint8_t)i);
   for (int i = 0; i < 10; i++) {
-    Gamepad.releaseButton(i);
     lastGamepadState[i] = false;
+    lastGamepadButton[i] = -1;
   }
+  // 摇杆/十字键回中，避免切模式后摇杆卡在偏转状态
+  Gamepad.leftStick(0, 0);
+  Gamepad.rightStick(0, 0);
+  Gamepad.hat(HAT_CENTER);
+  axisPulse.kind = AX_NONE;
 }
 
 String jsonEscape(const char* s) {
@@ -328,11 +351,16 @@ bool validAction(int value) {
 }
 
 bool validEncAction(int value) {
-  return value >= 0 && value <= 6;
+  return value >= 0 && value <= 9;
 }
 
 bool validMap(int mods, int key) {
   return mods >= 0 && mods <= 15 && key >= 0 && key <= 255;
+}
+
+// 手柄按钮位：0..31；-1 表示“这个键在手柄模式下不映射”
+bool validGamepadButton(int value) {
+  return value >= -1 && value <= 31;
 }
 
 // ================= 动作执行 =================
@@ -432,6 +460,21 @@ void executeAction(int action) {
 // ================= NVS 配置读写 =================
 // 使用少量二进制 Blob 保存配置，避免一次保存产生大量 NVS 写操作。
 // 保留旧键读取逻辑，首次启动时自动迁移，不破坏已有配置。
+// 迁移用的中间结构：任何版本的配置都先读进这里，
+// 统一校验后再一次性写进全局变量，避免迁移分支各写一套赋值。
+struct CoreState {
+  int16_t btnAction[10];
+  int16_t encActionMode[3];
+  int16_t encSwActionMode[3];
+  int16_t btnDoubleAction[10];
+  int16_t btnLongAction[10];
+  int16_t neutralAction[10];
+  int16_t gamepadBtnMap[10];
+  uint8_t btnAdvancedFlags[10];
+  uint8_t keySoundEnabled;
+};
+
+// ---------------- v5：当前版本 ----------------
 struct CoreConfigBlob {
   uint32_t magic;
   uint16_t version;
@@ -441,13 +484,30 @@ struct CoreConfigBlob {
   int16_t encSwActionMode[3];
   int16_t btnDoubleAction[10];
   int16_t btnLongAction[10];
-  int16_t neutralAction[10];      // v4 新增：NEUTRAL 模式的按键动作
+  int16_t neutralAction[10];
+  int16_t gamepadBtnMap[10];      // v5 新增：按键 -> 手柄按钮
   uint8_t btnAdvancedFlags[10];
   uint8_t keySoundEnabled;
   uint32_t crc32;
 };
 
-// v3（v2.0-usb）实际写入 NVS 的布局，仅用于升级时读取迁移。
+// ---------------- v4（v2.1.0）：有 neutralAction，没有 gamepadBtnMap ----------------
+struct CoreConfigBlobV4 {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t length;
+  int16_t btnAction[10];
+  int16_t encActionMode[3];
+  int16_t encSwActionMode[3];
+  int16_t btnDoubleAction[10];
+  int16_t btnLongAction[10];
+  int16_t neutralAction[10];
+  uint8_t btnAdvancedFlags[10];
+  uint8_t keySoundEnabled;
+  uint32_t crc32;
+};
+
+// ---------------- v3（v2.0-usb）原始布局 ----------------
 // 字段顺序必须与 v2.0-usb 完全一致，否则迁移会读到错位数据。
 struct CoreConfigBlobV3 {
   uint32_t magic;
@@ -484,7 +544,7 @@ const uint32_t NVS_NEUTRAL_MAGIC = 0x44564E32UL;
 const uint32_t NVS_CUSTOM_MAGIC = 0x44564D32UL;
 
 // 三个配置块各自独立版本号：改其中一个时，另外两个不会因为版本不匹配被清掉。
-const uint16_t CONFIG_VERSION = 4;          // core
+const uint16_t CONFIG_VERSION = 5;          // core
 const uint16_t CONFIG_VERSION_NEUTRAL = 3;
 const uint16_t CONFIG_VERSION_CUSTOM = 3;
 
@@ -505,6 +565,17 @@ uint32_t blobCrc(T blob) {
   return crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob));
 }
 
+// 校验一个已读出的 Blob：魔数、版本、长度、CRC 全对才算有效。
+template<typename T>
+bool blobValid(T& blob, uint32_t magic, uint16_t version) {
+  if (blob.magic != magic || blob.version != version || blob.length != sizeof(blob)) return false;
+  uint32_t saved = blob.crc32;
+  blob.crc32 = 0;
+  if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) != saved) return false;
+  blob.crc32 = saved;
+  return true;
+}
+
 void saveCoreConfigNVS() {
   CoreConfigBlob blob{};
   blob.magic = NVS_CORE_MAGIC;
@@ -515,6 +586,7 @@ void saveCoreConfigNVS() {
     blob.btnDoubleAction[i] = (int16_t)btnDoubleAction[i];
     blob.btnLongAction[i] = (int16_t)btnLongAction[i];
     blob.neutralAction[i] = (int16_t)neutralAction[i];
+    blob.gamepadBtnMap[i] = (int16_t)gamepadBtnMap[i];
     blob.btnAdvancedFlags[i] = btnAdvancedFlags[i];
   }
   for (int i = 0; i < 3; i++) {
@@ -535,7 +607,8 @@ void saveNeutralConfigNVS() {
   blob.length = sizeof(blob);
   memcpy(blob.maps, neutralMap, sizeof(neutralMap));
   blob.crc32 = blobCrc(blob);
-  prefs.putBytes("neutralCfg", &blob, sizeof(blob));}
+  prefs.putBytes("neutralCfg", &blob, sizeof(blob));
+}
 
 void saveCustomConfigNVS() {
   CustomConfigBlob blob{};
@@ -589,67 +662,121 @@ void loadCustomMacros() {
   if (!customLoaded) saveCustomConfigNVS();
 }
 
-// 把一组原始数组值应用到全局配置（v4 正常读取与 v3 迁移共用）
-static void applyCoreValues(const int16_t* bAct, const int16_t* encA, const int16_t* encSw,
-                            const int16_t* dAct, const int16_t* lAct, const int16_t* nAct,
-                            const uint8_t* flags, uint8_t sound) {
+// 默认值：与“恢复出厂设置”保持一致
+static void coreStateDefaults(CoreState& s) {
   for (int i = 0; i < 10; i++) {
-    btnAction[i] = bAct[i];
-    if (!validAction(btnAction[i])) btnAction[i] = ACTION_NONE;
-    btnDoubleAction[i] = dAct[i];
-    if (!validAction(btnDoubleAction[i])) btnDoubleAction[i] = ACTION_NONE;
-    btnLongAction[i] = lAct[i];
-    if (!validAction(btnLongAction[i])) btnLongAction[i] = ACTION_NONE;
-    neutralAction[i] = nAct ? (int16_t)nAct[i] : (int16_t)NEUTRAL_USE_COMBO;
-    if (neutralAction[i] != NEUTRAL_USE_COMBO && !validAction(neutralAction[i]))
-      neutralAction[i] = NEUTRAL_USE_COMBO;
-    btnAdvancedFlags[i] = flags[i] & (ADV_DOUBLE | ADV_LONG);
+    s.btnAction[i] = (int16_t)(i % BUILTIN_ACTION_COUNT);
+    s.btnDoubleAction[i] = (int16_t)ACTION_NONE;
+    s.btnLongAction[i] = (int16_t)ACTION_NONE;
+    s.neutralAction[i] = (int16_t)NEUTRAL_USE_COMBO;
+    s.gamepadBtnMap[i] = (int16_t)i;      // 与 v2.0 一致：K1 -> 按钮 1
+    s.btnAdvancedFlags[i] = 0;
   }
   for (int i = 0; i < 3; i++) {
-    encActionMode[i] = encA[i];
+    s.encActionMode[i] = 0;
+    s.encSwActionMode[i] = (int16_t)ACTION_NONE;
+  }
+  s.keySoundEnabled = 1;
+}
+
+// 校验并写入全局变量
+static void coreStateApply(const CoreState& s) {
+  for (int i = 0; i < 10; i++) {
+    btnAction[i] = s.btnAction[i];
+    if (!validAction(btnAction[i])) btnAction[i] = ACTION_NONE;
+    btnDoubleAction[i] = s.btnDoubleAction[i];
+    if (!validAction(btnDoubleAction[i])) btnDoubleAction[i] = ACTION_NONE;
+    btnLongAction[i] = s.btnLongAction[i];
+    if (!validAction(btnLongAction[i])) btnLongAction[i] = ACTION_NONE;
+    neutralAction[i] = s.neutralAction[i];
+    if (neutralAction[i] != NEUTRAL_USE_COMBO && !validAction(neutralAction[i]))
+      neutralAction[i] = NEUTRAL_USE_COMBO;
+    gamepadBtnMap[i] = s.gamepadBtnMap[i];
+    if (!validGamepadButton(gamepadBtnMap[i])) gamepadBtnMap[i] = (int16_t)i;
+    btnAdvancedFlags[i] = s.btnAdvancedFlags[i] & (ADV_DOUBLE | ADV_LONG);
+  }
+  for (int i = 0; i < 3; i++) {
+    encActionMode[i] = s.encActionMode[i];
     if (!validEncAction(encActionMode[i])) encActionMode[i] = 0;
-    encSwActionMode[i] = encSw[i];
+    encSwActionMode[i] = s.encSwActionMode[i];
     if (!validAction(encSwActionMode[i])) encSwActionMode[i] = ACTION_NONE;
   }
-  keySoundEnabled = sound != 0;
+  keySoundEnabled = s.keySoundEnabled != 0;
 }
 
 bool loadCoreConfigBlob() {
-  // ---------- v4：当前版本 ----------
+  CoreState st;
+  coreStateDefaults(st);
+  int foundVersion = 0;
+
+  // ---------- v5：当前版本 ----------
   if (prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlob)) {
-    CoreConfigBlob blob{};
-    if (prefs.getBytes("coreCfg", &blob, sizeof(blob)) == sizeof(blob) &&
-        blob.magic == NVS_CORE_MAGIC && blob.version == CONFIG_VERSION &&
-        blob.length == sizeof(blob)) {
-      uint32_t saved = blob.crc32;
-      blob.crc32 = 0;
-      if (crc32Calc(reinterpret_cast<const uint8_t*>(&blob), sizeof(blob)) == saved) {
-        applyCoreValues(blob.btnAction, blob.encActionMode, blob.encSwActionMode,
-                        blob.btnDoubleAction, blob.btnLongAction, blob.neutralAction,
-                        blob.btnAdvancedFlags, blob.keySoundEnabled);
-        return true;
+    CoreConfigBlob b{};
+    if (prefs.getBytes("coreCfg", &b, sizeof(b)) == sizeof(b) &&
+        blobValid(b, NVS_CORE_MAGIC, CONFIG_VERSION)) {
+      for (int i = 0; i < 10; i++) {
+        st.btnAction[i] = b.btnAction[i];
+        st.btnDoubleAction[i] = b.btnDoubleAction[i];
+        st.btnLongAction[i] = b.btnLongAction[i];
+        st.neutralAction[i] = b.neutralAction[i];
+        st.gamepadBtnMap[i] = b.gamepadBtnMap[i];
+        st.btnAdvancedFlags[i] = b.btnAdvancedFlags[i];
       }
+      for (int i = 0; i < 3; i++) {
+        st.encActionMode[i] = b.encActionMode[i];
+        st.encSwActionMode[i] = b.encSwActionMode[i];
+      }
+      st.keySoundEnabled = b.keySoundEnabled;
+      foundVersion = 5;
     }
   }
 
-  // ---------- v3（v2.0-usb）：按字段迁移，不丢用户配置 ----------
-  if (prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlobV3)) {
-    CoreConfigBlobV3 old{};
-    if (prefs.getBytes("coreCfg", &old, sizeof(old)) == sizeof(old) &&
-        old.magic == NVS_CORE_MAGIC && old.version == 3 &&
-        old.length == sizeof(old)) {
-      uint32_t saved = old.crc32;
-      old.crc32 = 0;
-      if (crc32Calc(reinterpret_cast<const uint8_t*>(&old), sizeof(old)) == saved) {
-        applyCoreValues(old.btnAction, old.encActionMode, old.encSwActionMode,
-                        old.btnDoubleAction, old.btnLongAction, nullptr,
-                        old.btnAdvancedFlags, old.keySoundEnabled);
-        saveCoreConfigNVS();   // 就地升级到 v4，下次启动直接走 v4 分支
-        return true;
+  // ---------- v4（v2.1.0）：没有手柄映射，沿用默认 1:1 ----------
+  if (!foundVersion && prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlobV4)) {
+    CoreConfigBlobV4 b{};
+    if (prefs.getBytes("coreCfg", &b, sizeof(b)) == sizeof(b) &&
+        blobValid(b, NVS_CORE_MAGIC, 4)) {
+      for (int i = 0; i < 10; i++) {
+        st.btnAction[i] = b.btnAction[i];
+        st.btnDoubleAction[i] = b.btnDoubleAction[i];
+        st.btnLongAction[i] = b.btnLongAction[i];
+        st.neutralAction[i] = b.neutralAction[i];
+        st.btnAdvancedFlags[i] = b.btnAdvancedFlags[i];
       }
+      for (int i = 0; i < 3; i++) {
+        st.encActionMode[i] = b.encActionMode[i];
+        st.encSwActionMode[i] = b.encSwActionMode[i];
+      }
+      st.keySoundEnabled = b.keySoundEnabled;
+      foundVersion = 4;
     }
   }
-  return false;
+
+  // ---------- v3（v2.0-usb）：没有 neutralAction / gamepadBtnMap ----------
+  if (!foundVersion && prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlobV3)) {
+    CoreConfigBlobV3 b{};
+    if (prefs.getBytes("coreCfg", &b, sizeof(b)) == sizeof(b) &&
+        blobValid(b, NVS_CORE_MAGIC, 3)) {
+      for (int i = 0; i < 10; i++) {
+        st.btnAction[i] = b.btnAction[i];
+        st.btnDoubleAction[i] = b.btnDoubleAction[i];
+        st.btnLongAction[i] = b.btnLongAction[i];
+        st.btnAdvancedFlags[i] = b.btnAdvancedFlags[i];
+      }
+      for (int i = 0; i < 3; i++) {
+        st.encActionMode[i] = b.encActionMode[i];
+        st.encSwActionMode[i] = b.encSwActionMode[i];
+      }
+      st.keySoundEnabled = b.keySoundEnabled;
+      foundVersion = 3;
+    }
+  }
+
+  if (!foundVersion) return false;
+
+  coreStateApply(st);
+  if (foundVersion < CONFIG_VERSION) saveCoreConfigNVS();   // 就地升级，下次启动走新分支
+  return true;
 }
 
 bool loadNeutralConfigBlob() {
@@ -677,6 +804,8 @@ void validateNeutralMaps() {
 
 void loadConfig() {
   initAdvancedStates();
+  // 旧配置没有手柄映射时，默认保持 K1->按钮1 的一一对应
+  for (int i = 0; i < 10; i++) gamepadBtnMap[i] = (int16_t)i;
   bool coreLoaded = loadCoreConfigBlob();
   bool neutralLoaded = loadNeutralConfigBlob();
 
@@ -770,6 +899,32 @@ void setupEncoderInterrupts() {
   attachInterrupt(digitalPinToInterrupt(ENC_DT_PIN), encoderISR, CHANGE);
 }
 
+// ---------- 摇杆 / 十字键脉冲 ----------
+// 编码器只有“转一下”，而摇杆是绝对量：推一下再回中，靠定时复位实现，不阻塞主循环。
+void applyAxis(AxisKind kind, int8_t value) {
+  switch (kind) {
+    case AX_LEFT_X:  Gamepad.leftStick(value, 0); break;
+    case AX_RIGHT_X: Gamepad.rightStick(value, 0); break;
+    case AX_HAT:     Gamepad.hat((uint8_t)value); break;
+    default: break;
+  }
+}
+
+void gamepadAxisPulse(AxisKind kind, int8_t value, uint32_t holdMs) {
+  if (hidLocked) return;
+  applyAxis(kind, value);
+  axisPulse.kind = kind;
+  axisPulse.value = value;
+  axisPulse.until = millis() + holdMs;
+}
+
+void processAxisPulse(uint32_t now) {
+  if (axisPulse.kind == AX_NONE) return;
+  if ((int32_t)(now - axisPulse.until) < 0) return;
+  applyAxis(axisPulse.kind, (int8_t)HAT_CENTER);
+  axisPulse.kind = AX_NONE;
+}
+
 void executeNeutral(int idx) {
   if (idx < 0 || idx >= 10) return;
   // 绑定了动作（内置动作 / 自定义快捷键）时优先走动作通道，
@@ -811,6 +966,23 @@ void executeEncAction(int action, int direction) {
       break;
     case 5:
       executeKeyCombo(direction > 0 ? 0x01 : 0x03, KEY_TAB);
+      break;
+    case 7:
+      // 横向滚动：按住 Shift 再滚轮（浏览器 / 编辑器通用），
+      // 不用 pan 参数，兼容 arduino-esp32 2.x 的 USBHIDMouse API。
+      Keyboard.press(KEY_LEFT_SHIFT);
+      delay(HID_HOLD_MS);
+      Mouse.move(0, 0, (int8_t)(direction > 0 ? 1 : -1));
+      delay(HID_HOLD_MS);
+      Keyboard.releaseAll();
+      break;
+    case 8:
+      // 手柄左摇杆 X：点一下再回中
+      gamepadAxisPulse(AX_LEFT_X, (int8_t)(direction > 0 ? 100 : -100), 90);
+      break;
+    case 9:
+      // 手柄十字键左右
+      gamepadAxisPulse(AX_HAT, (int8_t)(direction > 0 ? HAT_RIGHT : HAT_LEFT), 90);
       break;
     default:
       break;
@@ -1064,6 +1236,15 @@ void cmdMacro(const String& modeArg) {
     j += "],";
   } else {
     j = "{";
+    if (idx == 1) {
+      // 手柄模式下顺便带出按键映射，网页不用多发一条命令
+      j += "\"btnMap\":[";
+      for (int i = 0; i < 10; i++) {
+        j += String((int)gamepadBtnMap[i]);
+        if (i < 9) j += ",";
+      }
+      j += "],";
+    }
   }
   j += "\"enc\":";
   j += String(encActionMode[idx]);
@@ -1119,6 +1300,41 @@ void cmdMaps() {
   txJson(j);
 }
 
+// 手柄模式：读取 / 设置“实体按键 -> HID 手柄按钮号”
+void cmdGameMaps() {
+  String j;
+  j.reserve(140);
+  j = "{\"btn\":[";
+  for (int i = 0; i < 10; i++) {
+    j += String((int)gamepadBtnMap[i]);
+    if (i < 9) j += ",";
+  }
+  j += "]}";
+  txJson(j);
+}
+
+void cmdSetGamepadMap(const String& args) {
+  KvPair kv[4];
+  int n = parsePairs(args, kv, 4);
+  const String* pIdx = pairValue(kv, n, "idx");
+  const String* pBtn = pairValue(kv, n, "btn");
+  if (!pIdx || !pBtn) { txErr("missing idx/btn"); return; }
+
+  int idx = pIdx->toInt();
+  int btn = pBtn->toInt();
+  if (idx < 0 || idx > 9 || !validGamepadButton(btn)) { txErr("invalid"); return; }
+
+  gamepadBtnMap[idx] = (int16_t)btn;
+  saveCoreConfigNVS();
+  txOk();
+}
+
+void cmdResetGamepadMap() {
+  for (int i = 0; i < 10; i++) gamepadBtnMap[i] = (int16_t)i;
+  saveCoreConfigNVS();
+  txOk();
+}
+
 void cmdCustoms() {
   String j;
   j.reserve(2800);
@@ -1163,8 +1379,8 @@ void cmdInfo() {
   j += String(CUSTOM_MACRO_MAX);
   j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":false";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\"]";
-  j += ",\"encActions\":7}";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\"]";
+  j += ",\"encActions\":10}";
   txJson(j);
 }
 
@@ -1446,6 +1662,7 @@ void cmdFactory() {  prefs.clear();
     btnLongAction[i] = ACTION_NONE;
     btnAdvancedFlags[i] = 0;
     neutralAction[i] = NEUTRAL_USE_COMBO;
+    gamepadBtnMap[i] = (int16_t)i;
     neutralMap[i] = {0, 0, "未映射"};
     btnClickCounts[i] = 0;
   }
@@ -1494,12 +1711,13 @@ void handleCommand(const String& raw) {
   if (line == "BTN?") { cmdButtons(); return; }
   if (line == "ADV?") { cmdAdvanced(); return; }
   if (line == "MAPS?") { cmdMaps(); return; }
+  if (line == "GMAPS?") { cmdGameMaps(); return; }
   if (line == "CUSTOMS?") { cmdCustoms(); return; }
   if (line == "SOUND?") { cmdSound(); return; }
   if (line == "INFO?") { cmdInfo(); return; }
   if (line == "LOCK?") { cmdLock(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? CUSTOMS? SOUND? LOCK? INFO? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -1513,6 +1731,8 @@ void handleCommand(const String& raw) {
   if (line.startsWith("SAVE ")) { cmdSave(line.substring(5)); return; }
   if (line.startsWith("ADVSAVE ")) { cmdAdvSave(line.substring(8)); return; }
   if (line.startsWith("SETMAP ")) { cmdSetMap(line.substring(7)); return; }
+  if (line.startsWith("SETGMAP ")) { cmdSetGamepadMap(line.substring(8)); return; }
+  if (line == "RESETGMAP") { cmdResetGamepadMap(); return; }
   if (line.startsWith("CLEARMAP ")) { cmdClearMap(line.substring(9)); return; }
   if (line == "RESETMAPS") { cmdResetMaps(); return; }
   if (line == "RESETCOUNTS") { cmdResetCounts(); return; }
@@ -1838,16 +2058,28 @@ void loop() {
     scanButton(i, now);
   }
 
+  processAxisPulse(now);
+
   if (currentMode == MODE_GAMEPAD) {
     for (int i = 0; i < 10; i++) {
       // 锁定时按“全部松开”处理：既不会把手柄按键发给电脑，
       // 解锁时也能立刻恢复真实状态。
-      bool pressed = hidLocked ? false : btnStates[i].debouncedState;
-      if (pressed == lastGamepadState[i]) continue;
+      const int16_t target = gamepadBtnMap[i];
+      bool pressed = hidLocked ? false : (target >= 0 && btnStates[i].debouncedState);
 
-      if (pressed) Gamepad.pressButton(i);
-      else Gamepad.releaseButton(i);
-
+      if (pressed) {
+        // 按钮号可能刚被改掉：先松开旧按钮，再按新按钮。
+        if (!lastGamepadState[i] || lastGamepadButton[i] != target) {
+          if (lastGamepadState[i] && lastGamepadButton[i] >= 0)
+            Gamepad.releaseButton((uint8_t)lastGamepadButton[i]);
+          Gamepad.pressButton((uint8_t)target);
+          lastGamepadButton[i] = target;
+        }
+      } else if (lastGamepadState[i]) {
+        if (lastGamepadButton[i] >= 0)
+          Gamepad.releaseButton((uint8_t)lastGamepadButton[i]);
+        lastGamepadButton[i] = -1;
+      }
       lastGamepadState[i] = pressed;
     }
   } else {

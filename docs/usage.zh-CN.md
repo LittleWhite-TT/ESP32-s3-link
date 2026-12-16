@@ -388,6 +388,8 @@ Arduino IDE → **Tools** 菜单：
 ### 6.4 各页面功能
 
 - **宏按键**：给 10 个实体按键分别选功能；设置编码器旋转/按下。
+- **手柄**：把每个实体按键映射成任意 HID 手柄按钮（A/B/X/Y、Start、Select、L3/R3 等），
+  也可以设为“不映射”；编码器可选左摇杆左右、十字键左右。
 - **键盘映射**：点某个按键的“学习”，然后直接在电脑键盘上按组合键，
   例如 `Ctrl+C`、`Win+Shift+S`，立即写入设备。
   也可以用手动设置选择修饰键 + 按键。
@@ -423,9 +425,10 @@ Arduino IDE → **Tools** 菜单：
 | `STATUS?` | 模式、运行时间、内存、按键状态/计数、版本 |
 | `BTN?` | `JSON:{"pressed":[...],"counts":[...]}` |
 | `MACRO?macro` | 宏按键 10 个功能 + 编码器配置 |
-| `MACRO?gamepad` | 手柄模式编码器配置 |
+| `MACRO?gamepad` | 手柄模式编码器配置 + `btnMap`（10 个按键对应的按钮号） |
 | `MACRO?neutral` | 键盘映射模式编码器配置 |
 | `MAPS?` | 10 个键盘映射（mods/key/action/name） |
+| `GMAPS?` | 10 个按键的手柄按钮映射（-1 = 不映射） |
 | `CUSTOMS?` | 已启用的自定义快捷键 |
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
@@ -443,6 +446,8 @@ Arduino IDE → **Tools** 菜单：
 | `SETMAP idx=0;mods=1;key=99;name=复制` | 设置某个键盘映射（组合键） |
 | `SETMAP idx=0;action=4;name=音量+` | 把某个键直接绑到内置动作/自定义快捷键（v2.1.0+） |
 | `SETMAP idx=0;action=-1` | 从“动作”切回“组合键”（v2.1.0+） |
+| `SETGMAP idx=0;btn=11` | 把按键 1 映射成 Start；`btn=-1` 表示不发送（v2.2.0+） |
+| `RESETGMAP` | 手柄映射恢复为按键 1–10 → 按钮 1–10（v2.2.0+） |
 | `CLEARMAP idx=0` | 清除某个映射 |
 | `RESETMAPS` | 重置全部映射 |
 | `RESETCOUNTS` | 按键计数清零 |
@@ -466,6 +471,8 @@ Arduino IDE → **Tools** 菜单：
 
 > **能力位 `caps`（v2.1.0+）**：`INFO?` 返回 `lock` / `mouse` / `action-map` / `neutral-advanced`，
 > 表示固件支持锁定、原生鼠标滚轮、键盘映射绑动作、键盘映射支持双击长按。
+> **v2.2.0+** 追加 `gamepad-map`（手柄按键可重映射）与 `enc-extra`（编码器 7–9 号动作：
+> 鼠标横滚、左摇杆、十字键）。
 > 自己写上位机时先读 `caps`，再决定发哪些命令，就不会在旧固件上报错。
 
 ---

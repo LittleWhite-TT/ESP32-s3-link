@@ -7,10 +7,10 @@
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
 [![USB](https://img.shields.io/badge/USB-HID%20%2B%20CDC-success)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.1.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v2.2.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v2.1.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v2.2.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**。
 
@@ -59,7 +59,9 @@
 - **旋转编码器**：支持旋转 + 按下，每个模式可独立配置。
 - **双击 / 长按**：每个按键可配置额外动作，宏模式与键盘映射模式都生效。
 - **自定义快捷键**：最多 20 组，可分配给任意按键（两种模式通用）。
-- **原生鼠标滚轮**：编码器可直接输出滚轮，不需要任何上位机程序。
+- **手柄按键可重映射**：10 个实体按键可映射成任意 HID 手柄按钮（含 Start / Select / L3 / R3），也可设为不发送。
+- **原生鼠标滚轮**：编码器可直接输出滚轮、横向滚动，不需要任何上位机程序。
+- **编码器可当手柄用**：旋转编码器可输出左摇杆左右或十字键左右，适合当菜单翻页。
 - **改键时自动锁定**：网页连接设备后按键不会发到电脑，可以放心按。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空。
@@ -73,7 +75,7 @@
 | 模式 | 模式开关 | 行为 |
 | --- | --- | --- |
 | **MACRO** | GPIO8 接 GND | 每个按键执行预设宏 / 媒体键，编码器默认调音量 |
-| **GAMEPAD** | GPIO9 接 GND | 10 个按键变成 USB HID 手柄按钮 |
+| **GAMEPAD** | GPIO9 接 GND | 10 个按键变成 USB HID 手柄按钮（按钮号可自定义） |
 | **NEUTRAL** | 两个都不接 | 每个按键执行键盘映射，也可以直接绑内置动作 / 自定义快捷键 |
 | **ERROR** | 两个都接 GND | 接线错误，两个 LED 同时亮 |
 
@@ -347,12 +349,14 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | `BTN?` | 读取 10 个按键的按下状态与计数 |
 | `MACRO?` / `MACRO macro` | 读取 / 切换模式 |
 | `MAPS?` | 读取 10 个键盘映射 |
+| `GMAPS?` | 读取 10 个按键的手柄按钮映射 |
 | `CUSTOMS?` | 读取自定义快捷键 |
 | `ADV?` | 读取双击/长按配置 |
 | `SOUND?` / `SOUND 1` / `SOUND 0` | 读取 / 开关蜂鸣器 |
 | `LOCK?` / `LOCK 1` / `LOCK 0` | 读取 / 锁定 / 解锁 HID 输出（锁定期间不往电脑发任何按键） |
 | `SAVE ...` | 保存宏按键 / 编码器配置 |
 | `SETMAP ...` / `CLEARMAP ...` | 设置 / 清除键盘映射（支持 `action=` 直接绑内置动作或自定义快捷键） |
+| `SETGMAP idx=..;btn=..` / `RESETGMAP` | 设置 / 重置手柄按键映射（`btn=-1` 表示不发送） |
 | `CUSTOMSAVE ...` / `CUSTOMDEL ...` | 新建 / 删除自定义快捷键 |
 | `ADVSAVE ...` | 保存双击/长按 |
 | `FACTORY` | 恢复出厂并重启（会清空配置） |
@@ -365,6 +369,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 - 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`
 
 > 从 **v2.1.0** 起，`INFO?` 会返回 `caps` 能力位（`lock` / `mouse` / `action-map` / `neutral-advanced`），
+> 从 **v2.2.0** 起增加 `gamepad-map` / `enc-extra`，
 > 配置工具据此决定显示哪些功能，新旧固件搭配不会互相报错。
 
 完整协议见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 7 节。

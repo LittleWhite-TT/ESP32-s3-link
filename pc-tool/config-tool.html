@@ -184,6 +184,17 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
       </div>
     </div>
 
+    <div class="card" id="gamepadMapCard">
+      <div class="card-head">
+        <h2>手柄模式 · 按键映射</h2>
+        <span class="hint">每个实体按键可映射成任意手柄按钮，也可以不映射</span>
+      </div>
+      <div class="grid" id="gamepadMapGrid"></div>
+      <div class="btnrow">
+        <button class="btn-ghost btn-sm" id="btnResetGamepadMap">恢复默认（按键 1–10 对应按钮 1–10）</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head"><h2>手柄模式 · 编码器</h2></div>
       <label class="field">旋转编码器（旋转）</label>
@@ -368,10 +379,23 @@ const ACTION_NAMES = [
   '显示桌面 (Win+D)','任务视图 (Win+Tab)','Alt+Tab','后退','前进',
   '撤销 (Ctrl+Z)','保存 (Ctrl+S)','无动作'
 ];
-const ENC_NAMES = ['系统音量','屏幕亮度（暂不支持）','鼠标滚轮','页面缩放','虚拟桌面切换','标签页切换','无动作'];
+const ENC_NAMES = [
+  '系统音量', '屏幕亮度（暂不支持）', '鼠标滚轮', '页面缩放', '虚拟桌面切换', '标签页切换', '无动作',
+  '鼠标横向滚动（Shift+滚轮）', '手柄左摇杆左右', '手柄十字键左右'
+];
 // 某些编码器动作在固件里只发事件、不产生 HID 输出，网页里标记为不可选，
 // 避免“选了什么都没发生”。
 const ENC_DISABLED = new Set([1]);
+
+// 手柄按钮名（Linux input event codes 的常见命名，与固件使用的一致）
+const GAMEPAD_BUTTON_NAMES = [
+  'A', 'B', 'C', 'X', 'Y', 'Z', 'TL', 'TR', 'TL2', 'TR2',
+  'Select', 'Start', 'Mode', 'L3', 'R3',
+  '按钮 15', '按钮 16', '按钮 17', '按钮 18', '按钮 19',
+  '按钮 20', '按钮 21', '按钮 22', '按钮 23', '按钮 24',
+  '按钮 25', '按钮 26', '按钮 27', '按钮 28', '按钮 29',
+  '按钮 30', '按钮 31'
+];
 
 const COMBO_VALUE = '-1';     // SETMAP action=-1 表示“用组合键”
 const ACTION_NONE_ID = 17;    // 内置动作表最后一项“无动作”
@@ -414,7 +438,7 @@ const state = {
   lock: false,
   caps: [],
   macro: {btn:Array(10).fill(17), enc:0, encSw:17},
-  gamepad: {enc:0, encSw:17},
+  gamepad: {enc:0, encSw:17, btnMap: Array.from({length:10}, (_, i) => i)},
   neutral: {enc:0, encSw:17},
   maps: Array.from({length:10}, () => ({mods:0, key:0, action:-1, name:'未映射'})),
   customs: [],
@@ -933,7 +957,22 @@ function actionItems() {
 }
 
 function encItems() {
-  return ENC_NAMES.map((name, i) => ({ value: i, label: name, disabled: ENC_DISABLED.has(i) }));
+  const extra = state.caps.includes('enc-extra');
+  return ENC_NAMES
+    .map((name, i) => ({ value: i, label: name, disabled: ENC_DISABLED.has(i) }))
+    // 旧固件只认 0–6，多出来的选项会让它返回 ERR
+    .filter(it => extra || it.value <= 6);
+}
+
+function gamepadButtonItems() {
+  return [{ value: -1, label: '不映射' }].concat(
+    GAMEPAD_BUTTON_NAMES.map((name, i) => ({ value: i, label: (i + 1) + ' · ' + name }))
+  );
+}
+
+function gamepadButtonLabel(btn) {
+  if (btn < 0) return '不映射';
+  return GAMEPAD_BUTTON_NAMES[btn] || ('按钮 ' + btn);
 }
 
 function keyItems() {
@@ -982,13 +1021,61 @@ function renderMacro() {
   }
   setOptions($('macroEnc'), encItems(), state.macro.enc);
   setOptions($('macroEncSw'), actionItems(), state.macro.encSw);
-  setOptions($('gamepadEnc'), encItems(), state.gamepad.enc);
-  setOptions($('gamepadEncSw'), actionItems(), state.gamepad.encSw);
 
   $('macroEnc').onchange = () => { state.macro.enc = Number($('macroEnc').value); };
   $('macroEncSw').onchange = () => { state.macro.encSw = Number($('macroEncSw').value); };
+}
+
+function renderGamepad() {
+  const g = $('gamepadMapGrid');
+  g.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const card = document.createElement('div');
+    card.className = 'keycard';
+    card.dataset.key = i;
+
+    const num = document.createElement('div');
+    num.className = 'num';
+    num.textContent = '按键 ' + (i + 1);
+
+    const sel = document.createElement('select');
+    const current = state.gamepad.btnMap[i];
+    setOptions(sel, gamepadButtonItems(), current);
+    sel.onchange = () => setGamepadMap(i, Number(sel.value));
+
+    const val = document.createElement('div');
+    val.className = 'val';
+    val.textContent = current >= 0 ? ('→ ' + gamepadButtonLabel(current)) : '不发送';
+
+    card.append(num, sel, val);
+    g.appendChild(card);
+  }
+
+  setOptions($('gamepadEnc'), encItems(), state.gamepad.enc);
+  setOptions($('gamepadEncSw'), actionItems(), state.gamepad.encSw);
   $('gamepadEnc').onchange = () => { state.gamepad.enc = Number($('gamepadEnc').value); };
   $('gamepadEncSw').onchange = () => { state.gamepad.encSw = Number($('gamepadEncSw').value); };
+
+  const card = $('gamepadMapCard');
+  if (card) card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('gamepad-map');
+}
+
+async function setGamepadMap(idx, btn) {
+  if (!serial.port) { toast('请先连接设备', true); renderGamepad(); return; }
+  if (!(await runCmd('SETGMAP idx=' + idx + ';btn=' + btn, '按键 ' + (idx + 1) + ' 已映射'))) {
+    renderGamepad();
+    return;
+  }
+  state.gamepad.btnMap[idx] = btn;
+  renderGamepad();
+}
+
+async function resetGamepadMap() {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  if (!confirm('把手柄按键映射恢复成“按键 1–10 → 按钮 1–10”？')) return;
+  if (!(await runCmd('RESETGMAP', '手柄映射已恢复默认'))) return;
+  state.gamepad.btnMap = Array.from({ length: 10 }, (_, i) => i);
+  renderGamepad();
 }
 
 function actionLabel(action) {
@@ -1179,6 +1266,7 @@ function renderStatus(st) {
 // ===================== 读取全部配置 =====================
 function renderAll() {
   renderMacro();
+  renderGamepad();
   renderNeutral();
   renderManualEditor();
   renderCustomList();
@@ -1212,6 +1300,9 @@ async function refreshAll() {
     const gamepad = await send('MACRO?gamepad');
     state.gamepad.enc = gamepad.enc;
     state.gamepad.encSw = gamepad.encSw;
+    if (Array.isArray(gamepad.btnMap) && gamepad.btnMap.length === 10) {
+      state.gamepad.btnMap = gamepad.btnMap;
+    }
 
     const neutral = await send('MACRO?neutral');
     state.neutral.enc = neutral.enc;
@@ -1504,7 +1595,7 @@ async function exportConfig() {
     await refreshAll();
     const data = {
       type: 'esp32-macropad-config',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       macro: state.macro,
       gamepad: state.gamepad,
@@ -1573,6 +1664,16 @@ async function importConfig(file) {
       await send(cmd);
     }
 
+    // 5.1 手柄按键映射（旧固件没有这个能力，跳过）
+    if (data.gamepad && Array.isArray(data.gamepad.btnMap) && state.caps.includes('gamepad-map')) {
+      for (let i = 0; i < 10; i++) {
+        const btn = Number(data.gamepad.btnMap[i]);
+        if (Number.isInteger(btn) && btn >= -1 && btn <= 31) {
+          await send('SETGMAP idx=' + i + ';btn=' + btn);
+        }
+      }
+    }
+
     // 6. 高级触发
     if (data.adv && Array.isArray(data.adv.double)) {
       const parts = [];
@@ -1613,7 +1714,7 @@ function switchTab(name) {
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
 
-  if (name === 'macro') renderMacro();
+  if (name === 'macro') { renderMacro(); renderGamepad(); }
   if (name === 'neutral') renderNeutral();
   if (name === 'custom') renderCustomList();
   if (name === 'advanced') renderAdvanced();
@@ -1655,6 +1756,7 @@ function init() {
   $('btnReloadMacro').textContent = '重新读取';
   $('btnSaveMacroEnc').onclick = () => saveEncMode('macro', 'macroEnc', 'macroEncSw');
   $('btnSaveGamepadEnc').onclick = () => saveEncMode('gamepad', 'gamepadEnc', 'gamepadEncSw');
+  $('btnResetGamepadMap').onclick = resetGamepadMap;
   $('btnSaveNeutralEnc').onclick = () => saveEncMode('neutral', 'neutralEnc', 'neutralEncSw');
 
   $('btnCancelLearn').onclick = stopLearn;
