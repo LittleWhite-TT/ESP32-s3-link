@@ -21,7 +21,10 @@ firmware/
     ├── v2.1.0/
     │   └── ESP32-S3-MacroPad/
     │       └── ESP32-S3-MacroPad.ino
-    └── v2.2.0/
+    ├── v2.2.0/
+    │   └── ESP32-S3-MacroPad/
+    │       └── ESP32-S3-MacroPad.ino
+    └── v2.3.0/
         └── ESP32-S3-MacroPad/
             └── ESP32-S3-MacroPad.ino
 
@@ -30,7 +33,8 @@ pc-tool/
 └── archive/
     ├── v2.0-usb/config-tool.html
     ├── v2.1.0/config-tool.html
-    └── v2.2.0/config-tool.html
+    ├── v2.2.0/config-tool.html
+    └── v2.3.0/config-tool.html
 ```
 
 > 归档目录里的 `.ino` 保持“父文件夹名 = 文件名”，所以 **旧版固件可以直接用 Arduino IDE 打开并烧录**，

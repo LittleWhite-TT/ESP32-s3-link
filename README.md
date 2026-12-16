@@ -7,10 +7,10 @@
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
 [![USB](https://img.shields.io/badge/USB-HID%20%2B%20CDC-success)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.2.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v2.3.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v2.2.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v2.3.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**。
 
@@ -22,6 +22,8 @@
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 >
 > 用 Chrome / Edge 打开后点“连接设备”即可，不需要下载 HTML。
+>
+> 只想看看界面？打开 **`?demo=1`**（[演示模式](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html?demo=1)），不会连接设备。
 
 ---
 
@@ -63,6 +65,9 @@
 - **原生鼠标滚轮**：编码器可直接输出滚轮、横向滚动，不需要任何上位机程序。
 - **编码器可当手柄用**：旋转编码器可输出左摇杆左右或十字键左右，适合当菜单翻页。
 - **改键时自动锁定**：网页连接设备后按键不会发到电脑，可以放心按。
+- **布局总览**：网页里一眼看到当前模式下每个键、编码器的作用，按实体键会实时高亮。
+- **预设模板**：办公 / 媒体 / 游戏三套布局一键应用，也可导出 JSON 分享给别人。
+- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空。
 - **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备。

@@ -35,7 +35,8 @@ header{max-width:900px;margin:0 auto 16px;display:flex;align-items:center;justif
 #connText{font-size:13px;color:var(--muted);min-width:64px}
 .banner{border-radius:12px;padding:12px 14px;font-size:13px;margin-bottom:14px}
 .banner.warn{background:#2a1f12;border:1px solid #7c5312;color:#fbbf24}
-.banner.info{background:#122033;border:1px solid #1e4976;color:#93c5fd}
+.banner.info{background:#122033;border:1px solid #1e4976;color:#93c5fd;
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .banner.lock{background:#12251c;border:1px solid #17663f;color:#6ee7b7;display:flex;
   align-items:center;gap:12px;flex-wrap:wrap}
 .banner.lock b{color:#34d399}
@@ -48,6 +49,24 @@ header{max-width:900px;margin:0 auto 16px;display:flex;align-items:center;justif
 .keycard.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
 .keycard .dirty-dot{color:var(--amber);font-weight:700}
 button.dirty::after{content:" *";color:#fbbf24}
+
+/* 演示模式入口 */
+a.demo-link{color:var(--green);text-decoration:none}
+a.demo-link:hover{text-decoration:underline}
+
+/* 布局总览 */
+.layout{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.layout-key{background:#161b24;border:1px solid var(--line2);border-radius:12px;
+  padding:10px 8px;text-align:center;transition:border-color .12s, box-shadow .12s}
+.layout-key b{display:block;font-size:15px;color:var(--fg)}
+.layout-key span{display:block;margin-top:6px;font-size:11px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layout-key.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
+.layout-enc{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.layout-enc div{flex:1 1 220px;background:#161b24;border:1px solid var(--line2);
+  border-radius:12px;padding:10px 12px;font-size:13px}
+.layout-enc span{color:var(--muted)}
+@media (max-width:560px){.layout{grid-template-columns:repeat(2,1fr)}}
 .tabs{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs button{background:var(--line2);color:var(--muted);flex-shrink:0}
@@ -127,7 +146,8 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 <header>
   <div class="brand">
     <h1>ESP32-S3 按键配置工具</h1>
-    <small>无需 WiFi · 用 USB 数据线直接配置<span id="fwVersion"></span></small>
+    <small>无需 WiFi · 用 USB 数据线直接配置<span id="fwVersion"></span>
+      · 工具 v2.3.0 · <a class="demo-link" href="?demo=1">演示模式</a></small>
   </div>
   <div class="conn">
     <span class="badge" id="modeBadge" hidden>--</span>
@@ -142,6 +162,10 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
   <div class="banner lock" id="lockWarn" hidden>
     <span><b>设备已锁定</b> · 现在按实体按键不会发送到电脑，可以放心测试</span>
     <button class="btn-green btn-sm" id="btnUnlock">解锁并开始使用</button>
+  </div>
+  <div class="banner info" id="demoWarn" hidden>
+    <span><b>演示模式</b> · 不会连接真实设备，所有改动只留在当前标签页，刷新即恢复示例配置</span>
+    <button class="btn-ghost btn-sm" id="btnExitDemo">退出演示</button>
   </div>
   <div class="banner warn" id="browserWarn" hidden>
     当前浏览器不支持 Web Serial。请使用 <b>Chrome</b> 或 <b>Edge</b> 打开本页面（Firefox / Safari 不支持）。
@@ -334,6 +358,15 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
   <section class="tab" id="tab-device">
     <div class="card">
       <div class="card-head">
+        <h2>按键布局</h2>
+        <span class="hint">按当前模式显示每个键的作用 · 按下实体键时对应格子会亮</span>
+      </div>
+      <div class="layout" id="layoutGrid"></div>
+      <div class="layout-enc" id="layoutEncoder"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
         <h2>设备状态</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshStatus">刷新</button>
       </div>
@@ -358,6 +391,21 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
         <button class="btn-ghost grow" id="btnExport">导出配置到文件</button>
         <button class="btn-ghost grow" id="btnImport">从文件导入配置</button>
         <input type="file" id="fileImport" accept=".json,application/json" hidden>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>预设模板</h2>
+        <span class="hint">一键切换常用布局 · 会覆盖当前全部配置，建议先导出备份</span>
+      </div>
+      <div class="row">
+        <button class="btn-ghost grow" data-preset="office">办公</button>
+        <button class="btn-ghost grow" data-preset="media">媒体</button>
+        <button class="btn-ghost grow" data-preset="game">游戏</button>
+      </div>
+      <div class="note" style="margin-top:10px">
+        预置了按键功能、键盘映射、手柄按钮和编码器；应用后仍可逐项修改。
       </div>
     </div>
 
@@ -463,6 +511,11 @@ const serial = {
   keepReading: false, desync: false,
   readTask: null, connecting: false, connected: false, onDisconnect: null
 };
+
+// ===================== 演示模式 =====================
+// 打开 config-tool.html?demo=1 时，所有命令都在本页内模拟，
+// 不访问 Web Serial，用来预览界面 / 给 GitHub Pages 访客看。
+const demo = { active: false, lock: false, startedAt: 0, changes: 0 };
 
 // 把底层异常翻译成用户能看懂的提示
 function serialErrorText(e) {
@@ -690,6 +743,7 @@ async function connect() {
 }
 
 async function disconnect(silent) {
+  if (demo.active) { demoExit(); return; }
   serial.connected = false;
   state.lock = false;
   renderLock();
@@ -730,7 +784,7 @@ async function setLock(on) {
 
 function renderLock() {
   const el = $('lockWarn');
-  if (el) el.hidden = !state.lock;
+  if (el) el.hidden = demo.active || !state.lock;
 }
 
 async function readLoop() {
@@ -808,6 +862,7 @@ function applyMode(modeKey) {
   badge.className = 'badge ' + (MODE_CLASS[modeKey] || '');
   const st = $('stMode');
   if (st) st.textContent = label;
+  renderLayout();
 }
 
 // 固件切档时会主动发 SOUND:MACRO / GAMEPAD / KEYBOARD
@@ -836,6 +891,9 @@ function finishPending(err, value) {
 }
 
 function send(cmd, timeout = 5000) {
+  // 演示模式：不发串口，直接由本地状态机响应
+  if (demo.active) return demoCommand(cmd);
+
   const run = async () => {
     if (serial.desync) {
       serial.desync = false;
@@ -871,12 +929,276 @@ function send(cmd, timeout = 5000) {
   return p;
 }
 
+// ---------- 演示模式：本地命令模拟 ----------
+function kvParse(text) {
+  const out = {};
+  String(text || '').split(';').forEach(part => {
+    const i = part.indexOf('=');
+    if (i < 0) return;
+    out[part.slice(0, i).trim()] = part.slice(i + 1);
+  });
+  return out;
+}
+
+function demoSeed() {
+  demo.startedAt = Date.now();
+  demo.changes = 0;
+  demo.lock = false;
+  state.mode = 'neutral';
+
+  state.macro = {
+    btn: [0, 1, 2, 3, 15, 16, 4, 5, 6, 7],
+    enc: 0, encSw: 17
+  };
+  state.gamepad = {
+    enc: 8, encSw: 11,
+    btnMap: [0, 1, 3, 4, 6, 7, 11, 10, 13, 14]
+  };
+  state.neutral = { enc: 2, encSw: 17 };
+
+  state.maps = Array.from({ length: 10 }, (_, i) => (
+    { idx: i, mods: 0, key: 0, action: -1, name: '未映射' }
+  ));
+  [0, 1, 15, 16].forEach((action, i) => {
+    state.maps[i] = { idx: i, mods: 0, key: 0, action, name: ACTION_NAMES[action] };
+  });
+  const rawKeys = [
+    [0, 0xB0, '回车'], [0, 0xB1, 'Esc'], [0, 0xB2, '退格'],
+    [0, 0x20, '空格'], [0, 0xB3, 'Tab'], [0, 0xD4, 'Delete']
+  ];
+  rawKeys.forEach(([mods, key, name], j) => {
+    state.maps[4 + j] = { idx: 4 + j, mods, key, action: -1, name };
+  });
+
+  state.customs = [
+    { id: 0, action: 18, mods: 10, key: 0x53, name: '截图 (Win+Shift+S)' },
+    { id: 1, action: 19, mods: 1, key: 0x54, name: '新标签页 (Ctrl+T)' }
+  ];
+  state.adv = {
+    flags: Array(10).fill(0),
+    double: Array(10).fill(17),
+    long: Array(10).fill(17)
+  };
+  state.sound = true;
+  state.counts = Array(10).fill(0);
+  state.pressed = Array(10).fill(0);
+}
+
+function demoModeKey() {
+  return ['macro', 'gamepad', 'neutral'].includes(state.mode) ? state.mode : 'neutral';
+}
+
+async function demoCommand(cmd) {
+  cmd = String(cmd || '').trim();
+
+  if (cmd === 'PING') return 'PONG';
+  if (cmd === 'INFO?') {
+    return {
+      version: '2.2.0-demo', build: 'demo', protocol: 2,
+      builtinActions: 18, customMax: 20, buttons: 10,
+      transport: 'demo', wifi: false,
+      caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra'],
+      encActions: 10
+    };
+  }
+  if (cmd === 'STATUS?') {
+    return {
+      mode: demoModeKey(),
+      uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
+      version: '2.2.0-demo',
+      heap: 246000, minHeap: 198000,
+      modeChanges: demo.changes,
+      lock: demo.lock,
+      pressed: state.pressed.slice(),
+      counts: state.counts.slice()
+    };
+  }
+  if (cmd === 'BTN?') return { pressed: state.pressed.slice(), counts: state.counts.slice() };
+  if (cmd === 'MACRO?macro') {
+    return { btn: state.macro.btn.slice(), enc: state.macro.enc, encSw: state.macro.encSw, mode: 'macro' };
+  }
+  if (cmd === 'MACRO?gamepad') {
+    return {
+      btnMap: state.gamepad.btnMap.slice(),
+      enc: state.gamepad.enc, encSw: state.gamepad.encSw, mode: 'gamepad'
+    };
+  }
+  if (cmd === 'MACRO?neutral') {
+    return { enc: state.neutral.enc, encSw: state.neutral.encSw, mode: 'neutral' };
+  }
+  if (cmd === 'MAPS?') return state.maps.map(m => Object.assign({}, m));
+  if (cmd === 'GMAPS?') return { btn: state.gamepad.btnMap.slice() };
+  if (cmd === 'CUSTOMS?') return state.customs.map(m => Object.assign({}, m));
+  if (cmd === 'ADV?') {
+    return {
+      flags: state.adv.flags.slice(),
+      double: state.adv.double.slice(),
+      long: state.adv.long.slice()
+    };
+  }
+  if (cmd === 'SOUND?') return { enabled: !!state.sound };
+  if (cmd === 'LOCK?') return { lock: demo.lock };
+  if (cmd === 'SOUNDTEST') return 'OK';
+  if (cmd === 'RESETCOUNTS') { state.counts.fill(0); state.pressed.fill(0); return 'OK'; }
+  if (cmd === 'FACTORY') { demoSeed(); return 'OK'; }
+
+  if (cmd.startsWith('LOCK ')) {
+    demo.lock = cmd.slice(5).trim() === '1';
+    return { lock: demo.lock };
+  }
+  if (cmd.startsWith('SOUND ')) {
+    state.sound = cmd.slice(6).trim() === '1';
+    return 'OK';
+  }
+  if (cmd.startsWith('SAVE ')) {
+    const k = kvParse(cmd.slice(5));
+    const mode = k.mode || 'macro';
+    const t = state[mode];
+    if (!t) throw new Error('bad mode');
+    if (k.enc !== undefined) t.enc = Number(k.enc);
+    if (k.encSw !== undefined) t.encSw = Number(k.encSw);
+    if (mode === 'macro') {
+      for (let i = 0; i < 10; i++) {
+        if (k['btn' + i] !== undefined) t.btn[i] = Number(k['btn' + i]);
+      }
+    }
+    return 'OK';
+  }
+  if (cmd.startsWith('SETMAP ')) {
+    const k = kvParse(cmd.slice(7));
+    const i = Number(k.idx);
+    if (!Number.isInteger(i) || i < 0 || i > 9) throw new Error('bad idx');
+    const m = Object.assign({ idx: i }, state.maps[i]);
+    if (k.action !== undefined) {
+      m.action = Number(k.action);
+      if (m.action >= 0) { m.mods = 0; m.key = 0; }
+    } else {
+      m.mods = Number(k.mods || 0);
+      m.key = Number(k.key || 0);
+      m.action = -1;
+    }
+    if (k.name !== undefined) m.name = k.name;
+    else if (m.action >= 0) m.name = actionLabel(m.action);
+    else if (!m.key) m.name = '未映射';
+    state.maps[i] = m;
+    return 'OK';
+  }
+  if (cmd.startsWith('CLEARMAP ')) {
+    const i = Number(kvParse(cmd.slice(9)).idx);
+    if (!Number.isInteger(i) || i < 0 || i > 9) throw new Error('bad idx');
+    state.maps[i] = { idx: i, mods: 0, key: 0, action: -1, name: '未映射' };
+    return 'OK';
+  }
+  if (cmd === 'RESETMAPS') {
+    state.maps = Array.from({ length: 10 }, (_, i) => (
+      { idx: i, mods: 0, key: 0, action: -1, name: '未映射' }
+    ));
+    return 'OK';
+  }
+  if (cmd.startsWith('SETGMAP ')) {
+    const k = kvParse(cmd.slice(8));
+    const i = Number(k.idx);
+    const b = Number(k.btn);
+    if (!Number.isInteger(i) || i < 0 || i > 9 || !Number.isInteger(b) || b < -1 || b > 31)
+      throw new Error('invalid');
+    state.gamepad.btnMap[i] = b;
+    return 'OK';
+  }
+  if (cmd === 'RESETGMAP') {
+    state.gamepad.btnMap = Array.from({ length: 10 }, (_, i) => i);
+    return 'OK';
+  }
+  if (cmd.startsWith('ADVSAVE ')) {
+    const k = kvParse(cmd.slice(8));
+    for (let i = 0; i < 10; i++) {
+      const v = k['i' + i];
+      if (v === undefined) continue;
+      const p = String(v).split(',');
+      state.adv.double[i] = Number(p[0]);
+      state.adv.long[i] = Number(p[1]);
+      state.adv.flags[i] = Number(p[2] || 0);
+    }
+    return 'OK';
+  }
+  if (cmd.startsWith('CUSTOMSAVE ')) {
+    const k = kvParse(cmd.slice(11));
+    let id = Number(k.id);
+    if (id < 0) {
+      id = -1;
+      for (let i = 0; i < 20; i++) {
+        if (!state.customs.some(c => c.id === i)) { id = i; break; }
+      }
+    }
+    if (id < 0 || id > 19) throw new Error('custom full');
+    const rec = {
+      id,
+      action: 18 + id,
+      mods: Number(k.mods || 0),
+      key: Number(k.key || 0),
+      name: k.name || '自定义'
+    };
+    const at = state.customs.findIndex(c => c.id === id);
+    if (at >= 0) state.customs[at] = rec;
+    else state.customs.push(rec);
+    state.customs.sort((a, b) => a.id - b.id);
+    return 'OK';
+  }
+  if (cmd.startsWith('CUSTOMDEL ')) {
+    const id = Number(kvParse(cmd.slice(10)).id);
+    const action = 18 + id;
+    state.customs = state.customs.filter(c => c.id !== id);
+    [state.macro.btn, state.adv.double, state.adv.long].forEach(arr => {
+      arr.forEach((v, i) => { if (v === action) arr[i] = 17; });
+    });
+    state.maps.forEach(m => {
+      if (m.action === action) {
+        m.action = -1; m.mods = 0; m.key = 0; m.name = '未映射';
+      }
+    });
+    return 'OK';
+  }
+
+  return 'OK';
+}
+
+async function demoConnect() {
+  if (demo.active) return;
+  demo.active = true;
+  serial.connected = true;
+  serial.connecting = false;
+  serial.port = { __demo: true };   // 让各处的“已连接”判断通过
+  demoSeed();
+
+  state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra'];
+  state.version = '2.2.0-demo';
+  state.lock = false;
+
+  $('demoWarn').hidden = false;
+  $('lockWarn').hidden = true;
+  $('fwVersion').textContent = ' · 演示模式（不连接设备）';
+  updateConnUI();
+  await refreshAll();
+  toast('演示模式：所有操作只在本页生效');
+}
+
+function demoExit() {
+  if (!demo.active) return;
+  demo.active = false;
+  serial.connected = false;
+  serial.port = null;
+  serial.stalePort = null;
+  serial.keepReading = false;
+  // 直接刷新到普通页面，清掉演示数据
+  location.replace(location.pathname);
+}
+
 function updateConnUI() {
   const on = !!serial.connected;
   const busy = !!serial.connecting;
   const leftover = !on && !busy && (!!serial.stalePort || !!serial.port);
   $('dot').classList.toggle('on', on);
-  $('connText').textContent = on ? '已连接 USB' : (busy ? '正在连接…' : (leftover ? '串口未释放' : '未连接'));
+  $('connText').textContent = demo.active ? '演示模式'
+    : (on ? '已连接 USB' : (busy ? '正在连接…' : (leftover ? '串口未释放' : '未连接')));
   $('btnDisconnect').disabled = !on && !serial.port;
   $('btnConnect').disabled = on || busy;
 }
@@ -1272,15 +1594,70 @@ function renderAll() {
   renderCustomList();
   renderAdvanced();
   renderSound();
+  renderLayout();
+}
+
+function layoutKeyLabel(mode, i) {
+  if (mode === 'gamepad') {
+    const b = state.gamepad.btnMap[i];
+    return b >= 0 ? gamepadButtonLabel(b) : '不发送';
+  }
+  if (mode === 'neutral') {
+    const m = state.maps[i];
+    if (!m) return '未映射';
+    if (m.action >= 0) return actionLabel(m.action);
+    return m.key ? (m.name || comboLabel(m.mods, m.key)) : '未映射';
+  }
+  return actionLabel(state.macro.btn[i]);
+}
+
+function renderLayout() {
+  const mode = ['macro', 'gamepad', 'neutral'].includes(state.mode) ? state.mode : 'neutral';
+
+  const g = $('layoutGrid');
+  if (g) {
+    g.innerHTML = '';
+    for (let i = 0; i < 10; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'layout-key';
+      cell.dataset.key = i;
+      const num = document.createElement('b');
+      num.textContent = i + 1;
+      const val = document.createElement('span');
+      val.textContent = layoutKeyLabel(mode, i);
+      val.title = layoutKeyLabel(mode, i);
+      cell.append(num, val);
+      g.appendChild(cell);
+    }
+  }
+
+  const e = $('layoutEncoder');
+  if (e) {
+    const d = state[mode] || state.neutral;
+    e.innerHTML = '';
+    const line = (label, value) => {
+      const div = document.createElement('div');
+      const sp = document.createElement('span');
+      sp.textContent = label;
+      div.append(sp, document.createTextNode(value));
+      return div;
+    };
+    e.append(
+      line('旋转编码器：', ENC_NAMES[d.enc] || '无动作'),
+      line('编码器按下：', actionLabel(d.encSw))
+    );
+  }
 }
 
 async function refreshAll() {
-  if (!serial.port) return;
+  if (!serial.port && !demo.active) return;
   try {
     const info = await send('INFO?');
     state.version = info.version || '';
     state.caps = Array.isArray(info.caps) ? info.caps : [];
-    $('fwVersion').textContent = state.version ? (' · 固件 v' + state.version) : '';
+    $('fwVersion').textContent = demo.active
+      ? ' · 演示模式（不连接设备）'
+      : (state.version ? (' · 固件 v' + state.version) : '');
 
     renderStatus(await send('STATUS?'));
 
@@ -1613,6 +1990,74 @@ async function exportConfig() {
   }
 }
 
+async function applyConfigData(data) {
+  // 1. 先删除现有自定义功能
+  const current = await send('CUSTOMS?');
+  for (const m of current) await send('CUSTOMDEL id=' + m.id);
+
+  // 2. 写入自定义功能（保留原 id，按键引用才不会错位）
+  for (const m of (data.customs || [])) {
+    const name = clampName(m.name);
+    if (!m.key || !name) continue;
+    await send('CUSTOMSAVE id=' + m.id + ';mods=' + (m.mods || 0) + ';key=' + m.key + ';name=' + name);
+  }
+
+  // 3. 键盘映射
+  for (let i = 0; i < 10; i++) {
+    const m = (data.maps || [])[i];
+    if (!m) continue;
+    const name = clampName(m.name) || '未映射';
+    if (m.action !== undefined && m.action !== null && m.action >= 0) {
+      await send('SETMAP idx=' + i + ';action=' + m.action + ';name=' + name);
+    } else {
+      await send('SETMAP idx=' + i + ';mods=' + (m.mods || 0) + ';key=' + (m.key || 0) + ';name=' + name);
+    }
+  }
+
+  // 4. 宏按键
+  if (data.macro) {
+    let cmd = 'SAVE mode=macro';
+    (data.macro.btn || []).forEach((v, i) => { cmd += ';btn' + i + '=' + v; });
+    if (data.macro.enc !== undefined) cmd += ';enc=' + data.macro.enc;
+    if (data.macro.encSw !== undefined) cmd += ';encSw=' + data.macro.encSw;
+    await send(cmd);
+  }
+
+  // 5. 手柄 / 键盘映射模式的编码器
+  for (const mode of ['gamepad', 'neutral']) {
+    const d = data[mode];
+    if (!d) continue;
+    let cmd = 'SAVE mode=' + mode;
+    if (d.enc !== undefined) cmd += ';enc=' + d.enc;
+    if (d.encSw !== undefined) cmd += ';encSw=' + d.encSw;
+    await send(cmd);
+  }
+
+  // 5.1 手柄按键映射（旧固件没有这个能力，跳过）
+  if (data.gamepad && Array.isArray(data.gamepad.btnMap) && state.caps.includes('gamepad-map')) {
+    for (let i = 0; i < 10; i++) {
+      const btn = Number(data.gamepad.btnMap[i]);
+      if (Number.isInteger(btn) && btn >= -1 && btn <= 31) {
+        await send('SETGMAP idx=' + i + ';btn=' + btn);
+      }
+    }
+  }
+
+  // 6. 高级触发
+  if (data.adv && Array.isArray(data.adv.double)) {
+    const parts = [];
+    for (let i = 0; i < 10; i++) {
+      parts.push('i' + i + '=' + data.adv.double[i] + ',' + data.adv.long[i] + ',' + (data.adv.flags[i] || 0));
+    }
+    await send('ADVSAVE ' + parts.join(';'));
+  }
+
+  // 7. 声音
+  if (data.sound !== undefined) await send('SOUND ' + (data.sound ? '1' : '0'));
+
+  await refreshAll();
+}
+
 async function importConfig(file) {
   if (!serial.port) { toast('请先连接设备', true); return; }
   try {
@@ -1622,71 +2067,7 @@ async function importConfig(file) {
     }
     if (!confirm('导入会覆盖设备当前的全部按键配置，继续？')) return;
 
-    // 1. 先删除现有自定义功能
-    const current = await send('CUSTOMS?');
-    for (const m of current) await send('CUSTOMDEL id=' + m.id);
-
-    // 2. 写入自定义功能（保留原 id，按键引用才不会错位）
-    for (const m of (data.customs || [])) {
-      const name = clampName(m.name);
-      if (!m.key || !name) continue;
-      await send('CUSTOMSAVE id=' + m.id + ';mods=' + (m.mods || 0) + ';key=' + m.key + ';name=' + name);
-    }
-
-    // 3. 键盘映射
-    for (let i = 0; i < 10; i++) {
-      const m = (data.maps || [])[i];
-      if (!m) continue;
-      const name = clampName(m.name) || '未映射';
-      if (m.action !== undefined && m.action !== null && m.action >= 0) {
-        await send('SETMAP idx=' + i + ';action=' + m.action + ';name=' + name);
-      } else {
-        await send('SETMAP idx=' + i + ';mods=' + (m.mods || 0) + ';key=' + (m.key || 0) + ';name=' + name);
-      }
-    }
-
-    // 4. 宏按键
-    if (data.macro) {
-      let cmd = 'SAVE mode=macro';
-      (data.macro.btn || []).forEach((v, i) => { cmd += ';btn' + i + '=' + v; });
-      if (data.macro.enc !== undefined) cmd += ';enc=' + data.macro.enc;
-      if (data.macro.encSw !== undefined) cmd += ';encSw=' + data.macro.encSw;
-      await send(cmd);
-    }
-
-    // 5. 手柄 / 键盘映射模式的编码器
-    for (const mode of ['gamepad', 'neutral']) {
-      const d = data[mode];
-      if (!d) continue;
-      let cmd = 'SAVE mode=' + mode;
-      if (d.enc !== undefined) cmd += ';enc=' + d.enc;
-      if (d.encSw !== undefined) cmd += ';encSw=' + d.encSw;
-      await send(cmd);
-    }
-
-    // 5.1 手柄按键映射（旧固件没有这个能力，跳过）
-    if (data.gamepad && Array.isArray(data.gamepad.btnMap) && state.caps.includes('gamepad-map')) {
-      for (let i = 0; i < 10; i++) {
-        const btn = Number(data.gamepad.btnMap[i]);
-        if (Number.isInteger(btn) && btn >= -1 && btn <= 31) {
-          await send('SETGMAP idx=' + i + ';btn=' + btn);
-        }
-      }
-    }
-
-    // 6. 高级触发
-    if (data.adv && Array.isArray(data.adv.double)) {
-      const parts = [];
-      for (let i = 0; i < 10; i++) {
-        parts.push('i' + i + '=' + data.adv.double[i] + ',' + data.adv.long[i] + ',' + (data.adv.flags[i] || 0));
-      }
-      await send('ADVSAVE ' + parts.join(';'));
-    }
-
-    // 7. 声音
-    if (data.sound !== undefined) await send('SOUND ' + (data.sound ? '1' : '0'));
-
-    await refreshAll();
+    await applyConfigData(data);
     toast('配置已导入');
   } catch (e) {
     toast('导入失败：' + e.message, true);
@@ -1695,9 +2076,95 @@ async function importConfig(file) {
   }
 }
 
+// ---------- 预设模板 ----------
+const mapAction = (i, action) => (
+  { idx: i, mods: 0, key: 0, action, name: ACTION_NAMES[action] || '未映射' }
+);
+const mapKey = (i, mods, key, name) => ({ idx: i, mods, key, action: -1, name });
+
+const PRESETS = {
+  office() {
+    return {
+      type: 'esp32-macropad-config', version: 2,
+      macro: { btn: [0, 1, 2, 3, 15, 16, 4, 5, 6, 7], enc: 0, encSw: 17 },
+      gamepad: { enc: 0, encSw: 17, btnMap: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+      neutral: { enc: 0, encSw: 17 },
+      maps: [
+        mapAction(0, 0), mapAction(1, 1), mapAction(2, 2), mapAction(3, 3),
+        mapAction(4, 15), mapAction(5, 16),
+        mapKey(6, 0, 0xB0, '回车'), mapKey(7, 0, 0xB1, 'Esc'),
+        mapKey(8, 0, 0xB2, '退格'), mapKey(9, 0, 0x20, '空格')
+      ],
+      customs: [],
+      adv: { flags: Array(10).fill(0), double: Array(10).fill(17), long: Array(10).fill(17) },
+      sound: true
+    };
+  },
+
+  media() {
+    return {
+      type: 'esp32-macropad-config', version: 2,
+      macro: { btn: [7, 8, 9, 4, 5, 6, 13, 14, 0, 1], enc: 0, encSw: 17 },
+      gamepad: { enc: 0, encSw: 17, btnMap: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+      neutral: { enc: 0, encSw: 17 },
+      maps: [
+        mapAction(0, 7), mapAction(1, 8), mapAction(2, 9), mapAction(3, 4),
+        mapAction(4, 5), mapAction(5, 6), mapAction(6, 13), mapAction(7, 14),
+        mapAction(8, 1), mapAction(9, 0)
+      ],
+      customs: [],
+      adv: { flags: Array(10).fill(0), double: Array(10).fill(17), long: Array(10).fill(17) },
+      sound: true
+    };
+  },
+
+  game() {
+    return {
+      type: 'esp32-macropad-config', version: 2,
+      macro: { btn: [0, 1, 2, 3, 15, 16, 4, 5, 6, 7], enc: 0, encSw: 17 },
+      gamepad: { enc: 8, encSw: 11, btnMap: [0, 1, 3, 4, 6, 7, 11, 10, 13, 14] },
+      neutral: { enc: 2, encSw: 17 },
+      maps: [
+        mapAction(0, 0), mapAction(1, 1), mapAction(2, 15), mapAction(3, 16),
+        mapKey(4, 0, 0xB3, 'Tab'), mapKey(5, 0, 0xB1, 'Esc'),
+        mapKey(6, 0, 0xB0, '回车'), mapKey(7, 0, 0x20, '空格'),
+        mapKey(8, 0, 0xD8, '←'), mapKey(9, 0, 0xD7, '→')
+      ],
+      customs: [],
+      adv: { flags: Array(10).fill(0), double: Array(10).fill(17), long: Array(10).fill(17) },
+      sound: true
+    };
+  }
+};
+
+const PRESET_NAMES = { office: '办公', media: '媒体', game: '游戏' };
+
+async function applyPreset(name) {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  const build = PRESETS[name];
+  if (!build) return;
+  if (!confirm('应用“' + (PRESET_NAMES[name] || name) + '”预设会覆盖当前全部按键配置，继续？')) return;
+  try {
+    await applyConfigData(build());
+    toast('已应用“' + (PRESET_NAMES[name] || name) + '”预设');
+  } catch (e) {
+    toast('应用预设失败：' + e.message, true);
+  }
+}
+
 async function factoryReset() {
   if (!serial.port) { toast('请先连接设备', true); return; }
   if (!confirm('恢复出厂配置会清除所有按键、映射、自定义功能和声音设置，并重启设备。继续？')) return;
+  if (demo.active) {
+    try {
+      await send('FACTORY');
+      await refreshAll();
+      toast('演示数据已重置');
+    } catch (e) {
+      toast(e.message, true);
+    }
+    return;
+  }
   try {
     await send('FACTORY');
     toast('正在恢复出厂配置并重启…');
@@ -1718,7 +2185,7 @@ function switchTab(name) {
   if (name === 'neutral') renderNeutral();
   if (name === 'custom') renderCustomList();
   if (name === 'advanced') renderAdvanced();
-  if (name === 'device') refreshStatus();
+  if (name === 'device') { renderLayout(); refreshStatus(); }
 }
 
 function init() {
@@ -1736,7 +2203,7 @@ function init() {
 
   // 有未保存的改动时，关闭/刷新页面前提醒一次
   window.addEventListener('beforeunload', (e) => {
-    if (!anyDirty()) return;
+    if (!anyDirty() || demo.active) return;
     e.preventDefault();
     e.returnValue = '';
   });
@@ -1804,7 +2271,15 @@ function init() {
     const f = e.target.files && e.target.files[0];
     if (f) importConfig(f);
   };
+
+  $$('[data-preset]').forEach(b => { b.onclick = () => applyPreset(b.dataset.preset); });
+  $('btnExitDemo').onclick = demoExit;
+
   $('btnFactory').onclick = factoryReset;
+
+  // ?demo=1：不连接设备，用本地示例数据预览整套界面
+  const params = new URLSearchParams(location.search);
+  if (params.get('demo') === '1' || location.hash === '#demo') demoConnect();
 
   renderAll();
   updateConnUI();
