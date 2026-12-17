@@ -6,152 +6,347 @@
 <title>ESP32-S3 按键配置工具 · USB</title>
 <style>
 :root{
-  --bg:#0f1117; --card:#181c24; --card2:#11141c; --line:#262c38; --line2:#2d3545;
-  --text:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
-  --blue:#3b82f6; --green:#10b981; --purple:#8b5cf6; --red:#ef4444; --amber:#f59e0b;
+  --bg:#080c15; --card:#141d30; --card2:#0d1524; --line:rgba(148,163,184,.14); --line2:rgba(148,163,184,.24);
+  --text:#e8eefc; --muted:#94a3b8; --dim:#64748b;
+  --blue:#5b7cff; --indigo:#6366f1; --cyan:#22d3ee; --green:#10b981; --purple:#a78bfa; --red:#f43f5e; --amber:#f59e0b;
+  --shadow:0 16px 44px rgba(0,0,0,.32);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;
-  background:var(--bg);color:var(--text);line-height:1.5;padding:16px 16px 40px;touch-action:manipulation}
-h1{font-size:19px;font-weight:700}
-h2{font-size:15px;font-weight:600;color:#f8fafc}
+html{color-scheme:dark}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei","PingFang SC",sans-serif;
+  background:
+    radial-gradient(1100px 560px at 88% -12%,rgba(99,102,241,.20),transparent 62%),
+    radial-gradient(900px 500px at -12% 2%,rgba(34,211,238,.10),transparent 58%),
+    var(--bg);
+  background-attachment:fixed;
+  color:var(--text);line-height:1.55;padding:20px 16px 48px;touch-action:manipulation;
+  -webkit-font-smoothing:antialiased}
+body.modal-open{overflow:hidden}
+h1{font-size:20px;font-weight:800;letter-spacing:.01em;line-height:1.25}
+h2{font-size:15px;font-weight:700;color:#f8fafc;letter-spacing:.01em}
 button,select,input{font-family:inherit}
-button{cursor:pointer;border:none;border-radius:10px;font-size:13px;font-weight:600;
-  padding:10px 16px;min-height:40px;transition:.15s;white-space:nowrap}
+button{cursor:pointer;border:none;border-radius:11px;font-size:13px;font-weight:600;line-height:1.2;
+  padding:10px 16px;min-height:40px;transition:transform .1s,filter .15s,box-shadow .15s,background .15s,border-color .15s;white-space:nowrap}
 button:disabled{opacity:.45;cursor:not-allowed}
-button:hover:not(:disabled){filter:brightness(1.12)}
-.btn-primary{background:var(--blue);color:#fff}
-.btn-green{background:#059669;color:#fff}
-.btn-red{background:#dc2626;color:#fff}
-.btn-ghost{background:var(--line2);color:var(--text)}
-.btn-sm{padding:6px 10px;min-height:30px;border-radius:8px;font-size:12px}
-.wrap{max-width:900px;margin:0 auto}
-header{max-width:900px;margin:0 auto 16px;display:flex;align-items:center;justify-content:space-between;
-  gap:14px;flex-wrap:wrap;padding:4px 2px}
+button:hover:not(:disabled){filter:brightness(1.1)}
+button:active:not(:disabled){transform:translateY(1px)}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid rgba(129,140,248,.75);outline-offset:2px}
+.btn-primary{background:linear-gradient(135deg,#6366f1,#4f7cff);color:#fff;box-shadow:0 6px 18px rgba(79,124,255,.3)}
+.btn-primary:hover:not(:disabled){filter:brightness(1.06);box-shadow:0 8px 24px rgba(79,124,255,.4)}
+.btn-green{background:linear-gradient(135deg,#059669,#10b981);color:#fff;box-shadow:0 6px 18px rgba(16,185,129,.28)}
+.btn-red{background:linear-gradient(135deg,#e11d48,#f43f5e);color:#fff;box-shadow:0 6px 18px rgba(244,63,94,.22)}
+.btn-ghost{background:rgba(148,163,184,.1);color:#dbe4f5;border:1px solid var(--line2)}
+.btn-ghost:hover:not(:disabled){background:rgba(148,163,184,.18);filter:none}
+.btn-sm{padding:6px 11px;min-height:30px;border-radius:9px;font-size:12px}
+.wrap{max-width:1100px;margin:0 auto}
+
+/* ===== 顶栏 ===== */
+header{max-width:1100px;margin:0 auto 18px;display:flex;align-items:center;justify-content:space-between;
+  gap:16px;flex-wrap:wrap;padding:14px 18px;border-radius:20px;
+  background:linear-gradient(180deg,rgba(23,33,54,.86),rgba(13,20,35,.86));
+  border:1px solid var(--line);box-shadow:var(--shadow);backdrop-filter:blur(12px)}
+.brand{display:flex;align-items:center;gap:14px;min-width:0}
+.logo-mark{width:46px;height:46px;flex-shrink:0;border-radius:14px;display:grid;place-items:center;
+  background:linear-gradient(135deg,#6366f1,#22d3ee);color:#fff;box-shadow:0 10px 26px rgba(99,102,241,.38)}
+.logo-mark svg{width:24px;height:24px}
+.brand-text{min-width:0}
 .brand small{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400}
 /* 界面版本切换（同一链接内切换对应固件版本的界面） */
-.ui-switch{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
-.ui-switch select{width:auto;min-height:32px;padding:5px 10px;font-size:12px}
+.ui-switch{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12px;color:var(--dim);flex-wrap:wrap}
+.ui-switch label{color:var(--muted);font-weight:600}
+.ui-switch select{width:auto;min-height:32px;padding:4px 28px 4px 10px;font-size:12px;border-radius:9px}
 body.legacy-mode>header,body.legacy-mode>.wrap{display:none}
 body.legacy-mode{padding-bottom:12px}
 #legacyShell{max-width:1200px;margin:0 auto}
 .legacy-bar{max-width:900px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;
-  gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+  gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
 .legacy-bar .legacy-title{font-size:12px;color:var(--muted);line-height:1.6}
 .legacy-bar .legacy-title b{display:block;font-size:14px;color:var(--text)}
 .legacy-frame{display:block;width:100%;height:calc(100vh - 150px);min-height:560px;border:1px solid var(--line2);
-  border-radius:12px;background:var(--bg)}
+  border-radius:14px;background:var(--bg)}
 .legacy-note{max-width:900px;margin:10px auto 0;font-size:12px;color:var(--dim);line-height:1.7}
-.conn{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.dot{width:11px;height:11px;border-radius:50%;background:#475569;flex-shrink:0}
-.dot.on{background:var(--green);box-shadow:0 0 10px var(--green)}
-#connText{font-size:13px;color:var(--muted);min-width:64px}
-.banner{border-radius:12px;padding:12px 14px;font-size:13px;margin-bottom:14px}
-.banner.warn{background:#2a1f12;border:1px solid #7c5312;color:#fbbf24}
+.conn{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.conn-status{display:flex;align-items:center;gap:10px;background:rgba(8,13,24,.55);border:1px solid var(--line);
+  border-radius:12px;padding:8px 12px;min-height:46px}
+.conn-status>div{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.dot{width:10px;height:10px;border-radius:50%;background:#475569;flex-shrink:0}
+.dot.on{background:var(--green);box-shadow:0 0 0 4px rgba(16,185,129,.16),0 0 12px var(--green)}
+#connText{font-size:13px;font-weight:600;color:var(--text)}
+.conn-btns{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ===== 提示横幅 ===== */
+.banner{border-radius:14px;padding:12px 15px;font-size:13px;margin-bottom:14px;line-height:1.6}
+.banner.warn{background:rgba(120,53,15,.28);border:1px solid rgba(245,158,11,.38);color:#fcd34d}
 .banner.flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.banner.info{background:#122033;border:1px solid #1e4976;color:#93c5fd;
+.banner.info{background:rgba(30,64,175,.22);border:1px solid rgba(96,165,250,.34);color:#bfdbfe;
   display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.banner.lock{background:#12251c;border:1px solid #17663f;color:#6ee7b7;display:flex;
+.banner.lock{background:rgba(6,78,59,.3);border:1px solid rgba(16,185,129,.38);color:#a7f3d0;display:flex;
   align-items:center;gap:12px;flex-wrap:wrap}
 .banner.lock b{color:#34d399}
-.badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;
-  background:#202632;color:var(--muted);border:1px solid var(--line2)}
-.badge.macro{background:#1d2a44;color:#93c5fd;border-color:#2b4a7d}
-.badge.gamepad{background:#2a1d3a;color:#c4b5fd;border-color:#4c2b7d}
-.badge.neutral{background:#132a24;color:#6ee7b7;border-color:#1d5c47}
-.badge.error{background:#2a1215;color:#fca5a5;border-color:#7f1d1d}
-.keycard.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
+.badge{font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;
+  background:rgba(148,163,184,.12);color:var(--muted);border:1px solid var(--line2);white-space:nowrap}
+.badge.macro{background:rgba(59,130,246,.18);color:#93c5fd;border-color:rgba(59,130,246,.4)}
+.badge.gamepad{background:rgba(139,92,246,.2);color:#c4b5fd;border-color:rgba(139,92,246,.42)}
+.badge.neutral{background:rgba(16,185,129,.16);color:#6ee7b7;border-color:rgba(16,185,129,.38)}
+.badge.error{background:rgba(239,68,68,.2);color:#fca5a5;border-color:rgba(239,68,68,.42)}
+.badge.warn{background:rgba(245,158,11,.18);color:#fcd34d;border-color:rgba(245,158,11,.4)}
+.keycard.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset,0 0 26px rgba(16,185,129,.26)}
 .keycard .dirty-dot{color:var(--amber);font-weight:700}
 button.dirty::after{content:" *";color:#fbbf24}
 
 /* 演示模式入口 */
-a.demo-link{color:var(--green);text-decoration:none}
-a.demo-link:hover{text-decoration:underline}
+a.demo-link{color:#5eead4;text-decoration:none;font-weight:600;border-bottom:1px dashed rgba(94,234,212,.5)}
+a.demo-link:hover{color:#99f6e4;border-bottom-style:solid}
 
-/* 布局总览 */
-.layout{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
-.layout-key{background:#161b24;border:1px solid var(--line2);border-radius:12px;
-  padding:10px 8px;text-align:center;transition:border-color .12s, box-shadow .12s}
-.layout-key b{display:block;font-size:15px;color:var(--fg)}
-.layout-key span{display:block;margin-top:6px;font-size:11px;color:var(--muted);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.layout-key.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
-.layout-enc{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-.layout-enc div{flex:1 1 220px;background:#161b24;border:1px solid var(--line2);
-  border-radius:12px;padding:10px 12px;font-size:13px}
-.layout-enc span{color:var(--muted)}
-@media (max-width:560px){.layout{grid-template-columns:repeat(2,1fr)}}
-.tabs{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
+/* ===== 顶部状态条 ===== */
+.statusbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.stat{display:flex;align-items:center;gap:11px;min-width:0;padding:11px 13px;border-radius:14px;
+  background:linear-gradient(180deg,rgba(23,33,54,.78),rgba(12,19,33,.8));border:1px solid var(--line)}
+.stat .ico{width:34px;height:34px;flex-shrink:0;border-radius:10px;display:grid;place-items:center;
+  background:rgba(99,102,241,.15);color:#a5b4fc}
+.stat .ico svg{width:17px;height:17px}
+.stat:nth-child(2) .ico{background:rgba(34,211,238,.13);color:#67e8f9}
+.stat:nth-child(3) .ico{background:rgba(16,185,129,.14);color:#6ee7b7}
+.stat:nth-child(4) .ico{background:rgba(167,139,250,.15);color:#c4b5fd}
+.stat small{display:block;font-size:11px;color:var(--dim);letter-spacing:.03em}
+.stat b{display:block;font-size:13px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ===== 标签导航 ===== */
+.tabs{position:sticky;top:10px;z-index:60;display:flex;gap:5px;overflow-x:auto;padding:7px;margin-bottom:18px;
+  background:rgba(12,19,33,.86);border:1px solid var(--line);border-radius:16px;
+  box-shadow:0 12px 34px rgba(0,0,0,.38);backdrop-filter:blur(16px);scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
-.tabs button{background:var(--line2);color:var(--muted);flex-shrink:0}
-.tabs button.active{background:var(--blue);color:#fff}
-.tab{display:none}
+.tabs button{display:inline-flex;align-items:center;gap:7px;background:transparent;color:var(--muted);
+  flex-shrink:0;min-height:38px;padding:8px 14px;border-radius:11px;font-weight:600}
+.tabs button svg{width:16px;height:16px;flex-shrink:0;opacity:.85}
+.tabs button:hover:not(:disabled){background:rgba(148,163,184,.1);color:var(--text);filter:none}
+.tabs button.active{background:linear-gradient(135deg,#6366f1,#4f7cff);color:#fff;box-shadow:0 6px 18px rgba(79,124,255,.34)}
+.tabs button.active svg{opacity:1}
+.tabs button.dirty::after{content:"";width:6px;height:6px;border-radius:50%;background:#fbbf24;
+  display:inline-block;box-shadow:0 0 8px rgba(251,191,36,.8)}
+.tab{display:none;animation:tabIn .22s ease}
 .tab.active{display:block}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;
-  margin-bottom:16px;box-shadow:0 8px 24px rgba(0,0,0,.32)}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
-  margin-bottom:14px;flex-wrap:wrap}
+@keyframes tabIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* ===== 卡片 ===== */
+.card{position:relative;background:linear-gradient(180deg,rgba(20,30,49,.9),rgba(12,19,33,.92));
+  border:1px solid var(--line);border-radius:18px;padding:20px;margin-bottom:16px;
+  box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.035)}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:15px;flex-wrap:wrap}
+.card-head h2{display:flex;align-items:center;gap:9px}
+.card-head h2::before{content:"";width:4px;height:16px;border-radius:2px;
+  background:linear-gradient(180deg,#818cf8,#22d3ee);flex-shrink:0}
+.card-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:700;
+  background:rgba(148,163,184,.12);color:var(--muted);border:1px solid var(--line2);white-space:nowrap}
+.pill.editing{background:rgba(245,158,11,.16);color:#fcd34d;border-color:rgba(245,158,11,.4)}
 .hint{font-size:12px;color:var(--muted);font-weight:400}
-.note{font-size:12px;color:var(--dim);margin-top:8px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.keycard{background:var(--card2);border:1px solid #222834;border-radius:12px;padding:11px 10px}
-.keycard.learning{border-color:var(--purple);box-shadow:0 0 0 1px var(--purple) inset}
-.keycard .num{font-size:11px;color:var(--dim);font-weight:600;margin-bottom:6px;display:flex;
-  justify-content:space-between;align-items:center}
-.keycard .num .cnt{background:#0b0e13;border-radius:9px;padding:1px 7px;color:var(--muted);font-weight:500}
-.keycard .val{font-size:13px;font-weight:600;min-height:34px;display:flex;align-items:center;
-  word-break:break-word}
+.note{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.7}
+
+/* ===== 按键卡片 ===== */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px}
+.keycard{position:relative;background:linear-gradient(180deg,rgba(24,35,57,.82),rgba(12,20,35,.9));
+  border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0;
+  transition:border-color .15s,box-shadow .15s,transform .15s}
+.keycard:hover{border-color:var(--line2)}
+.keycard.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset,0 0 26px rgba(16,185,129,.26);transform:translateY(-1px)}
+.keycard.learning{border-color:var(--purple);box-shadow:0 0 0 1px var(--purple) inset,0 0 26px rgba(167,139,250,.24)}
+.keycard .num{font-size:11px;color:var(--muted);font-weight:600;margin-bottom:8px;display:flex;
+  justify-content:space-between;align-items:center;gap:6px}
+.keycard .num-label{display:inline-flex;align-items:center;gap:7px}
+.kcap{display:inline-grid;place-items:center;min-width:27px;height:23px;padding:0 6px;border-radius:6px;
+  background:linear-gradient(180deg,#2a3a58,#19253c);border:1px solid rgba(148,163,184,.26);
+  border-bottom:2px solid rgba(5,9,18,.9);font-size:11px;font-weight:800;color:#d5def0;
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.02em}
+.keycard .num .cnt{background:rgba(8,13,24,.7);border:1px solid var(--line);border-radius:9px;
+  padding:1px 8px;color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums}
+.keycard .val{font-size:13px;font-weight:600;min-height:20px;margin-bottom:8px;color:#eef3ff;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .keycard .acts{display:flex;gap:6px;margin-top:8px}
-.keycard .acts button{flex:1;padding:5px 4px;min-height:28px;font-size:12px}
+.keycard .acts button{flex:1;padding:5px 4px;min-height:30px;font-size:12px}
 .keycard select{width:100%;margin-top:2px}
-select,input[type=text]{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line2);
-  background:#202632;color:#f1f5f9;font-size:13px;outline:none}
-select:focus,input[type=text]:focus{border-color:var(--blue)}
-label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
-.mods{display:flex;gap:7px;flex-wrap:wrap}
-.mod{background:#202632;color:#cbd5e1;border:1px solid var(--line2);padding:8px 13px;
-  min-height:34px;border-radius:8px;font-size:12px}
-.mod.on{background:var(--blue);border-color:#60a5fa;color:#fff}
+
+select,input[type=text]{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line2);
+  background-color:#0e1728;color:#f1f5f9;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s}
+select{appearance:none;-webkit-appearance:none;padding-right:32px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 11px center}
+select:hover,input[type=text]:hover{border-color:rgba(148,163,184,.4)}
+select:focus,input[type=text]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.2)}
+select option{background:#0e1728;color:#f1f5f9}
+label.field{display:block;font-size:12px;color:var(--muted);font-weight:600;margin:14px 0 6px}
+label.field .req{font-size:10px;font-weight:700;color:#fca5a5;background:rgba(244,63,94,.14);
+  border:1px solid rgba(244,63,94,.3);border-radius:999px;padding:1px 7px;margin-left:4px;vertical-align:1px}
+label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
+.mods{display:flex;gap:8px;flex-wrap:wrap}
+.mod{background:#111c31;color:#cbd5e1;border:1px solid var(--line2);padding:8px 15px;
+  min-height:36px;border-radius:10px;font-size:12px;font-weight:700}
+.mod:hover{filter:none;border-color:rgba(129,140,248,.55);background:#15223a}
+.mod.on{background:linear-gradient(135deg,#6366f1,#4f7cff);border-color:#818cf8;color:#fff;
+  box-shadow:0 4px 14px rgba(99,102,241,.32)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .row .grow{flex:1;min-width:180px}
-.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 .btnrow button{flex:1;min-width:130px}
-.learnbar{display:none;margin-top:14px;padding:13px;border:1px dashed var(--purple);
-  border-radius:11px;background:#221a35;color:#c4b5fd;font-size:13px;text-align:center}
-.learnbar.show{display:block}
-.adv-head,.adv-row{display:grid;grid-template-columns:52px 1fr 1fr 88px;gap:8px;align-items:center}
-.adv-head{font-size:11px;color:var(--dim);padding:0 4px 8px}
-.adv-row{background:var(--card2);border:1px solid #222834;border-radius:10px;padding:8px 6px;margin-bottom:7px}
-.adv-row select{margin:0;padding:7px 8px;font-size:12px}
+.learnbar{display:none;margin-top:14px;padding:13px;border:1px dashed rgba(167,139,250,.65);
+  border-radius:12px;background:rgba(76,29,149,.22);color:#ddd6fe;font-size:13px;text-align:center}
+.learnbar.show{display:block;animation:softPulse 1.8s ease-in-out infinite}
+@keyframes softPulse{0%,100%{box-shadow:0 0 0 0 rgba(167,139,250,0)}50%{box-shadow:0 0 0 4px rgba(167,139,250,.14)}}
+.adv-head,.adv-row{display:grid;grid-template-columns:56px 1fr 1fr 98px;gap:8px;align-items:center}
+.adv-head{font-size:11px;color:var(--dim);padding:0 6px 8px;font-weight:700;letter-spacing:.04em}
+.adv-row{background:rgba(11,18,32,.72);border:1px solid var(--line);border-radius:11px;padding:8px 8px;margin-bottom:7px}
+.adv-row select{margin:0;padding:7px 28px 7px 9px;font-size:12px}
+.adv-row>div:first-child{display:flex;justify-content:center}
 .adv-check{display:flex;gap:10px;justify-content:center;font-size:11px;color:var(--muted)}
-.adv-check label{display:flex;flex-direction:column;align-items:center;gap:3px}
-.adv-check input{width:17px;height:17px}
-.list{display:grid;gap:8px}
-.item{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card2);
-  border:1px solid #222834;border-radius:10px;padding:10px 12px}
-.item .t{font-size:13px;font-weight:600;word-break:break-word}
-.item .s{font-size:11px;color:var(--muted);margin-top:2px}
+.adv-check label{display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
+.adv-check input{width:17px;height:17px;accent-color:#6366f1}
+
+/* ===== 自定义快捷键 ===== */
+.custom-layout{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:16px;align-items:start}
+.custom-layout>.card{margin-bottom:16px}
+.keypick-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  min-height:54px;padding:9px 14px;border-radius:12px;background-color:#0e1728;border:1px solid var(--line2);
+  color:var(--text);font-weight:600;text-align:left;white-space:normal}
+.keypick-btn:hover:not(:disabled){border-color:#6366f1;background-color:#111d36;filter:none;
+  box-shadow:0 0 0 3px rgba(99,102,241,.14)}
+.keypick-btn.has-key{border-color:rgba(129,140,248,.55)}
+.keypick-btn .kp-val{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.keypick-btn .kp-action{font-size:11px;color:#a5b4fc;font-weight:600;white-space:nowrap;flex-shrink:0}
+.combo{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;vertical-align:middle}
+.combo kbd{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:27px;padding:0 9px;
+  border-radius:7px;background:linear-gradient(180deg,#2a3a58,#19253c);border:1px solid rgba(148,163,184,.3);
+  border-bottom:3px solid rgba(5,9,18,.92);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  font-size:12px;font-weight:700;color:#eef3ff;line-height:1}
+.combo .plus{color:var(--dim);font-size:11px;font-weight:700}
+.combo-empty{color:var(--dim);font-size:13px;font-weight:500}
+.custom-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:11px 13px;
+  border-radius:12px;background:rgba(8,13,24,.55);border:1px solid var(--line);min-height:50px}
+.custom-preview .preview-label{font-size:11px;font-weight:700;color:var(--dim);letter-spacing:.04em}
+.custom-preview .note-inline{font-size:12px;color:var(--dim)}
+.custom-preview.flash{animation:flashPreview .5s ease}
+@keyframes flashPreview{0%{border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.28)}100%{border-color:var(--line);box-shadow:none}}
+.list{display:grid;gap:9px}
+.item{display:flex;align-items:center;justify-content:space-between;gap:12px;background:rgba(11,18,32,.72);
+  border:1px solid var(--line);border-radius:12px;padding:11px 13px;transition:border-color .15s,background .15s}
+.item:hover{border-color:var(--line2);background:rgba(15,24,42,.85)}
+.item.editing{border-color:rgba(245,158,11,.5);background:rgba(120,53,15,.14)}
+.item-main{min-width:0}
+.item .t{font-size:13px;font-weight:700;word-break:break-word}
+.item .s{font-size:11px;color:var(--muted);margin-top:5px}
+.item .usage{font-size:11px;color:#93c5fd;margin-top:6px;line-height:1.5}
+.item .usage.unused{color:var(--dim)}
 .item .ops{display:flex;gap:6px;flex-shrink:0}
-.status-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
-.status-grid>div{background:var(--card2);border:1px solid #222834;border-radius:10px;padding:10px}
+.empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+  gap:5px;padding:30px 16px;border:1px dashed var(--line2);border-radius:14px;color:var(--dim);font-size:12px}
+.empty-state .empty-ico{font-size:26px;line-height:1;margin-bottom:4px;opacity:.8}
+.empty-state b{font-size:13px;color:var(--muted)}
+
+/* ===== 键盘选择弹窗 ===== */
+.modal-backdrop{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
+  padding:18px;background:rgba(3,7,15,.74);backdrop-filter:blur(7px);animation:fadeIn .15s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.modal{width:min(900px,100%);max-height:92vh;overflow:auto;padding:20px;border-radius:20px;
+  background:linear-gradient(180deg,#16223a,#0c1424);border:1px solid var(--line2);
+  box-shadow:0 34px 90px rgba(0,0,0,.65);animation:modalIn .18s ease}
+@keyframes modalIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.modal-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;margin-bottom:13px}
+.modal-head h3{font-size:16px;font-weight:800;color:#f8fafc}
+.modal-head p{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.6}
+.modal-close{flex-shrink:0}
+.key-listen{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:46px;margin-bottom:14px;padding:9px 14px;
+  border-radius:12px;background:rgba(99,102,241,.11);border:1px dashed rgba(129,140,248,.55);
+  font-size:12px;color:#c7d2fe}
+.key-listen .pulse-dot{width:8px;height:8px;border-radius:50%;background:#818cf8;flex-shrink:0;
+  box-shadow:0 0 0 0 rgba(129,140,248,.6);animation:pulseDot 1.6s infinite}
+@keyframes pulseDot{0%{box-shadow:0 0 0 0 rgba(129,140,248,.55)}70%{box-shadow:0 0 0 9px rgba(129,140,248,0)}100%{box-shadow:0 0 0 0 rgba(129,140,248,0)}}
+.key-listen-combo{margin-left:auto;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.kb-scroll{overflow-x:auto;padding:4px 4px 10px;margin:0 -4px}
+.kb{min-width:790px;display:flex;flex-direction:column;gap:7px;user-select:none;-webkit-user-select:none}
+.kb-row{display:flex;gap:5px}
+.kb-zone{display:flex;gap:20px;align-items:flex-start}
+.kb-main{flex:1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.kb-side{display:flex;flex-direction:column;gap:6px;flex-shrink:0}
+.kb-side .kb-row{gap:5px}
+.kb-key{flex:0 0 auto;height:42px;min-width:40px;border-radius:9px;padding:0 4px;
+  background:linear-gradient(180deg,#243350,#18233b);border:1px solid rgba(148,163,184,.24);
+  border-bottom:3px solid rgba(5,9,18,.95);color:#dbe4f5;font-size:12px;font-weight:600;
+  display:flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;
+  min-height:0;letter-spacing:.01em;line-height:1.1;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.kb-key:hover:not(:disabled){background:linear-gradient(180deg,#2d4063,#1f2e4b);border-color:rgba(129,140,248,.6);filter:none}
+.kb-key:active,.kb-key.press{transform:translateY(2px);border-bottom-width:1px;box-shadow:inset 0 2px 6px rgba(0,0,0,.4)}
+.kb-key.sel{background:linear-gradient(180deg,#6366f1,#4f46e5);border-color:#a5b4fc;color:#fff;
+  box-shadow:0 0 0 2px rgba(129,140,248,.35),0 6px 16px rgba(79,70,229,.42);transform:translateY(1px);border-bottom-width:2px}
+.kb-key.mod{color:#a5b4fc}
+.kb-key.mod-sel{background:linear-gradient(180deg,#0891b2,#155e75);border-color:#67e8f9;color:#ecfeff;
+  box-shadow:0 0 0 2px rgba(34,211,238,.25),0 5px 14px rgba(8,145,178,.35)}
+.kb-key.kb-blank{visibility:hidden;pointer-events:none}
+.kb-key.kb-fn{height:34px;font-size:11px;color:#a5b4fc}
+.kb-key.small{font-size:11px}
+.modal-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:8px;
+  padding-top:13px;border-top:1px solid var(--line)}
+.modal-foot-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ===== 布局总览 ===== */
+.layout-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px}
+.seg{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:rgba(8,13,24,.65);border:1px solid var(--line)}
+.seg button{background:transparent;color:var(--muted);min-height:32px;padding:5px 13px;border-radius:9px;font-size:12px}
+.seg button:hover{background:rgba(148,163,184,.1);color:var(--text);filter:none}
+.seg button.active{background:linear-gradient(135deg,#6366f1,#4f7cff);color:#fff;box-shadow:0 4px 12px rgba(79,124,255,.3)}
+.layout{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.layout-key{background:linear-gradient(180deg,rgba(24,35,57,.82),rgba(12,20,35,.9));border:1px solid var(--line2);
+  border-radius:13px;padding:11px 10px;text-align:left;min-width:0;transition:border-color .12s,box-shadow .12s,transform .12s}
+.layout-key .lk-num{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}
+.layout-key b{display:block;font-size:12px;font-weight:600;color:#e8eefc;line-height:1.45;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;min-height:35px;word-break:break-word}
+.layout-key.hit{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset,0 0 22px rgba(16,185,129,.28);transform:translateY(-1px)}
+.layout-enc{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.layout-enc div{flex:1 1 220px;background:rgba(11,18,32,.72);border:1px solid var(--line);border-radius:12px;
+  padding:10px 13px;font-size:13px}
+.layout-enc span{color:var(--muted)}
+@media (max-width:600px){.layout{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ===== 设备状态 ===== */
+.status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.status-grid>div{background:rgba(11,18,32,.72);border:1px solid var(--line);border-radius:11px;padding:11px 12px}
 .status-grid span{display:block;font-size:11px;color:var(--dim)}
-.status-grid b{display:block;margin-top:3px;font-size:13px;color:#e2e8f0;word-break:break-all}
-.switch{display:flex;align-items:center;gap:9px;font-size:13px;color:#cbd5e1;cursor:pointer}
-.switch input{width:20px;height:20px}
-.toast{position:fixed;right:18px;top:18px;z-index:9999;background:#202632;border:1px solid #334155;
-  color:#f8fafc;padding:12px 16px;border-radius:11px;box-shadow:0 12px 30px rgba(0,0,0,.4);
-  opacity:0;transform:translateY(-8px);pointer-events:none;transition:.2s;font-size:13px;max-width:min(360px,90vw)}
+.status-grid b{display:block;margin-top:3px;font-size:13px;color:#eef3ff;word-break:break-all}
+.switch{display:flex;align-items:center;gap:10px;font-size:13px;color:#dbe4f5;cursor:pointer;font-weight:600}
+.switch input{width:20px;height:20px;accent-color:#6366f1;cursor:pointer}
+.preset-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.preset-grid button{width:100%}
+.toast{position:fixed;right:20px;bottom:22px;z-index:9999;background:#17223a;border:1px solid rgba(129,140,248,.4);
+  color:#f8fafc;padding:12px 16px;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.5);
+  opacity:0;transform:translateY(10px);pointer-events:none;transition:.2s;font-size:13px;max-width:min(380px,90vw);font-weight:600}
 .toast.show{opacity:1;transform:translateY(0)}
-.toast.err{border-color:#7f1d1d;background:#2a1215}
+.toast.err{border-color:rgba(244,63,94,.55);background:#2a1220;color:#fecdd3}
 .divider{height:1px;background:var(--line2);margin:16px 0}
+@media(max-width:900px){
+  .custom-layout{grid-template-columns:1fr}
+  .statusbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media(max-width:620px){
-  body{padding:12px 10px 30px}
-  .card{padding:14px}
-  .status-grid{grid-template-columns:repeat(2,1fr)}
-  .adv-head,.adv-row{grid-template-columns:40px 1fr 1fr 62px}
-  .adv-head{font-size:10px}
-  .grid{grid-template-columns:repeat(auto-fill,minmax(135px,1fr))}
+  body{padding:12px 10px 32px}
+  header{padding:12px 13px;border-radius:16px;gap:12px}
+  .card{padding:15px;border-radius:16px}
+  .statusbar{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .stat{padding:9px 10px;gap:9px}
+  .stat .ico{width:30px;height:30px}
+  .status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .adv-head,.adv-row{grid-template-columns:38px 1fr 1fr 64px;gap:6px}
+  .adv-row{padding:7px 5px}
+  .adv-head{font-size:10px;padding:0 4px 6px}
+  .adv-check{gap:6px;font-size:10px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:9px}
+  .tabs{top:6px;padding:6px;border-radius:14px}
+  .tabs button{padding:7px 11px;font-size:12px}
+  .preset-grid{grid-template-columns:1fr}
+  .modal{padding:15px;border-radius:16px}
+  .modal-backdrop{padding:8px}
+  .conn{width:100%;justify-content:space-between}
+  .conn-btns{flex:1}
+  .conn-btns button{flex:1}
+  .btnrow button{min-width:110px}
 }
 </style>
 </head>
@@ -176,21 +371,31 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 
 <header>
   <div class="brand">
-    <h1>ESP32-S3 按键配置工具</h1>
-    <small>无需 WiFi · 用 USB 数据线直接配置<span id="fwVersion"></span>
-      · 工具 v3.0.0 · <a class="demo-link" href="?demo=1">演示模式</a></small>
-    <div class="ui-switch">
-      <label for="uiVersion">界面版本</label>
-      <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
-      <span>烧录了旧固件？在这里切到对应版本的界面</span>
+    <div class="logo-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5.5" width="20" height="13" rx="2.6"/><path d="M6 9.5h.01M10 9.5h.01M14 9.5h.01M18 9.5h.01M8 13.5h8"/></svg>
+    </div>
+    <div class="brand-text">
+      <h1>ESP32-S3 按键配置工具</h1>
+      <small>无需 WiFi · USB 直连配置<span id="fwVersion"></span> · 工具 v3.0.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <div class="ui-switch">
+        <label for="uiVersion">界面版本</label>
+        <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
+        <span>烧录了旧固件？在这里切到对应版本的界面</span>
+      </div>
     </div>
   </div>
   <div class="conn">
-    <span class="badge" id="modeBadge" hidden>--</span>
-    <span class="dot" id="dot"></span>
-    <span id="connText">未连接</span>
-    <button class="btn-primary" id="btnConnect">连接设备</button>
-    <button class="btn-ghost" id="btnDisconnect" disabled>断开</button>
+    <div class="conn-status">
+      <span class="dot" id="dot"></span>
+      <div>
+        <span id="connText">未连接</span>
+        <span class="badge" id="modeBadge" hidden>--</span>
+      </div>
+    </div>
+    <div class="conn-btns">
+      <button class="btn-primary" id="btnConnect">连接设备</button>
+      <button class="btn-ghost" id="btnDisconnect" disabled>断开</button>
+    </div>
   </div>
 </header>
 
@@ -214,13 +419,44 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     连接提示：同一时间只能有一个程序占用串口。若提示“串口占用”，请关闭 Windows 辅助程序、Arduino 串口监视器和其他配置工具标签页；若仍失败，刷新本页（F5）后再连接。
   </div>
 
+  <div class="statusbar">
+    <div class="stat">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div><small>连接状态</small><b id="heroConn">未连接</b></div>
+    </div>
+    <div class="stat">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M7 12h3M8.5 10.5v3M14 11h.01M17 13h.01"/></svg></span>
+      <div><small>当前模式</small><b id="heroMode">等待设备</b></div>
+    </div>
+    <div class="stat">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></span>
+      <div><small>自定义快捷键</small><b id="heroCustoms">0 个</b></div>
+    </div>
+    <div class="stat">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+      <div><small>宏按键已分配</small><b id="heroAssigned">0 / 10 个按键</b></div>
+    </div>
+  </div>
+
   <nav class="tabs">
-    <button data-tab="macro" class="active">宏按键</button>
-    <button data-tab="neutral">键盘映射</button>
-    <button data-tab="custom">自定义快捷键</button>
-    <button data-tab="advanced">高级触发</button>
-    <button data-tab="sound">声音</button>
-    <button data-tab="device">设备 / 备份</button>
+    <button type="button" data-tab="macro" class="active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      宏按键</button>
+    <button type="button" data-tab="neutral">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9.5h.01M10 9.5h.01M14 9.5h.01M18 9.5h.01M6 13.5h.01M18 13.5h.01M9.5 13.5h5M7.5 16.5h9"/></svg>
+      键盘映射</button>
+    <button type="button" data-tab="custom">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>
+      自定义快捷键</button>
+    <button type="button" data-tab="advanced">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2" fill="#0c1424"/><circle cx="15" cy="12" r="2.2" fill="#0c1424"/><circle cx="7" cy="18" r="2.2" fill="#0c1424"/></svg>
+      高级触发</button>
+    <button type="button" data-tab="sound">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+      声音</button>
+    <button type="button" data-tab="device">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg>
+      设备 / 备份</button>
   </nav>
 
   <!-- ================= 宏按键 ================= -->
@@ -228,7 +464,7 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     <div class="card">
       <div class="card-head">
         <h2>宏按键功能分配</h2>
-        <span class="hint">每个实体按键对应一个功能</span>
+        <span class="hint">每个实体按键对应一个内置功能、自定义快捷键或“无动作”</span>
       </div>
       <div class="grid" id="macroGrid"></div>
       <div class="btnrow">
@@ -238,11 +474,20 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>本模式 · 编码器</h2></div>
-      <label class="field">旋转编码器（旋转）</label>
-      <select id="macroEnc"></select>
-      <label class="field">旋转编码器（按下）</label>
-      <select id="macroEncSw"></select>
+      <div class="card-head">
+        <h2>宏按键模式 · 编码器</h2>
+        <span class="hint">旋转与按下可分别设置</span>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="macroEnc">旋转编码器（旋转）</label>
+          <select id="macroEnc"></select>
+        </div>
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="macroEncSw">旋转编码器（按下）</label>
+          <select id="macroEncSw"></select>
+        </div>
+      </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnSaveMacroEnc">保存编码器设置</button>
       </div>
@@ -260,11 +505,20 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>手柄模式 · 编码器</h2></div>
-      <label class="field">旋转编码器（旋转）</label>
-      <select id="gamepadEnc"></select>
-      <label class="field">旋转编码器（按下）</label>
-      <select id="gamepadEncSw"></select>
+      <div class="card-head">
+        <h2>手柄模式 · 编码器</h2>
+        <span class="hint">把编码器当作摇杆或方向键</span>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="gamepadEnc">旋转编码器（旋转）</label>
+          <select id="gamepadEnc"></select>
+        </div>
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="gamepadEncSw">旋转编码器（按下）</label>
+          <select id="gamepadEncSw"></select>
+        </div>
+      </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnSaveGamepadEnc">保存编码器设置</button>
       </div>
@@ -276,7 +530,7 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     <div class="card">
       <div class="card-head">
         <h2>键盘映射（NEUTRAL 模式）</h2>
-        <span class="hint">可直接选内置动作 / 自定义快捷键，或点“学习”录组合键</span>
+        <span class="hint">可直接选内置动作 / 自定义快捷键，或点“学习”录下电脑键盘组合键</span>
       </div>
       <div class="grid" id="mapGrid"></div>
       <div class="learnbar" id="learnBar">
@@ -290,25 +544,28 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>手动设置某个按键</h2></div>
+      <div class="card-head">
+        <h2>手动设置某个按键</h2>
+        <span class="hint">精确指定修饰键、按键和显示名称</span>
+      </div>
       <div class="row">
         <div class="grow">
-          <label class="field">映射到哪个实体按键</label>
+          <label class="field" for="manualIdx">映射到哪个实体按键</label>
           <select id="manualIdx"></select>
         </div>
         <div class="grow">
-          <label class="field">名称（可留空自动生成）</label>
+          <label class="field" for="manualName">名称（可留空自动生成）</label>
           <input type="text" id="manualName" maxlength="40" placeholder="例如：截图">
         </div>
       </div>
       <label class="field">修饰键</label>
       <div class="mods" id="manualMods">
-        <button class="mod" data-mod="1">Ctrl</button>
-        <button class="mod" data-mod="2">Shift</button>
-        <button class="mod" data-mod="4">Alt</button>
-        <button class="mod" data-mod="8">Win</button>
+        <button type="button" class="mod" data-mod="1">Ctrl</button>
+        <button type="button" class="mod" data-mod="2">Shift</button>
+        <button type="button" class="mod" data-mod="4">Alt</button>
+        <button type="button" class="mod" data-mod="8">Win</button>
       </div>
-      <label class="field">按键</label>
+      <label class="field" for="manualKey">按键</label>
       <select id="manualKey"></select>
       <div class="btnrow">
         <button class="btn-primary" id="btnSaveManual">保存到该按键</button>
@@ -317,11 +574,20 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>本模式 · 编码器</h2></div>
-      <label class="field">旋转编码器（旋转）</label>
-      <select id="neutralEnc"></select>
-      <label class="field">旋转编码器（按下）</label>
-      <select id="neutralEncSw"></select>
+      <div class="card-head">
+        <h2>键盘映射模式 · 编码器</h2>
+        <span class="hint">滚轮、缩放、桌面切换等</span>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="neutralEnc">旋转编码器（旋转）</label>
+          <select id="neutralEnc"></select>
+        </div>
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="neutralEncSw">旋转编码器（按下）</label>
+          <select id="neutralEncSw"></select>
+        </div>
+      </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnSaveNeutralEnc">保存编码器设置</button>
       </div>
@@ -330,35 +596,46 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 
   <!-- ================= 自定义快捷键 ================= -->
   <section class="tab" id="tab-custom">
-    <div class="card">
-      <div class="card-head">
-        <h2>新建 / 编辑自定义快捷键</h2>
-        <span class="hint" id="customEditing">新建</span>
+    <div class="custom-layout">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <h2>新建 / 编辑自定义快捷键</h2>
+            <span class="pill" id="customEditing">新建</span>
+          </div>
+          <span class="hint">保存后可在任意动作下拉里选择</span>
+        </div>
+        <label class="field" for="customName">功能名称 <span class="req">必填</span></label>
+        <input type="text" id="customName" maxlength="40" placeholder="例如：打开浏览器 / 截图 / 新标签页">
+        <label class="field">修饰键 <span class="field-hint">可点选，也可在键盘弹窗里直接按组合键自动识别</span></label>
+        <div class="mods" id="customMods">
+          <button type="button" class="mod" data-mod="1">Ctrl</button>
+          <button type="button" class="mod" data-mod="2">Shift</button>
+          <button type="button" class="mod" data-mod="4">Alt</button>
+          <button type="button" class="mod" data-mod="8">Win</button>
+        </div>
+        <label class="field">最后一个按键 <span class="req">必填</span></label>
+        <button type="button" class="keypick-btn" id="customKeyBtn" aria-haspopup="dialog" aria-controls="keyModal">
+          <span class="kp-val" id="customKeyVal"></span>
+          <span class="kp-action">打开键盘选择 →</span>
+        </button>
+        <div class="custom-preview" id="customPreview"></div>
+        <div class="btnrow">
+          <button class="btn-primary" id="btnSaveCustom">保存为快捷键功能</button>
+          <button class="btn-ghost" id="btnClearCustom">清空表单</button>
+        </div>
       </div>
-      <label class="field">功能名称</label>
-      <input type="text" id="customName" maxlength="40" placeholder="例如：打开浏览器">
-      <label class="field">修饰键</label>
-      <div class="mods" id="customMods">
-        <button class="mod" data-mod="1">Ctrl</button>
-        <button class="mod" data-mod="2">Shift</button>
-        <button class="mod" data-mod="4">Alt</button>
-        <button class="mod" data-mod="8">Win</button>
-      </div>
-      <label class="field">最后一个按键</label>
-      <select id="customKey"></select>
-      <div class="note" id="customPreview">当前组合：未选择</div>
-      <div class="btnrow">
-        <button class="btn-primary" id="btnSaveCustom">保存为快捷键功能</button>
-        <button class="btn-ghost" id="btnClearCustom">清空表单</button>
-      </div>
-    </div>
 
-    <div class="card">
-      <div class="card-head">
-        <h2>已保存的自定义功能</h2>
-        <span class="hint">保存后可在“宏按键 / 高级触发”里选择</span>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <h2>已保存的自定义功能</h2>
+            <span class="pill" id="customCount">0 / 20</span>
+          </div>
+          <span class="hint">绑定位置会自动统计</span>
+        </div>
+        <div class="list" id="customList"></div>
       </div>
-      <div class="list" id="customList"></div>
     </div>
   </section>
 
@@ -382,12 +659,15 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
   <!-- ================= 声音 ================= -->
   <section class="tab" id="tab-sound">
     <div class="card">
-      <div class="card-head"><h2>声音反馈</h2></div>
+      <div class="card-head">
+        <h2>声音反馈</h2>
+        <span class="hint">三个模式均生效</span>
+      </div>
       <label class="switch">
         <input type="checkbox" id="soundEnabled">
         按键时蜂鸣器响一声
       </label>
-      <div class="note">修改后立即保存到设备；三个模式都生效。</div>
+      <div class="note">修改后立即保存到设备，无需再点保存按钮。</div>
       <div class="btnrow">
         <button class="btn-ghost" id="btnTestSound">测试蜂鸣器</button>
       </div>
@@ -398,8 +678,16 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
   <section class="tab" id="tab-device">
     <div class="card">
       <div class="card-head">
-        <h2>按键布局</h2>
-        <span class="hint">按当前模式显示每个键的作用 · 按下实体键时对应格子会亮</span>
+        <h2>按键布局总览</h2>
+        <span class="hint">按下实体按键时对应格子会亮起</span>
+      </div>
+      <div class="layout-toolbar">
+        <div class="seg" id="layoutModes" role="group" aria-label="布局预览模式">
+          <button type="button" data-layout-mode="macro">宏按键</button>
+          <button type="button" data-layout-mode="gamepad">手柄</button>
+          <button type="button" data-layout-mode="neutral">键盘映射</button>
+        </div>
+        <span class="hint" id="layoutModeHint"></span>
       </div>
       <div class="layout" id="layoutGrid"></div>
       <div class="layout-enc" id="layoutEncoder"></div>
@@ -422,10 +710,9 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>备份与恢复</h2></div>
-      <div class="note" style="margin-bottom:12px">
-        导出会把当前按键、映射、自定义功能、高级触发和声音设置保存成一个 JSON 文件；
-        以后换设备或刷固件后可一键导入。
+      <div class="card-head">
+        <h2>备份与恢复</h2>
+        <span class="hint">JSON 文件包含全部按键、映射、自定义功能、高级触发与声音设置</span>
       </div>
       <div class="row">
         <button class="btn-ghost grow" id="btnExport">导出配置到文件</button>
@@ -439,24 +726,52 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
         <h2>预设模板</h2>
         <span class="hint">一键切换常用布局 · 会覆盖当前全部配置，建议先导出备份</span>
       </div>
-      <div class="row">
-        <button class="btn-ghost grow" data-preset="office">办公</button>
-        <button class="btn-ghost grow" data-preset="media">媒体</button>
-        <button class="btn-ghost grow" data-preset="game">游戏</button>
+      <div class="preset-grid">
+        <button class="btn-ghost" data-preset="office">办公</button>
+        <button class="btn-ghost" data-preset="media">媒体</button>
+        <button class="btn-ghost" data-preset="game">游戏</button>
       </div>
-      <div class="note" style="margin-top:10px">
+      <div class="note">
         预置了按键功能、键盘映射、手柄按钮和编码器；应用后仍可逐项修改。
       </div>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>恢复出厂设置</h2></div>
+      <div class="card-head">
+        <h2>恢复出厂设置</h2>
+      </div>
       <div class="note" style="margin-bottom:12px">
         清除设备内的按键、编码器、映射、自定义功能和声音设置，并自动重启。
       </div>
       <button class="btn-red" id="btnFactory" style="width:100%">恢复出厂配置</button>
     </div>
   </section>
+</div>
+
+<!-- ================= 可视化键盘选择弹窗 ================= -->
+<div class="modal-backdrop" id="keyModal" hidden role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h3 id="keyModalTitle">选择最后一个按键</h3>
+        <p>直接按下电脑键盘上的按键即可自动识别（可带 Ctrl / Shift / Alt / Win），也可以点击下方虚拟键盘；修饰键会自动同步到表单。按 Esc 关闭。</p>
+      </div>
+      <button type="button" class="btn-ghost btn-sm modal-close" id="keyModalClose">关闭</button>
+    </div>
+    <div class="key-listen">
+      <span class="pulse-dot"></span>
+      <span id="keyListenText">等待按键输入… 按 Esc 取消</span>
+      <span class="key-listen-combo" id="keyModalCombo"></span>
+    </div>
+    <div class="kb-scroll"><div class="kb" id="kbBoard"></div></div>
+    <div class="modal-foot">
+      <span class="hint">点击 Ctrl / Shift / Alt / Win 可切换修饰键；Ctrl+T、Ctrl+W 等浏览器保留快捷键无法拦截时，直接点击虚拟键盘即可。</span>
+      <div class="modal-foot-actions">
+        <button type="button" class="btn-ghost btn-sm" id="btnKeyModalClear">清除按键</button>
+        <button type="button" class="btn-primary btn-sm" id="btnKeyModalDone">完成</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -534,6 +849,9 @@ const state = {
   sound: true,
   learnIdx: -1,
   editingCustomId: -1,
+  customKey: 0,
+  keyPickerOpen: false,
+  layoutPreview: null,
   counts: Array(10).fill(0),
   pressed: Array(10).fill(0),
   // 未保存标记：切换页签 / 关闭页面 / 重新读取时提醒，避免改动被静默吞掉
@@ -1043,6 +1361,7 @@ function applyMode(modeKey) {
   const st = $('stMode');
   if (st) st.textContent = label;
   renderLayout();
+  updateHero();
 }
 
 // 固件切档时会主动发 SOUND:MACRO / GAMEPAD / KEYBOARD
@@ -1127,8 +1446,8 @@ function demoSeed() {
   state.mode = 'neutral';
 
   state.macro = {
-    btn: [0, 1, 2, 3, 15, 16, 4, 5, 6, 7],
-    enc: 0, encSw: 17
+    btn: [0, 1, 2, 3, 15, 16, 4, 5, 19, 18],
+    enc: 0, encSw: 19
   };
   state.gamepad = {
     enc: 8, encSw: 11,
@@ -1151,8 +1470,8 @@ function demoSeed() {
   });
 
   state.customs = [
-    { id: 0, action: 18, mods: 10, key: 0x53, name: '截图 (Win+Shift+S)' },
-    { id: 1, action: 19, mods: 1, key: 0x54, name: '新标签页 (Ctrl+T)' }
+    { id: 0, action: 18, mods: 10, key: 0x53, name: '截图' },
+    { id: 1, action: 19, mods: 1, key: 0x54, name: '新标签页' }
   ];
   state.adv = {
     flags: Array(10).fill(0),
@@ -1381,6 +1700,7 @@ function updateConnUI() {
     : (on ? '已连接 USB' : (busy ? '正在连接…' : (leftover ? '串口未释放' : '未连接')));
   $('btnDisconnect').disabled = !on && !serial.port;
   $('btnConnect').disabled = on || busy;
+  updateHero();
 }
 
 // ===================== 小工具 =====================
@@ -1414,6 +1734,9 @@ function updateDirtyUI() {
     const el = $(map[k]);
     if (el) el.classList.toggle('dirty', !!state.dirty[k]);
   });
+  $$('.tabs button').forEach(b => {
+    b.classList.toggle('dirty', !!state.dirty[b.dataset.tab]);
+  });
 }
 
 function clearDirty() {
@@ -1425,17 +1748,86 @@ function sanitizeName(s) {
   return String(s || '').replace(/[;=]/g, ' ').trim();
 }
 
-function comboLabel(mods, key) {
+function keyNameByValue(v) {
+  if (!v) return '';
+  const item = KEY_OPTIONS.find(k => k.value === v);
+  if (item) return item.name;
+  if (v >= 32 && v <= 126) return String.fromCharCode(v).toUpperCase();
+  return 'Key ' + v;
+}
+
+function comboParts(mods, key) {
   const parts = [];
   if (mods & 1) parts.push('Ctrl');
   if (mods & 2) parts.push('Shift');
   if (mods & 4) parts.push('Alt');
   if (mods & 8) parts.push('Win');
-  const item = KEY_OPTIONS.find(k => k.value === key);
-  if (item) parts.push(item.name);
-  else if (key >= 32 && key <= 126) parts.push(String.fromCharCode(key).toUpperCase());
-  else parts.push('Key ' + key);
-  return parts.join('+');
+  if (key) parts.push(keyNameByValue(key));
+  return parts;
+}
+
+function comboLabel(mods, key) {
+  return comboParts(mods, key).join('+');
+}
+
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+// 把组合键渲染成一串键帽 <kbd>，用于预览和列表
+function comboHtml(mods, key) {
+  const parts = comboParts(mods, key);
+  if (!parts.length) return '<span class="combo-empty">未选择按键</span>';
+  return '<span class="combo">' +
+    parts.map(p => '<kbd>' + escHtml(p) + '</kbd>').join('<span class="plus">+</span>') +
+    '</span>';
+}
+
+// 自定义快捷键在动作下拉里的显示名：优先用用户起的名字，后面附上快捷键
+function customActionLabel(m) {
+  const combo = comboLabel(m.mods, m.key);
+  const name = (m.name || '自定义功能').trim();
+  if (!combo || name.indexOf(combo) >= 0) return name;
+  // 用户如果在名字末尾手写了同样的组合键（修饰键顺序可能不同），就不再重复追加
+  const paren = name.match(/\(([^)]+)\)\s*$/);
+  if (paren) {
+    const tokens = paren[1].split('+').map(s => s.trim().toLowerCase());
+    const need = comboParts(m.mods, m.key).map(s => s.toLowerCase());
+    if (need.every(t => tokens.includes(t)) &&
+        paren[1].toLowerCase().indexOf(keyNameByValue(m.key).toLowerCase()) >= 0) {
+      return name;
+    }
+  }
+  return name + ' (' + combo + ')';
+}
+
+// 真实键盘事件 -> 固件按键码 / 修饰键位
+function keyFromEvent(e) {
+  const code = e.code || '';
+  if (SPECIAL[code] !== undefined) return SPECIAL[code];
+  if (/^Key[A-Z]$/.test(code)) return code.charCodeAt(3) + 32;
+  if (/^Digit[0-9]$/.test(code)) return code.charCodeAt(5);
+  const punct = {
+    Backquote: 96, Minus: 45, Equal: 61, BracketLeft: 91, BracketRight: 93,
+    Backslash: 92, Semicolon: 59, Quote: 39, Comma: 44, Period: 46, Slash: 47
+  };
+  if (punct[code] !== undefined) return punct[code];
+  if (code === 'Space' || e.key === ' ') return 0x20;
+  if (code === 'NumpadEnter') return 0xB0;
+  if (SPECIAL[e.key] !== undefined) return SPECIAL[e.key];
+  if (e.key && e.key.length === 1) return e.key.toLowerCase().charCodeAt(0);
+  return 0;
+}
+
+function modsFromEvent(e) {
+  let mods = 0;
+  if (e.ctrlKey) mods |= 1;
+  if (e.shiftKey) mods |= 2;
+  if (e.altKey) mods |= 4;
+  if (e.metaKey) mods |= 8;
+  return mods;
 }
 
 function setOptions(select, items, selected) {
@@ -1453,7 +1845,7 @@ function setOptions(select, items, selected) {
 function actionItems() {
   const items = ACTION_NAMES.map((name, i) => ({ value: i, label: name }));
   state.customs.forEach(m => {
-    items.push({ value: m.action, label: '自定义 · ' + m.name + ' (' + comboLabel(m.mods, m.key) + ')' });
+    items.push({ value: m.action, label: customActionLabel(m) });
   });
   return items;
 }
@@ -1493,6 +1885,23 @@ function getMods(container) {
   return mods;
 }
 
+function updateHero() {
+  const conn = $('heroConn');
+  if (conn) {
+    conn.textContent = demo.active ? '演示模式（本地）'
+      : (serial.connected ? 'USB 已连接' : (serial.connecting ? '正在连接…' : '未连接'));
+  }
+  const mode = $('heroMode');
+  if (mode) mode.textContent = MODE_LABEL[state.mode] || '等待设备';
+  const cc = $('heroCustoms');
+  if (cc) cc.textContent = state.customs.length + ' 个';
+  const as = $('heroAssigned');
+  if (as) {
+    const n = state.macro.btn.filter(v => Number(v) !== ACTION_NONE_ID).length;
+    as.textContent = n + ' / 10 个按键';
+  }
+}
+
 function download(filename, text) {
   const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
   const a = document.createElement('a');
@@ -1514,18 +1923,37 @@ function renderMacro() {
     card.dataset.key = i;          // 供 BTN_ACTION 事件做按键高亮
     const num = document.createElement('div');
     num.className = 'num';
-    num.textContent = '按键 ' + (i + 1);
+    const numLabel = document.createElement('span');
+    numLabel.className = 'num-label';
+    const kc = document.createElement('span');
+    kc.className = 'kcap';
+    kc.textContent = 'K' + (i + 1);
+    numLabel.append(kc, document.createTextNode('按键 ' + (i + 1)));
+    num.appendChild(numLabel);
+
+    const val = document.createElement('div');
+    val.className = 'val';
+    val.textContent = actionLabel(state.macro.btn[i]);
+    val.title = val.textContent;
+
     const sel = document.createElement('select');
     setOptions(sel, actionItems(), state.macro.btn[i]);
-    sel.onchange = () => { state.macro.btn[i] = Number(sel.value); markDirty('macro'); };
-    card.append(num, sel);
+    sel.onchange = () => {
+      state.macro.btn[i] = Number(sel.value);
+      val.textContent = actionLabel(state.macro.btn[i]);
+      val.title = val.textContent;
+      markDirty('macro');
+      updateHero();
+    };
+    card.append(num, val, sel);
     g.appendChild(card);
   }
   setOptions($('macroEnc'), encItems(), state.macro.enc);
   setOptions($('macroEncSw'), actionItems(), state.macro.encSw);
 
-  $('macroEnc').onchange = () => { state.macro.enc = Number($('macroEnc').value); };
-  $('macroEncSw').onchange = () => { state.macro.encSw = Number($('macroEncSw').value); };
+  $('macroEnc').onchange = () => { state.macro.enc = Number($('macroEnc').value); markDirty('macro'); };
+  $('macroEncSw').onchange = () => { state.macro.encSw = Number($('macroEncSw').value); markDirty('macro'); };
+  updateHero();
 }
 
 function renderGamepad() {
@@ -1538,7 +1966,13 @@ function renderGamepad() {
 
     const num = document.createElement('div');
     num.className = 'num';
-    num.textContent = '按键 ' + (i + 1);
+    const numLabel = document.createElement('span');
+    numLabel.className = 'num-label';
+    const kc = document.createElement('span');
+    kc.className = 'kcap';
+    kc.textContent = 'K' + (i + 1);
+    numLabel.append(kc, document.createTextNode('按键 ' + (i + 1)));
+    num.appendChild(numLabel);
 
     const sel = document.createElement('select');
     const current = state.gamepad.btnMap[i];
@@ -1597,11 +2031,16 @@ function renderNeutral() {
     const num = document.createElement('div');
     num.className = 'num';
     const label = document.createElement('span');
-    label.textContent = '按键 ' + (i + 1);
+    label.className = 'num-label';
+    const kc = document.createElement('span');
+    kc.className = 'kcap';
+    kc.textContent = 'K' + (i + 1);
+    label.append(kc, document.createTextNode('按键 ' + (i + 1)));
     const cnt = document.createElement('span');
     cnt.className = 'cnt';
     cnt.id = 'cnt' + i;
     cnt.textContent = state.counts[i] || 0;
+    cnt.title = '按下次数';
     num.append(label, cnt);
 
     const val = document.createElement('div');
@@ -1649,25 +2088,47 @@ function renderManualEditor() {
   $('manualName').value = m.key ? (m.name || '') : '';
 }
 
+// 统计某个自定义动作被绑定到了哪些位置
+function customUsage(action) {
+  const places = [];
+  state.macro.btn.forEach((v, i) => { if (Number(v) === action) places.push('宏 K' + (i + 1)); });
+  if (state.macro.encSw === action) places.push('宏编码器按下');
+  if (state.gamepad.encSw === action) places.push('手柄编码器按下');
+  if (state.neutral.encSw === action) places.push('映射编码器按下');
+  state.adv.double.forEach((v, i) => { if (Number(v) === action) places.push('K' + (i + 1) + ' 双击'); });
+  state.adv.long.forEach((v, i) => { if (Number(v) === action) places.push('K' + (i + 1) + ' 长按'); });
+  state.maps.forEach((m, i) => { if (m && Number(m.action) === action) places.push('映射 K' + (i + 1)); });
+  return places;
+}
+
 function renderCustomList() {
   const box = $('customList');
   box.innerHTML = '';
+  const cnt = $('customCount');
+  if (cnt) cnt.textContent = state.customs.length + ' / 20';
   if (!state.customs.length) {
-    box.innerHTML = '<div class="hint" style="padding:6px 2px">还没有自定义快捷键功能。</div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-ico">⌨</div>' +
+      '<b>还没有自定义快捷键</b><span>在左侧填写功能名称，再用键盘选一个组合键保存</span></div>';
+    updateHero();
     return;
   }
   state.customs.forEach(m => {
     const item = document.createElement('div');
-    item.className = 'item';
+    item.className = 'item' + (state.editingCustomId === m.id ? ' editing' : '');
 
     const info = document.createElement('div');
+    info.className = 'item-main';
     const t = document.createElement('div');
     t.className = 't';
     t.textContent = m.name;
     const s = document.createElement('div');
     s.className = 's';
-    s.textContent = comboLabel(m.mods, m.key);
-    info.append(t, s);
+    s.innerHTML = comboHtml(m.mods, m.key);
+    const usage = customUsage(m.action);
+    const u = document.createElement('div');
+    u.className = 'usage' + (usage.length ? '' : ' unused');
+    u.textContent = usage.length ? ('已绑定：' + usage.join(' · ')) : '尚未绑定到任何按键';
+    info.append(t, s, u);
 
     const ops = document.createElement('div');
     ops.className = 'ops';
@@ -1684,6 +2145,7 @@ function renderCustomList() {
     item.append(info, ops);
     box.appendChild(item);
   });
+  updateHero();
 }
 
 function renderAdvanced() {
@@ -1791,8 +2253,25 @@ function layoutKeyLabel(mode, i) {
   return actionLabel(state.macro.btn[i]);
 }
 
+function layoutEffectiveMode() {
+  const valid = ['macro', 'gamepad', 'neutral'];
+  if (state.layoutPreview && valid.includes(state.layoutPreview)) return state.layoutPreview;
+  return valid.includes(state.mode) ? state.mode : 'neutral';
+}
+
 function renderLayout() {
-  const mode = ['macro', 'gamepad', 'neutral'].includes(state.mode) ? state.mode : 'neutral';
+  const mode = layoutEffectiveMode();
+
+  $$('#layoutModes button').forEach(b => {
+    b.classList.toggle('active', b.dataset.layoutMode === mode);
+  });
+  const hint = $('layoutModeHint');
+  if (hint) {
+    const live = ['macro', 'gamepad', 'neutral'].includes(state.mode) ? state.mode : null;
+    hint.textContent = (state.layoutPreview && state.layoutPreview !== live)
+      ? ('正在预览「' + (MODE_LABEL[mode] || mode) + '」模式 · 设备当前：' + (MODE_LABEL[live] || '未知'))
+      : ('跟随设备当前模式：' + (MODE_LABEL[mode] || '未知（默认预览键盘映射）'));
+  }
 
   const g = $('layoutGrid');
   if (g) {
@@ -1801,11 +2280,16 @@ function renderLayout() {
       const cell = document.createElement('div');
       cell.className = 'layout-key';
       cell.dataset.key = i;
-      const num = document.createElement('b');
-      num.textContent = i + 1;
-      const val = document.createElement('span');
-      val.textContent = layoutKeyLabel(mode, i);
-      val.title = layoutKeyLabel(mode, i);
+      const num = document.createElement('div');
+      num.className = 'lk-num';
+      const kc = document.createElement('span');
+      kc.className = 'kcap';
+      kc.textContent = 'K' + (i + 1);
+      num.appendChild(kc);
+      const label = layoutKeyLabel(mode, i);
+      const val = document.createElement('b');
+      val.textContent = label;
+      val.title = label;
       cell.append(num, val);
       g.appendChild(cell);
     }
@@ -1823,10 +2307,14 @@ function renderLayout() {
       return div;
     };
     e.append(
-      line('旋转编码器：', ENC_NAMES[d.enc] || '无动作'),
+      line('旋转编码器：', encLabel(d.enc)),
       line('编码器按下：', actionLabel(d.encSw))
     );
   }
+}
+
+function encLabel(id) {
+  return (ENC_NAMES[id] || '无动作').replace('（暂不支持）', '');
 }
 
 async function refreshAll() {
@@ -1901,6 +2389,9 @@ async function reloadAfterCustomChange() {
     renderMacro();
     renderCustomList();
     renderAdvanced();
+    renderNeutral();
+    renderLayout();
+    updateHero();
   } catch (e) {
     toast(e.message, true);
   }
@@ -2000,6 +2491,11 @@ async function setKeyAction(idx, action) {
 }
 
 document.addEventListener('keydown', async (e) => {
+  // 可视化键盘选择弹窗打开时，优先把真实键盘输入交给弹窗
+  if (state.keyPickerOpen) {
+    handleKeyPickerKey(e);
+    return;
+  }
   if (state.learnIdx < 0) return;
 
   if (e.key === 'Escape') {
@@ -2008,22 +2504,13 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (e.repeat) return;
-  if (['Control', 'Shift', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+  if (['Control', 'Shift', 'Alt', 'Meta', 'OS', 'CapsLock'].includes(e.key)) return;
 
-  let key = SPECIAL[e.code];
-  if (key === undefined) {
-    if (e.key === 'Enter') key = 0xB0;
-    else if (e.key.length === 1) key = e.key.toLowerCase().charCodeAt(0);
-    else return;
-  }
+  const key = keyFromEvent(e);
+  if (!key) return;
 
   e.preventDefault();
-
-  let mods = 0;
-  if (e.ctrlKey) mods |= 1;
-  if (e.shiftKey) mods |= 2;
-  if (e.altKey) mods |= 4;
-  if (e.metaKey) mods |= 8;
+  const mods = modsFromEvent(e);
 
   const idx = state.learnIdx;
   const label = comboLabel(mods, key);
@@ -2062,18 +2549,220 @@ async function saveManual() {
 }
 
 // ===================== 自定义快捷键 =====================
+// ---------- 可视化键盘布局 ----------
+const KB_CHAR_VAL = c => c.toLowerCase().charCodeAt(0);
+const kbChar = (c, label, w) => ({ v: KB_CHAR_VAL(c), l: label || c.toUpperCase(), w: w || 1 });
+
+const KB_FN_ROW = [
+  { v: 0xB1, l: 'Esc', w: 1 },
+  ...[0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xCB, 0xCC, 0xCD]
+    .map((v, i) => ({ v, l: 'F' + (i + 1), w: 1 })),
+  { v: 0xCE, l: 'PrtSc', w: 1.2 },
+  { v: 0xCF, l: 'ScrLk', w: 1.1 },
+  { v: 0xD0, l: 'Pause', w: 1 }
+];
+
+const KB_MAIN_ROWS = [
+  ['`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='].map(c => kbChar(c))
+    .concat([{ v: 0xB2, l: 'Backspace', w: 2 }]),
+  [{ v: 0xB3, l: 'Tab ⇥', w: 1.5 }]
+    .concat(['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']'].map(c => kbChar(c)),
+      [{ v: 92, l: '\\', w: 1.5 }]),
+  [{ v: 0xC1, l: 'Caps', w: 1.75 }]
+    .concat(['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', "'"].map(c => kbChar(c)),
+      [{ v: 0xB0, l: 'Enter ↵', w: 2.25 }]),
+  [{ m: 2, l: 'Shift', w: 2.25 }]
+    .concat(['z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/'].map(c => kbChar(c)),
+      [{ m: 2, l: 'Shift', w: 2.75 }]),
+  [
+    { m: 1, l: 'Ctrl', w: 1.25 }, { m: 8, l: 'Win', w: 1.25 }, { m: 4, l: 'Alt', w: 1.25 },
+    { v: 0x20, l: 'Space', w: 7.5 },
+    { m: 4, l: 'Alt', w: 1.25 }, { m: 8, l: 'Win', w: 1.25 }, { m: 1, l: 'Ctrl', w: 1.25 }
+  ]
+];
+
+const KB_SIDE_ROWS = [
+  [{ v: 0xD1, l: 'Ins' }, { v: 0xD2, l: 'Home' }, { v: 0xD3, l: 'PgUp' }],
+  [{ v: 0xD4, l: 'Del' }, { v: 0xD5, l: 'End' }, { v: 0xD6, l: 'PgDn' }],
+  [null, { v: 0xDA, l: '↑' }, null],
+  [{ v: 0xD8, l: '←' }, { v: 0xD9, l: '↓' }, { v: 0xD7, l: '→' }]
+];
+
+function makeKbKey(def, extraClass) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'kb-key' + (extraClass ? ' ' + extraClass : '');
+  if (!def) {
+    b.className += ' kb-blank';
+    b.tabIndex = -1;
+    b.disabled = true;
+    return b;
+  }
+  if (def.w) b.style.flex = def.w + ' 1 0';
+  if (def.m !== undefined) {
+    b.dataset.kbMod = def.m;
+    b.classList.add('mod');
+    b.textContent = def.l;
+    b.title = def.l + '（修饰键，点击切换）';
+    b.onclick = () => {
+      const modBtn = $$('.mod', $('customMods')).find(x => Number(x.dataset.mod) === def.m);
+      if (modBtn) modBtn.classList.toggle('on');
+      customPreview();
+    };
+  } else {
+    b.dataset.kbVal = def.v;
+    b.textContent = def.l;
+    b.title = def.title || keyNameByValue(def.v);
+    b.onclick = () => {
+      state.customKey = def.v;
+      customPreview();
+      closeKeyPicker();
+    };
+  }
+  return b;
+}
+
+function buildKbBoard() {
+  const board = $('kbBoard');
+  if (!board || board.dataset.built) return;
+  board.innerHTML = '';
+
+  const fnRow = document.createElement('div');
+  fnRow.className = 'kb-row';
+  KB_FN_ROW.forEach(def => fnRow.appendChild(makeKbKey(def, 'kb-fn')));
+  board.appendChild(fnRow);
+
+  const zone = document.createElement('div');
+  zone.className = 'kb-zone';
+
+  const main = document.createElement('div');
+  main.className = 'kb-main';
+  KB_MAIN_ROWS.forEach(row => {
+    const r = document.createElement('div');
+    r.className = 'kb-row';
+    row.forEach(def => r.appendChild(makeKbKey(def, (def.l || '').length > 1 ? 'small' : '')));
+    main.appendChild(r);
+  });
+
+  const side = document.createElement('div');
+  side.className = 'kb-side';
+  KB_SIDE_ROWS.forEach(row => {
+    const r = document.createElement('div');
+    r.className = 'kb-row';
+    row.forEach(def => r.appendChild(makeKbKey(def, 'small')));
+    side.appendChild(r);
+  });
+
+  zone.append(main, side);
+  board.appendChild(zone);
+  board.dataset.built = '1';
+}
+
+function syncKbBoard(mods, key) {
+  const board = $('kbBoard');
+  if (!board) return;
+  $$('.kb-key', board).forEach(b => {
+    if (b.dataset.kbVal !== undefined) {
+      b.classList.toggle('sel', Number(b.dataset.kbVal) === key);
+    } else if (b.dataset.kbMod !== undefined) {
+      b.classList.toggle('mod-sel', !!(mods & Number(b.dataset.kbMod)));
+    }
+  });
+}
+
+function flashKbKey(val) {
+  const board = $('kbBoard');
+  if (!board) return;
+  const b = $$('.kb-key', board).find(x => Number(x.dataset.kbVal) === val);
+  if (!b) return;
+  b.classList.add('press');
+  setTimeout(() => b.classList.remove('press'), 180);
+}
+
+function renderKeyModalCombo(mods, key) {
+  const el = $('keyModalCombo');
+  if (el) el.innerHTML = key ? comboHtml(mods, key) : '';
+}
+
+function openKeyPicker() {
+  buildKbBoard();
+  state.keyPickerOpen = true;
+  $('keyModal').hidden = false;
+  document.body.classList.add('modal-open');
+  $('keyListenText').textContent = '等待按键输入… 直接按下电脑键盘组合键，或点击虚拟键盘';
+  customPreview();
+  $('keyModalClose').focus();
+}
+
+function closeKeyPicker() {
+  if (!state.keyPickerOpen) return;
+  state.keyPickerOpen = false;
+  $('keyModal').hidden = true;
+  document.body.classList.remove('modal-open');
+  $$('.kb-key.press', $('kbBoard')).forEach(b => b.classList.remove('press'));
+  const btn = $('customKeyBtn');
+  if (btn) btn.focus();
+}
+
+function handleKeyPickerKey(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeKeyPicker();
+    return;
+  }
+  const modOnly = ['Control', 'Shift', 'Alt', 'Meta', 'OS', 'CapsLock'];
+  if (modOnly.includes(e.key)) {
+    // 只按下修饰键时实时预览，不关闭弹窗
+    if (e.key !== 'CapsLock') {
+      const mods = modsFromEvent(e);
+      renderKeyModalCombo(mods, state.customKey);
+      syncKbBoard(mods, state.customKey);
+    }
+    return;
+  }
+  const key = keyFromEvent(e);
+  if (!key) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const mods = modsFromEvent(e);
+  state.customKey = key;
+  fillMods($('customMods'), mods);
+  flashKbKey(key);
+  customPreview();
+  closeKeyPicker();
+}
+
+// ---------- 表单 ----------
 function customPreview() {
-  const key = Number($('customKey').value);
+  const key = state.customKey;
   const mods = getMods($('customMods'));
-  $('customPreview').textContent = '当前组合：' + (key ? comboLabel(mods, key) : '未选择');
+  const val = $('customKeyVal');
+  if (val) {
+    val.innerHTML = key
+      ? comboHtml(mods, key)
+      : '<span class="combo-empty">尚未选择按键（点击打开键盘）</span>';
+  }
+  const btn = $('customKeyBtn');
+  if (btn) btn.classList.toggle('has-key', !!key);
+  const prev = $('customPreview');
+  if (prev) {
+    prev.innerHTML = key
+      ? '<span class="preview-label">将发送</span>' + comboHtml(mods, key)
+      : '<span class="preview-label">尚未选择按键</span><span class="note-inline">打开键盘后直接按组合键，或点击虚拟键盘</span>';
+  }
+  if (state.keyPickerOpen) {
+    renderKeyModalCombo(mods, key);
+    syncKbBoard(mods, key);
+  }
 }
 
 function clearCustomForm() {
   state.editingCustomId = -1;
+  state.customKey = 0;
   $('customName').value = '';
   fillMods($('customMods'), 0);
-  $('customKey').value = '0';
   $('customEditing').textContent = '新建';
+  $('customEditing').classList.remove('editing');
   customPreview();
 }
 
@@ -2081,24 +2770,34 @@ function editCustom(id) {
   const m = state.customs.find(x => x.id === id);
   if (!m) return;
   state.editingCustomId = id;
+  state.customKey = m.key;
   $('customName').value = m.name;
   fillMods($('customMods'), m.mods);
-  setOptions($('customKey'), [{ value: 0, label: '请选择按键' }].concat(keyItems()), m.key);
-  $('customEditing').textContent = '编辑：' + m.name;
+  $('customEditing').textContent = '正在编辑';
+  $('customEditing').classList.add('editing');
   customPreview();
+  renderCustomList();
   $('customName').focus();
+  try { $('customName').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
 }
 
 async function saveCustom() {
   if (!serial.port) { toast('请先连接设备', true); return; }
   const name = clampName($('customName').value);
-  const key = Number($('customKey').value);
+  const key = state.customKey;
   const mods = getMods($('customMods'));
 
-  if (!name) { toast('请输入功能名称', true); return; }
-  if (!key) { toast('请选择最后一个按键', true); return; }
+  if (!name) { toast('请输入功能名称', true); $('customName').focus(); return; }
+  if (!key) { toast('请选择最后一个按键', true); openKeyPicker(); return; }
 
   const id = state.editingCustomId;
+  const dup = state.customs.find(m => m.id !== id && m.mods === mods && m.key === key);
+  if (dup && !confirm('组合键 ' + comboLabel(mods, key) + ' 已被“' + dup.name + '”使用，仍要保存吗？')) return;
+  if (id < 0 && state.customs.length >= 20) {
+    toast('自定义快捷键已达上限（20 个）', true);
+    return;
+  }
+
   if (await runCmd('CUSTOMSAVE id=' + id + ';mods=' + mods + ';key=' + key + ';name=' + name, '自定义功能已保存')) {
     clearCustomForm();
     await reloadAfterCustomChange();
@@ -2359,12 +3058,13 @@ async function factoryReset() {
 
 // ===================== 标签页 / 绑定 =====================
 function switchTab(name) {
+  if (name !== 'custom' && state.keyPickerOpen) closeKeyPicker();
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
 
   if (name === 'macro') { renderMacro(); renderGamepad(); }
   if (name === 'neutral') renderNeutral();
-  if (name === 'custom') renderCustomList();
+  if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
   if (name === 'device') { renderLayout(); refreshStatus(); }
 }
@@ -2373,11 +3073,31 @@ function init() {
   initUiVersionSelect();
   if (!('serial' in navigator)) $('browserWarn').hidden = false;
 
-  setOptions($('customKey'), [{ value: 0, label: '请选择按键' }].concat(keyItems()), 0);
   setOptions($('manualKey'), [{ value: 0, label: '（未绑定）' }].concat(keyItems()), 0);
   setOptions($('manualIdx'), Array.from({ length: 10 }, (_, i) => ({ value: i, label: '按键 ' + (i + 1) })), 0);
 
   $$('.tabs button').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
+
+  // 可视化键盘选择弹窗
+  buildKbBoard();
+  $('customKeyBtn').onclick = openKeyPicker;
+  $('keyModalClose').onclick = closeKeyPicker;
+  $('btnKeyModalDone').onclick = closeKeyPicker;
+  $('btnKeyModalClear').onclick = () => {
+    state.customKey = 0;
+    customPreview();
+  };
+  $('keyModal').addEventListener('mousedown', (e) => {
+    if (e.target === $('keyModal')) closeKeyPicker();
+  });
+
+  // 布局总览模式预览切换
+  $$('#layoutModes button').forEach(b => {
+    b.onclick = () => {
+      state.layoutPreview = b.dataset.layoutMode;
+      renderLayout();
+    };
+  });
 
   $('btnConnect').onclick = connect;
   $('btnDisconnect').onclick = () => disconnect(false);
@@ -2434,9 +3154,8 @@ function init() {
   $$('.mod', $('customMods')).forEach(b => {
     b.onclick = () => { b.classList.toggle('on'); customPreview(); };
   });
-  $('customKey').onchange = customPreview;
   $('btnSaveCustom').onclick = saveCustom;
-  $('btnClearCustom').onclick = clearCustomForm;
+  $('btnClearCustom').onclick = () => { clearCustomForm(); renderCustomList(); };
 
   $('btnSaveAdv').onclick = saveAdvanced;
 
@@ -2464,6 +3183,7 @@ function init() {
   if (params.get('demo') === '1' || location.hash === '#demo') demoConnect();
 
   renderAll();
+  customPreview();
   updateConnUI();
 }
 
