@@ -220,6 +220,16 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   font-size:12px;font-weight:700;color:#eef3ff;line-height:1}
 .combo .plus{color:var(--dim);font-size:11px;font-weight:700}
 .combo-empty{color:var(--dim);font-size:13px;font-weight:500}
+.mac-note{margin-top:12px;padding:10px 12px;border-radius:11px;background:rgba(34,211,238,.08);
+  border:1px solid rgba(34,211,238,.25);color:#a5f3fc;font-size:12px;line-height:1.65}
+.mac-note.mac-global{margin:0 0 14px}
+.mac-note b{color:#e0f2fe}
+.mac-tools{margin-top:14px;padding:13px;border-radius:13px;line-height:1.65;font-size:12px;color:#bae6fd;
+  background:linear-gradient(180deg,rgba(8,145,178,.13),rgba(8,13,24,.35));border:1px solid rgba(34,211,238,.28)}
+.mac-tools>b{display:block;color:#e0f2fe;font-size:13px;margin-bottom:4px}
+.mac-tools p{margin:0 0 9px}
+.mac-tools p b{display:inline;font-size:12px;color:#e0f2fe;margin:0}
+.mac-tools button{width:100%}
 .custom-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:11px 13px;
   border-radius:12px;background:rgba(8,13,24,.55);border:1px solid var(--line);min-height:50px}
 .custom-preview .preview-label{font-size:11px;font-weight:700;color:var(--dim);letter-spacing:.04em}
@@ -413,7 +423,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <button class="btn-ghost btn-sm" id="btnExitDemo">退出演示</button>
   </div>
   <div class="banner warn" id="browserWarn" hidden>
-    当前浏览器不支持 Web Serial。请使用 <b>Chrome</b> 或 <b>Edge</b> 打开本页面（Firefox / Safari 不支持）。
+    当前浏览器不支持 Web Serial。请使用 <b>Chrome</b> 或 <b>Edge</b> 打开本页面（Firefox 与 macOS 的 Safari 均不支持）。
   </div>
   <div class="banner info" id="busyWarn" hidden>
     连接提示：同一时间只能有一个程序占用串口。若提示“串口占用”，请关闭 Windows 辅助程序、Arduino 串口监视器和其他配置工具标签页；若仍失败，刷新本页（F5）后再连接。
@@ -458,6 +468,12 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg>
       设备 / 备份</button>
   </nav>
+
+  <div class="mac-note mac-global" id="macBanner" hidden>
+    <b>已识别 macOS</b>：修饰键显示为 <b>Command ⌘ / Option ⌥</b>（底层沿用同一组 HID 修饰位，固件无需改动）。
+    内置的复制 / 粘贴 / 显示桌面 / 任务视图等动作发送的是 <b>Windows 键位</b>；
+    需要 ⌘ 组合请到「自定义快捷键」页一键创建。
+  </div>
 
   <!-- ================= 宏按键 ================= -->
   <section class="tab active" id="tab-macro">
@@ -635,6 +651,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           <span class="hint">绑定位置会自动统计</span>
         </div>
         <div class="list" id="customList"></div>
+        <div class="mac-tools" id="macTools" hidden>
+          <b>macOS 快捷键工具</b>
+          <p>内置的“复制 / 粘贴 / 显示桌面”等动作按 Windows 键位发送。macOS 里 <b>Win 键 = Command ⌘</b>、<b>Alt 键 = Option ⌥</b>，可一键创建 Command 版本的自定义快捷键：</p>
+          <button type="button" class="btn-ghost btn-sm" id="btnMacPreset">创建 ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z / ⌘S</button>
+        </div>
       </div>
     </div>
   </section>
@@ -754,7 +775,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="modal-head">
       <div>
         <h3 id="keyModalTitle">选择最后一个按键</h3>
-        <p>直接按下电脑键盘上的按键即可自动识别（可带 Ctrl / Shift / Alt / Win），也可以点击下方虚拟键盘；修饰键会自动同步到表单。按 Esc 关闭。</p>
+        <p id="keyModalDesc">直接按下电脑键盘上的按键即可自动识别（可带 Ctrl / Shift / Alt / Win），也可以点击下方虚拟键盘；修饰键会自动同步到表单。按 Esc 关闭。</p>
       </div>
       <button type="button" class="btn-ghost btn-sm modal-close" id="keyModalClose">关闭</button>
     </div>
@@ -765,7 +786,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="kb-scroll"><div class="kb" id="kbBoard"></div></div>
     <div class="modal-foot">
-      <span class="hint">点击 Ctrl / Shift / Alt / Win 可切换修饰键；Ctrl+T、Ctrl+W 等浏览器保留快捷键无法拦截时，直接点击虚拟键盘即可。</span>
+      <span class="hint" id="keyModalHint">点击 Ctrl / Shift / Alt / Win 可切换修饰键；Ctrl+T、Ctrl+W 等浏览器保留快捷键无法拦截时，直接点击虚拟键盘即可。</span>
       <div class="modal-foot-actions">
         <button type="button" class="btn-ghost btn-sm" id="btnKeyModalClear">清除按键</button>
         <button type="button" class="btn-primary btn-sm" id="btnKeyModalDone">完成</button>
@@ -861,6 +882,15 @@ const state = {
 const $ = id => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const delay = ms => new Promise(r => setTimeout(r, ms));
+
+// macOS 适配：Win 修饰键在 macOS 上就是 Command(⌘)，Alt 就是 Option(⌥)
+const IS_MAC = (() => {
+  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  // ?mac=1 可在 Windows/Linux 上预览 macOS 文案、键帽与一键创建工具
+  return /mac/i.test(p) || new URLSearchParams(location.search).get('mac') === '1';
+})();
+const MOD_LABEL = { 1: 'Ctrl', 2: 'Shift', 4: IS_MAC ? 'Option' : 'Alt', 8: IS_MAC ? 'Cmd' : 'Win' };
+const MOD_KEY_TEXT = { 1: 'Ctrl', 2: 'Shift', 4: IS_MAC ? '⌥' : 'Alt', 8: IS_MAC ? '⌘' : 'Win' };
 
 // ===================== 串口通信 =====================
 const serial = {
@@ -1758,10 +1788,7 @@ function keyNameByValue(v) {
 
 function comboParts(mods, key) {
   const parts = [];
-  if (mods & 1) parts.push('Ctrl');
-  if (mods & 2) parts.push('Shift');
-  if (mods & 4) parts.push('Alt');
-  if (mods & 8) parts.push('Win');
+  [1, 2, 4, 8].forEach(bit => { if (mods & bit) parts.push(MOD_LABEL[bit]); });
   if (key) parts.push(keyNameByValue(key));
   return parts;
 }
@@ -1793,12 +1820,15 @@ function customActionLabel(m) {
   // 用户如果在名字末尾手写了同样的组合键（修饰键顺序可能不同），就不再重复追加
   const paren = name.match(/\(([^)]+)\)\s*$/);
   if (paren) {
-    const tokens = paren[1].split('+').map(s => s.trim().toLowerCase());
-    const need = comboParts(m.mods, m.key).map(s => s.toLowerCase());
-    if (need.every(t => tokens.includes(t)) &&
-        paren[1].toLowerCase().indexOf(keyNameByValue(m.key).toLowerCase()) >= 0) {
-      return name;
-    }
+    const norm = s => {
+      const t = String(s).trim().toLowerCase();
+      if (['cmd', 'win', 'command', '⌘'].includes(t)) return 'cmd';
+      if (['option', 'alt', '⌥'].includes(t)) return 'option';
+      return t;
+    };
+    const tokens = paren[1].split('+').map(norm);
+    const need = comboParts(m.mods, m.key).map(norm);
+    if (need.every(t => tokens.includes(t))) return name;
   }
   return name + ' (' + combo + ')';
 }
@@ -2602,8 +2632,8 @@ function makeKbKey(def, extraClass) {
   if (def.m !== undefined) {
     b.dataset.kbMod = def.m;
     b.classList.add('mod');
-    b.textContent = def.l;
-    b.title = def.l + '（修饰键，点击切换）';
+    b.textContent = MOD_KEY_TEXT[def.m] || def.l;
+    b.title = (MOD_LABEL[def.m] || def.l) + '（修饰键，点击切换）';
     b.onclick = () => {
       const modBtn = $$('.mod', $('customMods')).find(x => Number(x.dataset.mod) === def.m);
       if (modBtn) modBtn.classList.toggle('on');
@@ -2730,6 +2760,38 @@ function handleKeyPickerKey(e) {
   flashKbKey(key);
   customPreview();
   closeKeyPicker();
+}
+
+// ---------- macOS 常用快捷键 ----------
+const MAC_SHORTCUTS = [
+  { name: '复制', key: 0x63 }, { name: '粘贴', key: 0x76 },
+  { name: '剪切', key: 0x78 }, { name: '全选', key: 0x61 },
+  { name: '撤销', key: 0x7A }, { name: '保存', key: 0x73 }
+];
+
+async function createMacShortcuts() {
+  if (!serial.port) { toast('请先连接设备', true); return; }
+  const missing = MAC_SHORTCUTS.filter(p =>
+    !state.customs.some(c => c.mods === 8 && c.key === p.key)
+  );
+  if (!missing.length) { toast('macOS 常用快捷键已经创建过了'); return; }
+  if (state.customs.length + missing.length > 20) {
+    toast('自定义快捷键空间不足（最多 20 个）', true);
+    return;
+  }
+  if (!confirm('将创建 ' + missing.length + ' 个 Command 快捷键：' +
+      missing.map(p => p.name + ' ⌘' + String.fromCharCode(p.key).toUpperCase()).join(' / ') + '，继续？')) {
+    return;
+  }
+  try {
+    for (const p of missing) {
+      await send('CUSTOMSAVE id=-1;mods=8;key=' + p.key + ';name=' + p.name);
+    }
+    await reloadAfterCustomChange();
+    toast('已创建 ' + missing.length + ' 个 macOS 常用快捷键');
+  } catch (e) {
+    toast('创建失败：' + e.message, true);
+  }
 }
 
 // ---------- 表单 ----------
@@ -3069,9 +3131,34 @@ function switchTab(name) {
   if (name === 'device') { renderLayout(); refreshStatus(); }
 }
 
+function initMacUi() {
+  const labels = { 1: 'Ctrl', 2: 'Shift', 4: 'Option', 8: 'Command' };
+  $$('.mod').forEach(b => {
+    const bit = Number(b.dataset.mod);
+    if (labels[bit]) b.textContent = labels[bit];
+  });
+  const tools = $('macTools');
+  if (tools) tools.hidden = false;
+  const banner = $('macBanner');
+  if (banner) banner.hidden = false;
+  const desc = $('keyModalDesc');
+  if (desc) {
+    desc.textContent = '直接按下 Mac 键盘上的按键即可自动识别（可带 Control / Shift / Option / Command），' +
+      '也可以点击下方虚拟键盘；修饰键会自动同步到表单。按 Esc 关闭。';
+  }
+  const hint = $('keyModalHint');
+  if (hint) {
+    hint.textContent = '点击 Ctrl / Shift / Option / Command 可切换修饰键；' +
+      '⌘T、⌘W 等浏览器保留快捷键无法拦截时，直接点击虚拟键盘即可。';
+  }
+  const btn = $('btnMacPreset');
+  if (btn) btn.onclick = createMacShortcuts;
+}
+
 function init() {
   initUiVersionSelect();
   if (!('serial' in navigator)) $('browserWarn').hidden = false;
+  if (IS_MAC) initMacUi();
 
   setOptions($('manualKey'), [{ value: 0, label: '（未绑定）' }].concat(keyItems()), 0);
   setOptions($('manualIdx'), Array.from({ length: 10 }, (_, i) => ({ value: i, label: '按键 ' + (i + 1) })), 0);

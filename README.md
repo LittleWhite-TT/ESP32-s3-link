@@ -337,6 +337,10 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 >
 > 切换后地址栏会出现 `?ui=v2.0-usb`，刷新或收藏都仍然有效；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
 
+> **系统兼容**：Windows 10/11、macOS、Linux 上用 **Chrome / Edge** 都可以配置；macOS 的 Safari 不支持 Web Serial。
+> 固件是标准 USB HID，macOS 免驱识别键盘 / 手柄 / 媒体键；macOS 下 **Win 修饰键就是 Command ⌘**、**Alt 就是 Option ⌥**，
+> 工具会自动换成 Mac 文案，并可在「自定义快捷键」里一键创建 ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z / ⌘S。
+
 | 页面 | 功能 |
 | --- | --- |
 | 宏按键 | 给 10 个按键分配宏 / 媒体键；配置编码器旋转与按下 |
