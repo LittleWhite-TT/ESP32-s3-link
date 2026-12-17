@@ -11,6 +11,7 @@
   --blue:#3b82f6; --green:#10b981; --purple:#8b5cf6; --red:#ef4444; --amber:#f59e0b;
 }
 *{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;
   background:var(--bg);color:var(--text);line-height:1.5;padding:16px 16px 40px;touch-action:manipulation}
 h1{font-size:19px;font-weight:700}
@@ -29,12 +30,26 @@ button:hover:not(:disabled){filter:brightness(1.12)}
 header{max-width:900px;margin:0 auto 16px;display:flex;align-items:center;justify-content:space-between;
   gap:14px;flex-wrap:wrap;padding:4px 2px}
 .brand small{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400}
+/* 界面版本切换（同一链接内切换对应固件版本的界面） */
+.ui-switch{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.ui-switch select{width:auto;min-height:32px;padding:5px 10px;font-size:12px}
+body.legacy-mode>header,body.legacy-mode>.wrap{display:none}
+body.legacy-mode{padding-bottom:12px}
+#legacyShell{max-width:1200px;margin:0 auto}
+.legacy-bar{max-width:900px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;
+  gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.legacy-bar .legacy-title{font-size:12px;color:var(--muted);line-height:1.6}
+.legacy-bar .legacy-title b{display:block;font-size:14px;color:var(--text)}
+.legacy-frame{display:block;width:100%;height:calc(100vh - 150px);min-height:560px;border:1px solid var(--line2);
+  border-radius:12px;background:var(--bg)}
+.legacy-note{max-width:900px;margin:10px auto 0;font-size:12px;color:var(--dim);line-height:1.7}
 .conn{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .dot{width:11px;height:11px;border-radius:50%;background:#475569;flex-shrink:0}
 .dot.on{background:var(--green);box-shadow:0 0 10px var(--green)}
 #connText{font-size:13px;color:var(--muted);min-width:64px}
 .banner{border-radius:12px;padding:12px 14px;font-size:13px;margin-bottom:14px}
 .banner.warn{background:#2a1f12;border:1px solid #7c5312;color:#fbbf24}
+.banner.flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .banner.info{background:#122033;border:1px solid #1e4976;color:#93c5fd;
   display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .banner.lock{background:#12251c;border:1px solid #17663f;color:#6ee7b7;display:flex;
@@ -143,11 +158,32 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 <body>
 <div class="toast" id="toast"></div>
 
+<!-- 旧版界面外壳：?ui=v2.0-usb 时显示，iframe 载入归档的 v2.0 配置工具 -->
+<div id="legacyShell" hidden>
+  <div class="legacy-bar">
+    <div class="legacy-title">
+      <b>ESP32-S3 按键配置工具</b>
+      <span id="legacyInfo"></span>
+    </div>
+    <div class="ui-switch">
+      <label for="legacyUiVersion">界面版本</label>
+      <select id="legacyUiVersion" title="切换与设备固件版本对应的操作界面"></select>
+    </div>
+  </div>
+  <iframe class="legacy-frame" id="legacyFrame" title="配置工具界面" allow="serial"></iframe>
+  <div class="legacy-note" id="legacyNote"></div>
+</div>
+
 <header>
   <div class="brand">
     <h1>ESP32-S3 按键配置工具</h1>
     <small>无需 WiFi · 用 USB 数据线直接配置<span id="fwVersion"></span>
       · 工具 v3.0.0 · <a class="demo-link" href="?demo=1">演示模式</a></small>
+    <div class="ui-switch">
+      <label for="uiVersion">界面版本</label>
+      <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
+      <span>烧录了旧固件？在这里切到对应版本的界面</span>
+    </div>
   </div>
   <div class="conn">
     <span class="badge" id="modeBadge" hidden>--</span>
@@ -159,6 +195,10 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 </header>
 
 <div class="wrap">
+  <div class="banner warn flex" id="fwMismatchWarn" hidden>
+    <span id="fwMismatchText"></span>
+    <button class="btn-ghost btn-sm" id="btnSwitchUi">切换界面</button>
+  </div>
   <div class="banner lock" id="lockWarn" hidden>
     <span><b>设备已锁定</b> · 现在按实体按键不会发送到电脑，可以放心测试</span>
     <button class="btn-green btn-sm" id="btnUnlock">解锁并开始使用</button>
@@ -517,6 +557,145 @@ const serial = {
 // 不访问 Web Serial，用来预览界面 / 给 GitHub Pages 访客看。
 const demo = { active: false, lock: false, startedAt: 0, changes: 0 };
 
+// ===================== 界面版本切换 =====================
+// 在线工具只有一个固定链接：pc-tool/config-tool.html。
+// 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
+// 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
+const TOOL_VERSION = '3.0.0';
+const UI_VERSIONS = [
+  { id: 'v3.0.0', label: 'v3.0.0 · 最新固件', fwPrefixes: ['3.'], archive: null },
+  { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
+];
+const CURRENT_UI = UI_VERSIONS[0];
+
+function uiEntryById(id) {
+  return UI_VERSIONS.find(v => v.id === id) || null;
+}
+
+function requestedUiEntry() {
+  const id = new URLSearchParams(location.search).get('ui');
+  if (!id) return CURRENT_UI;
+  const entry = uiEntryById(id);
+  // 未知值或缺省都回到本页（最新）界面
+  if (!entry || !entry.archive) return CURRENT_UI;
+  return entry;
+}
+
+function archiveBasePath() {
+  // 页面在 pc-tool/ 时归档目录是 ./archive/；在 pc-tool/archive/<版本>/ 时归档目录是 ../
+  return /\/archive\/[^/]+\/[^/]*$/.test(location.pathname) ? '../' : 'archive/';
+}
+
+function fillUiSelect(sel, selectedId) {
+  if (!sel) return;
+  sel.innerHTML = '';
+  UI_VERSIONS.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = v.label;
+    sel.appendChild(opt);
+  });
+  sel.value = selectedId;
+}
+
+function renderUiSelect() {
+  const entry = requestedUiEntry();
+  fillUiSelect($('uiVersion'), entry.id);
+  fillUiSelect($('legacyUiVersion'), entry.id);
+}
+
+function uiUrlFor(entry) {
+  const url = new URL(location.href);
+  url.hash = '';
+  if (entry.archive) {
+    url.searchParams.set('ui', entry.id);
+    url.searchParams.delete('demo');   // 归档的旧版界面没有演示模式
+  } else {
+    url.searchParams.delete('ui');
+  }
+  return url.toString();
+}
+
+async function switchUi(id) {
+  const target = uiEntryById(id);
+  if (!target) return;
+  const cur = requestedUiEntry();
+  if (target.id === cur.id) return;
+
+  if (demo.active) {
+    if (!confirm('旧版界面没有演示模式。切换后将离开演示并显示真实的设备连接界面，继续？')) {
+      renderUiSelect();
+      return;
+    }
+  } else if (serial.port || serial.connected) {
+    if (anyDirty() && !confirm('有未保存的修改，切换界面会先断开设备并丢弃这些修改，继续？')) {
+      renderUiSelect();
+      return;
+    }
+    try { await disconnect(true); } catch (e) {}
+  }
+  location.href = uiUrlFor(target);
+}
+
+function matchingUiForFirmware(version) {
+  if (!version) return null;
+  return UI_VERSIONS.find(v => v.archive &&
+    v.fwPrefixes.some(p => version.startsWith(p))) || null;
+}
+
+function checkFirmwareUiMatch() {
+  const warn = $('fwMismatchWarn');
+  if (!warn) return;
+  if (demo.active || !state.version) { warn.hidden = true; return; }
+  const expectedMajor = TOOL_VERSION.split('.')[0] + '.';
+  if (state.version.startsWith(expectedMajor)) { warn.hidden = true; return; }
+  const match = matchingUiForFirmware(state.version);
+  $('fwMismatchText').textContent = match
+    ? ('检测到设备固件 v' + state.version + '，与当前界面 v' + TOOL_VERSION +
+       ' 不匹配，建议切换到对应的 ' + match.id + ' 界面。')
+    : ('检测到设备固件 v' + state.version + '，当前界面 v' + TOOL_VERSION +
+       ' 可能不匹配，且没有找到对应版本的界面。');
+  const btn = $('btnSwitchUi');
+  if (match) {
+    btn.dataset.ui = match.id;
+    btn.textContent = '切换到 ' + match.id + ' 界面';
+    btn.hidden = false;
+  } else {
+    delete btn.dataset.ui;
+    btn.hidden = true;
+  }
+  warn.hidden = false;
+}
+
+function initUiVersionSelect() {
+  fillUiSelect($('uiVersion'), CURRENT_UI.id);
+  $('uiVersion').onchange = () => switchUi($('uiVersion').value);
+  $('btnSwitchUi').onclick = () => {
+    const id = $('btnSwitchUi').dataset.ui;
+    if (id) switchUi(id);
+  };
+}
+
+function initLegacyUi(entry) {
+  document.body.classList.add('legacy-mode');
+  document.title = 'ESP32-S3 按键配置工具 · ' + entry.id + ' 界面';
+  $('legacyInfo').textContent = '当前界面：' + entry.id + '（适配固件 v' +
+    entry.fwPrefixes[0] + 'x） · 同一链接内切换';
+  fillUiSelect($('legacyUiVersion'), entry.id);
+  $('legacyUiVersion').onchange = () => switchUi($('legacyUiVersion').value);
+
+  $('legacyFrame').src = archiveBasePath() + entry.archive;
+
+  let note = '此界面加载自归档文件 pc-tool/archive/' + entry.id +
+    '/config-tool.html（与 ' + entry.id + ' 发布时一致，未做改动）。' +
+    '如果设备固件是 v' + TOOL_VERSION + '，请切换回 v3.0.0 界面（连接后会自动识别固件版本并提示）。';
+  if (location.protocol === 'file:') {
+    note += ' 本地直接双击打开时若无法连接串口，可在 pc-tool 目录运行 python -m http.server 后通过 http://localhost:8000/config-tool.html 打开。';
+  }
+  $('legacyNote').textContent = note;
+  $('legacyShell').hidden = false;
+}
+
 // 把底层异常翻译成用户能看懂的提示
 function serialErrorText(e) {
   const raw = String((e && (e.message || e.name)) || e || '未知错误');
@@ -748,6 +927,7 @@ async function disconnect(silent) {
   state.lock = false;
   renderLock();
   $('modeBadge').hidden = true;
+  if ($('fwMismatchWarn')) $('fwMismatchWarn').hidden = true;
   try {
     await releaseSerial();
     updateConnUI();
@@ -1658,6 +1838,7 @@ async function refreshAll() {
     $('fwVersion').textContent = demo.active
       ? ' · 演示模式（不连接设备）'
       : (state.version ? (' · 固件 v' + state.version) : '');
+    checkFirmwareUiMatch();
 
     renderStatus(await send('STATUS?'));
 
@@ -2189,6 +2370,7 @@ function switchTab(name) {
 }
 
 function init() {
+  initUiVersionSelect();
   if (!('serial' in navigator)) $('browserWarn').hidden = false;
 
   setOptions($('customKey'), [{ value: 0, label: '请选择按键' }].concat(keyItems()), 0);
@@ -2308,8 +2490,12 @@ setInterval(async () => {
   }
 }, 5000);
 
-init();
-
+const _requestedUi = requestedUiEntry();
+if (_requestedUi.archive) {
+  initLegacyUi(_requestedUi);
+} else {
+  init();
+}
 
 </script>
 </body>

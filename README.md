@@ -24,6 +24,9 @@
 > 用 Chrome / Edge 打开后点“连接设备”即可，不需要下载 HTML。
 >
 > 只想看看界面？打开 **`?demo=1`**（[演示模式](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html?demo=1)），不会连接设备。
+>
+> 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的 `v2.0-usb` 界面；
+> 用 v3.0.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -284,6 +287,8 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
    也可以本地打开 `pc-tool/config-tool.html`。
 3. 点击右上角 **“连接设备”**，选择带 USB 标识的 `COMx`（不要选 `COM1`）。
 4. 连接成功后即可改键、配置宏、备份/恢复、恢复出厂。
+5. 如果烧录的是旧固件（如 `v2.0-usb`），在标题下方 **“界面版本”** 切到 `v2.0-usb` 即可使用对应版本的界面；
+   用 `v3.0.0` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到 v2.0-usb 界面”按钮。
 
 > 在线版和本地版是同一个文件。如果浏览器提示不支持 Web Serial，
 > 换 Chrome / Edge，或本地打开；也可以在 `pc-tool` 目录执行
@@ -325,6 +330,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 **在线打开：** <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 （Chrome / Edge）
+
+> **版本切换（同一链接）**：在线工具只有一个固定链接，标题下方的 **“界面版本”** 下拉框用于选择与已烧录固件对应的界面：
+> - `v3.0.0`：当前最新固件（3.x）的界面
+> - `v2.0-usb`：原始固件（2.x）的界面，页面会在下方 iframe 中载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html`
+>
+> 切换后地址栏会出现 `?ui=v2.0-usb`，刷新或收藏都仍然有效；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
 
 | 页面 | 功能 |
 | --- | --- |
