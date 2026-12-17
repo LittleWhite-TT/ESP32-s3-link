@@ -7,10 +7,10 @@
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
 [![USB](https://img.shields.io/badge/USB-HID%20%2B%20CDC-success)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.3.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v3.0.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v2.3.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v3.0.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**。
 
@@ -96,12 +96,14 @@ ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
 │   │   └── ESP32-S3-MacroPad.ino   # 当前版本固件（Arduino IDE 打开这个）
-│   └── archive/                    # 旧版固件，原样保留，可直接打开烧录
-│       └── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
+│   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
+│       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
+│       └── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
 │   ├── config-tool.html            # 电脑端配置工具（Chrome / Edge）
-│   └── archive/                    # 旧版配置工具
-│       └── v2.0-usb/config-tool.html
+│   └── archive/                    # 冻结的历史大版本配置工具
+│       ├── v2.0-usb/config-tool.html
+│       └── v3.0.0/config-tool.html
 ├── docs/
 │   ├── usage.zh-CN.md              # 使用说明：烧录、连接、配置、排障
 │   ├── wiring.zh-CN.md             # 硬件接线：引脚表、BOM、接线图
@@ -373,8 +375,8 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 - 数据：`JSON:{...}`（单行）
 - 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`
 
-> 从 **v2.1.0** 起，`INFO?` 会返回 `caps` 能力位（`lock` / `mouse` / `action-map` / `neutral-advanced`），
-> 从 **v2.2.0** 起增加 `gamepad-map` / `enc-extra`，
+> 从 **v3.0.0** 起，`INFO?` 会返回 `caps` 能力位
+> （`lock` / `mouse` / `action-map` / `neutral-advanced` / `gamepad-map` / `enc-extra`），
 > 配置工具据此决定显示哪些功能，新旧固件搭配不会互相报错。
 
 完整协议见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 7 节。

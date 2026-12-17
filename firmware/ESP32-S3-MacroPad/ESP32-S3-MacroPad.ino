@@ -15,11 +15,12 @@
  *
  * 串口协议：每行一条命令，详见 docs/usage.zh-CN.md
  *
- * v2.1.0 变更要点（详见 CHANGELOG.md）：
+ * v3.0.0 变更要点（详见 CHANGELOG.md）：
  *   - 新增 USBHIDMouse：编码器“鼠标滚轮”改为原生 HID，不再依赖辅助程序
  *   - 新增 LOCK 命令：配置期间锁定 HID 输出，测试按键不会真的打到电脑
  *   - 键盘映射模式（NEUTRAL）也支持内置动作 / 自定义快捷键 / 双击 / 长按
  *   - 按下与释放之间 250us -> 5ms，修复偶发漏键与按键粘住
+ *   - 手柄 10 键可重映射到 0-31 号 HID 按钮；编码器新增横滚 / 左摇杆 / 十字键
  *   - 配置版本迁移：升级固件不再清空已有配置
  */
 
@@ -32,8 +33,8 @@
 #include <driver/gpio.h>
 #include <stdarg.h>
 
-#define FW_VERSION "2.2.0"
-#define FW_BUILD   "2026-12-16"
+#define FW_VERSION "3.0.0"
+#define FW_BUILD   "2026-12-17"
 #define FW_PROTOCOL 2
 
 // ================= 引脚定义 =================
@@ -491,7 +492,7 @@ struct CoreConfigBlob {
   uint32_t crc32;
 };
 
-// ---------------- v4（v2.1.0）：有 neutralAction，没有 gamepadBtnMap ----------------
+// ---------------- v4（旧版）：有 neutralAction，没有 gamepadBtnMap ----------------
 struct CoreConfigBlobV4 {
   uint32_t magic;
   uint16_t version;
@@ -731,7 +732,7 @@ bool loadCoreConfigBlob() {
     }
   }
 
-  // ---------- v4（v2.1.0）：没有手柄映射，沿用默认 1:1 ----------
+  // ---------- v4（旧版）：没有手柄映射，沿用默认 1:1 ----------
   if (!foundVersion && prefs.getBytesLength("coreCfg") == sizeof(CoreConfigBlobV4)) {
     CoreConfigBlobV4 b{};
     if (prefs.getBytes("coreCfg", &b, sizeof(b)) == sizeof(b) &&

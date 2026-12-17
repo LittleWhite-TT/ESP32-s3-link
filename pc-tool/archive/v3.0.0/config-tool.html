@@ -147,7 +147,7 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
   <div class="brand">
     <h1>ESP32-S3 按键配置工具</h1>
     <small>无需 WiFi · 用 USB 数据线直接配置<span id="fwVersion"></span>
-      · 工具 v2.3.0 · <a class="demo-link" href="?demo=1">演示模式</a></small>
+      · 工具 v3.0.0 · <a class="demo-link" href="?demo=1">演示模式</a></small>
   </div>
   <div class="conn">
     <span class="badge" id="modeBadge" hidden>--</span>
@@ -994,7 +994,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '2.2.0-demo', build: 'demo', protocol: 2,
+      version: '3.0.0-demo', build: 'demo', protocol: 2,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: false,
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra'],
@@ -1005,7 +1005,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '2.2.0-demo',
+      version: '3.0.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       lock: demo.lock,
@@ -1170,7 +1170,7 @@ async function demoConnect() {
   demoSeed();
 
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra'];
-  state.version = '2.2.0-demo';
+  state.version = '3.0.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;

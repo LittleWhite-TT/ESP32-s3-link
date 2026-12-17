@@ -437,7 +437,7 @@ Arduino IDE → **Tools** 菜单：
 | `CUSTOMS?` | 已启用的自定义快捷键 |
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
-| `LOCK?` | `JSON:{"lock":true}`（v2.1.0+） |
+| `LOCK?` | `JSON:{"lock":true}`（v3.0.0+） |
 | `INFO?` | 固件版本、协议版本、动作数量、能力位 `caps` |
 | `HELP?` | 一行命令帮助 |
 
@@ -449,10 +449,10 @@ Arduino IDE → **Tools** 菜单：
 | `SAVE mode=gamepad;enc=0;encSw=17` | 保存手柄模式编码器 |
 | `SAVE mode=neutral;enc=0;encSw=17` | 保存键盘映射模式编码器 |
 | `SETMAP idx=0;mods=1;key=99;name=复制` | 设置某个键盘映射（组合键） |
-| `SETMAP idx=0;action=4;name=音量+` | 把某个键直接绑到内置动作/自定义快捷键（v2.1.0+） |
-| `SETMAP idx=0;action=-1` | 从“动作”切回“组合键”（v2.1.0+） |
-| `SETGMAP idx=0;btn=11` | 把按键 1 映射成 Start；`btn=-1` 表示不发送（v2.2.0+） |
-| `RESETGMAP` | 手柄映射恢复为按键 1–10 → 按钮 1–10（v2.2.0+） |
+| `SETMAP idx=0;action=4;name=音量+` | 把某个键直接绑到内置动作/自定义快捷键（v3.0.0+） |
+| `SETMAP idx=0;action=-1` | 从“动作”切回“组合键”（v3.0.0+） |
+| `SETGMAP idx=0;btn=11` | 把按键 1 映射成 Start；`btn=-1` 表示不发送（v3.0.0+） |
+| `RESETGMAP` | 手柄映射恢复为按键 1–10 → 按钮 1–10（v3.0.0+） |
 | `CLEARMAP idx=0` | 清除某个映射 |
 | `RESETMAPS` | 重置全部映射 |
 | `RESETCOUNTS` | 按键计数清零 |
@@ -461,7 +461,7 @@ Arduino IDE → **Tools** 菜单：
 | `ADVSAVE i0=17,17,0;i1=0,0,3;...` | 保存双击/长按（动作,动作,flags） |
 | `SOUND 1` / `SOUND 0` | 开/关蜂鸣器 |
 | `SOUNDTEST` | 测试蜂鸣器 |
-| `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v2.1.0+） |
+| `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v3.0.0+） |
 | `FACTORY` | 恢复出厂并重启 |
 
 返回约定：
@@ -474,10 +474,9 @@ Arduino IDE → **Tools** 菜单：
 
 名称最长 63 字节（约 21 个汉字），名称里不要使用 `;` 和 `=`。
 
-> **能力位 `caps`（v2.1.0+）**：`INFO?` 返回 `lock` / `mouse` / `action-map` / `neutral-advanced`，
-> 表示固件支持锁定、原生鼠标滚轮、键盘映射绑动作、键盘映射支持双击长按。
-> **v2.2.0+** 追加 `gamepad-map`（手柄按键可重映射）与 `enc-extra`（编码器 7–9 号动作：
-> 鼠标横滚、左摇杆、十字键）。
+> **能力位 `caps`（v3.0.0+）**：`INFO?` 返回 `lock` / `mouse` / `action-map` / `neutral-advanced` /
+> `gamepad-map` / `enc-extra`，表示固件支持锁定、原生鼠标滚轮、键盘映射绑动作、
+> 键盘映射支持双击长按、手柄按键可重映射、编码器 7–9 号动作（鼠标横滚、左摇杆、十字键）。
 > 自己写上位机时先读 `caps`，再决定发哪些命令，就不会在旧固件上报错。
 
 ---

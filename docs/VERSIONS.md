@@ -1,12 +1,15 @@
 # 版本策略（不覆盖旧版）
 
-本项目的每一条“可用版本”都会被**同时**保留在三处，任何一次更新都不会覆盖上一版：
+本项目按**大版本**保留历史版本：每发布一个新大版本，上一大版本的代码都会**同时**保留在三处，任何一次更新都不会覆盖旧版：
 
 | 保留方式 | 位置 | 用途 |
 | --- | --- | --- |
-| Git tag | `git tag`（`v2.0-usb` / `v2.1.0` / …） | 完整可回溯，随时 `git checkout v2.0-usb` |
+| Git tag | `git tag`（`v2.0-usb` / `v3.0.0`） | 完整可回溯，随时 `git checkout v2.0-usb` |
 | 文件归档 | `firmware/archive/<版本>/`、`pc-tool/archive/<版本>/` | 不装 git 也能直接拿到旧固件/旧网页 |
-| 变更记录 | `CHANGELOG.md` | 每版改了什么、有没有破坏性变更 |
+| 发布页 | GitHub Releases | 每个大版本可单独下载 `.ino` 与 `config-tool.html` |
+| 变更记录 | `CHANGELOG.md` | 每个大版本改了什么、有没有破坏性变更 |
+
+当前大版本：**v3.0.0**；保留的旧大版本：**v2.0-usb**（原始基线）。
 
 ## 目录约定
 
@@ -18,13 +21,7 @@ firmware/
     ├── v2.0-usb/
     │   └── ESP32-S3-MacroPad/    # 目录名必须与 .ino 同名，才能被 Arduino IDE 直接打开
     │       └── ESP32-S3-MacroPad.ino
-    ├── v2.1.0/
-    │   └── ESP32-S3-MacroPad/
-    │       └── ESP32-S3-MacroPad.ino
-    ├── v2.2.0/
-    │   └── ESP32-S3-MacroPad/
-    │       └── ESP32-S3-MacroPad.ino
-    └── v2.3.0/
+    └── v3.0.0/
         └── ESP32-S3-MacroPad/
             └── ESP32-S3-MacroPad.ino
 
@@ -32,9 +29,7 @@ pc-tool/
 ├── config-tool.html              # 当前最新版配置工具
 └── archive/
     ├── v2.0-usb/config-tool.html
-    ├── v2.1.0/config-tool.html
-    ├── v2.2.0/config-tool.html
-    └── v2.3.0/config-tool.html
+    └── v3.0.0/config-tool.html
 ```
 
 > 归档目录里的 `.ino` 保持“父文件夹名 = 文件名”，所以 **旧版固件可以直接用 Arduino IDE 打开并烧录**，
