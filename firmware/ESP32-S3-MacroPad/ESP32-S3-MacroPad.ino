@@ -1992,6 +1992,45 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
   executeAction(encSwActionMode[mIdx]);
 }
 
+// ================= 开机效果 =================
+// 上电自检动画：两颗 LED 交替闪烁，随后蜂鸣器规律响几声。
+// 时长可通过下面的常量调整；不依赖按键声音开关，开机时始终执行。
+const uint16_t BOOT_LED_STEP_MS = 150;   // LED 每步持续时间
+const uint8_t  BOOT_LED_ROUNDS  = 3;     // LED 交替轮数（每轮亮两颗各一次）
+const uint16_t BOOT_BEEP_FREQ   = 2000;  // 蜂鸣器频率
+const uint16_t BOOT_BEEP_MS     = 70;    // 每声持续时间
+const uint16_t BOOT_BEEP_GAP_MS = 140;   // 每声之间的间隔
+const uint8_t  BOOT_BEEP_COUNT  = 3;     // 蜂鸣器响声次数
+
+void bootAnimation() {
+  // 1. 两颗 LED 交替闪烁
+  for (uint8_t i = 0; i < BOOT_LED_ROUNDS; i++) {
+    digitalWrite(LED_MACRO, HIGH);
+    digitalWrite(LED_GAMEPAD, LOW);
+    delay(BOOT_LED_STEP_MS);
+    digitalWrite(LED_MACRO, LOW);
+    digitalWrite(LED_GAMEPAD, HIGH);
+    delay(BOOT_LED_STEP_MS);
+  }
+  digitalWrite(LED_MACRO, LOW);
+  digitalWrite(LED_GAMEPAD, LOW);
+  delay(80);
+
+  // 2. 蜂鸣器规律响几声
+  for (uint8_t i = 0; i < BOOT_BEEP_COUNT; i++) {
+    tone(BUZZER_PIN, BOOT_BEEP_FREQ, BOOT_BEEP_MS);
+    delay(BOOT_BEEP_GAP_MS);
+  }
+  noTone(BUZZER_PIN);
+
+  // 3. 两颗同时亮一下表示自检完成，随后熄灭交给模式指示
+  digitalWrite(LED_MACRO, HIGH);
+  digitalWrite(LED_GAMEPAD, HIGH);
+  delay(120);
+  digitalWrite(LED_MACRO, LOW);
+  digitalWrite(LED_GAMEPAD, LOW);
+}
+
 // ================= Setup =================
 void setup() {
   Serial.begin(115200);
@@ -2007,6 +2046,8 @@ void setup() {
 
   digitalWrite(LED_MACRO, LOW);
   digitalWrite(LED_GAMEPAD, LOW);
+
+  bootAnimation();
 
   for (int i = 0; i < 10; i++) {
     pinMode(BTN_PINS[i], INPUT_PULLUP);
