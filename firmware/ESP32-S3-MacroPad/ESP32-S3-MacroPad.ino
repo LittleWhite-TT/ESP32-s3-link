@@ -206,6 +206,10 @@ uint32_t modeChangeCount = 0;
 uint32_t lastNvsSaveTime = 0;
 bool configDirty = false;
 
+// 前向声明：Arduino IDE 会在第一个函数之前自动插入函数原型，
+// 必须先让编译器知道 CoreState，否则 coreStateDefaults/coreStateApply 的原型会报错。
+struct CoreState;
+
 const int ACTION_NONE = BUILTIN_ACTION_COUNT - 1;
 
 void initAdvancedStates() {
