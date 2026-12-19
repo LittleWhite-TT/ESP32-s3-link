@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.1.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.2.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -774,6 +774,32 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
     </div>
 
+    <div class="card" id="gifCard">
+      <div class="card-head">
+        <h2>动画页 · 本地 GIF / 图片推流（v5.2）</h2>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="gifFile">选择本地 GIF / PNG / JPG / WebP（浏览器内解析，无需 pc-agent.py）</label>
+          <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp">
+        </div>
+        <div class="grow" style="min-width:110px;max-width:150px">
+          <label class="field" for="gifFps">推流帧率（1–15）</label>
+          <input type="number" id="gifFps" min="1" max="15" step="1" value="10" style="width:100%">
+        </div>
+      </div>
+      <div class="note" id="gifStatus">尚未选择文件。选择文件后由浏览器解析并缩放居中到 160×128（黑边填充），通过现有 ANIMSTREAM 协议发送到设备动画页，无需运行 pc-agent.py。</div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnGifStart" disabled>开始推流到动画页</button>
+        <button class="btn-ghost" id="btnGifStop" disabled>停止推流</button>
+      </div>
+      <div class="note">
+        推流期间串口由本页占用：配置工具的其他轮询 / 命令会暂停，设备只接收二进制动画帧；点“停止推流”或“断开设备”即结束并保持最后一帧。
+        若启用了共享串口开机自启的 <code>pc-agent.py</code>，无需停止脚本（它会自动等待）；推流期间请保持本标签页在前台。
+        自定义动画只保存在设备内存，重启后回到内置动画；可在设备系统菜单“清除自定义动画”恢复。
+      </div>
+    </div>
+
     <div class="card" id="wifiCard">
       <div class="card-head">
         <h2>WiFi 与在线数据</h2>
@@ -1038,13 +1064,21 @@ const serial = {
 // 不访问 Web Serial，用来预览界面 / 给 GitHub Pages 访客看。
 const demo = { active: false, lock: false, startedAt: 0, changes: 0, pc: null, weather: null };
 
+// v5.2：动画页本地 GIF / 图片推流（浏览器内解码成 160x128 RGB565 帧，走现有 ANIMSTREAM 二进制协议）
+const GIF_MAX_FRAMES = 160;
+const ANIM_END_BYTES = new Uint8Array([0xA5, 0x5A, 0x00]);
+const gif = {
+  playing: false, decoding: false, decoded: null, fileName: '', loopPromise: null,
+  runId: 0, framesSent: 0
+};
+
 // ===================== 界面版本切换 =====================
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.1.0';
+const TOOL_VERSION = '5.2.0';
 const UI_VERSIONS = [
-  { id: 'v5.1.0', label: 'v5.1.0 · 最新固件（WiFi + 游戏模式 + 中文菜单）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.2.0', label: 'v5.2.0 · 最新固件（WiFi + 游戏模式 + 代码雨 + 中文菜单）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1406,6 +1440,8 @@ async function connect() {
 
 async function disconnect(silent) {
   if (demo.active) { demoExit(); return; }
+  // 正在推流动画：先发结束帧并等待设备确认，再释放串口
+  if (gif.playing) { try { await stopGifStream(true); } catch (e) {} }
   serial.connected = false;
   state.lock = false;
   renderLock();
@@ -1484,6 +1520,17 @@ async function readLoop() {
 
 function handleLine(line) {
   if (!line) return;
+
+  // 动画推流期间设备只会在 3 秒超时等异常情况下主动报错（如 ERR:anim timeout）
+  if (gif.playing && line.startsWith('ERR:')) {
+    gif.playing = false;
+    gif.runId = (gif.runId || 0) + 1;
+    setGifStatus('推流中断：设备返回 ' + line + '（可重新点击“开始推流到动画页”）');
+    toast('动画推流中断：' + line, true);
+    if (serial.pending) finishPending(new Error(line.slice(4) || '设备返回错误'));
+    renderGifCard();
+    return;
+  }
 
   if (line.startsWith('JSON:')) {
     try {
@@ -1565,6 +1612,8 @@ function finishPending(err, value) {
 }
 
 function send(cmd, timeout = 5000) {
+  // 推流动画期间设备处于二进制 ANIMSTREAM 模式，不能发送文本命令
+  if (gif.playing) return Promise.reject(new Error('正在向动画页推流，请先点击“停止推流”'));
   // 演示模式：不发串口，直接由本地状态机响应
   if (demo.active) return demoCommand(cmd);
 
@@ -1687,7 +1736,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.1.0-demo', build: 'demo', protocol: 5,
+      version: '5.2.0-demo', build: 'demo', protocol: 5,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 6 },
@@ -1701,9 +1750,11 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.1.0-demo',
+      version: '5.2.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
+      pin8: demoModeKey() === 'macro' ? 0 : 1,
+      pin9: demoModeKey() === 'gamepad' ? 0 : 1,
       lock: demo.lock,
       pressed: state.pressed.slice(),
       counts: state.counts.slice()
@@ -2090,7 +2141,7 @@ async function demoConnect() {
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick'];
-  state.version = '5.1.0-demo';
+  state.version = '5.2.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -2103,6 +2154,7 @@ async function demoConnect() {
 
 function demoExit() {
   if (!demo.active) return;
+  if (gif.playing) { gif.playing = false; gif.runId = (gif.runId || 0) + 1; }
   demo.active = false;
   serial.connected = false;
   serial.port = null;
@@ -2121,6 +2173,7 @@ function updateConnUI() {
     : (on ? '已连接 USB' : (busy ? '正在连接…' : (leftover ? '串口未释放' : '未连接')));
   $('btnDisconnect').disabled = !on && !serial.port;
   $('btnConnect').disabled = on || busy;
+  renderGifCard();
   updateHero();
 }
 
@@ -2747,6 +2800,228 @@ async function applyDisplay() {
   }
 }
 
+// ===================== v5.2 动画页 GIF / 图片推流（本地文件在浏览器内解析 → ANIMSTREAM） =====================
+function setGifStatus(msg) {
+  const el = $('gifStatus');
+  if (el) el.textContent = msg;
+}
+
+function renderGifCard() {
+  const card = $('gifCard');
+  if (!card) return;
+  const oldFw = !!serial.port && state.caps.length > 0 &&
+    (!state.caps.includes('display') || !state.caps.includes('anim-stream'));
+  card.hidden = oldFw;
+  const connected = !!(serial.port || demo.active);
+  const fileIn = $('gifFile'), fpsIn = $('gifFps'), startBtn = $('btnGifStart'), stopBtn = $('btnGifStop');
+  if (fileIn) fileIn.disabled = gif.playing || gif.decoding;
+  if (fpsIn) fpsIn.disabled = gif.playing;
+  if (startBtn) startBtn.disabled = gif.playing || gif.decoding || !gif.decoded || !connected;
+  if (stopBtn) stopBtn.disabled = !gif.playing;
+}
+
+async function decodeGifFile(file) {
+  if (typeof ImageDecoder === 'undefined') {
+    throw new Error('当前浏览器不支持 WebCodecs ImageDecoder，请使用新版 Chrome / Edge（https 或 localhost 下）');
+  }
+  const buf = await file.arrayBuffer();
+  let type = file.type || '';
+  if (!type) {
+    const n = (file.name || '').toLowerCase();
+    type = n.endsWith('.gif') ? 'image/gif' : n.endsWith('.png') ? 'image/png'
+      : (n.endsWith('.jpg') || n.endsWith('.jpeg')) ? 'image/jpeg'
+      : n.endsWith('.webp') ? 'image/webp' : 'image/gif';
+  }
+  let decoder;
+  try {
+    decoder = new ImageDecoder({ data: buf, type });
+  } catch (e) {
+    throw new Error('浏览器无法解析该文件：' + (e && e.message ? e.message : e));
+  }
+  try {
+    await decoder.tracks.ready;
+    const track = decoder.tracks.selectedTrack;
+    const total = Math.max(1, track && track.frameCount ? track.frameCount : 1);
+    const count = Math.min(total, GIF_MAX_FRAMES);
+    const canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 128;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const frames = [];
+    for (let i = 0; i < count; i++) {
+      let decoded;
+      try {
+        decoded = await decoder.decode({ frameIndex: i });
+      } catch (e) {
+        if (frames.length) break;   // 个别 GIF 尾帧损坏：保留已解出的帧
+        throw new Error('无法解码第 ' + (i + 1) + ' 帧：' + (e && e.message ? e.message : e));
+      }
+      const image = decoded.image;
+      const iw = image.displayWidth || image.codedWidth || 1;
+      const ih = image.displayHeight || image.codedHeight || 1;
+      const scale = Math.min(160 / iw, 128 / ih);
+      const dw = Math.max(1, Math.min(160, Math.round(iw * scale)));
+      const dh = Math.max(1, Math.min(128, Math.round(ih * scale)));
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 160, 128);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(image, Math.round((160 - dw) / 2), Math.round((128 - dh) / 2), dw, dh);
+      try { image.close(); } catch (e) {}
+      const data = ctx.getImageData(0, 0, 160, 128).data;
+      const packet = new Uint8Array(3 + 160 * 128 * 2);
+      packet[0] = 0xA5; packet[1] = 0x5A; packet[2] = 0x01;
+      let p = 3;
+      for (let k = 0; k < data.length; k += 4) {
+        const r = data[k], g = data[k + 1], b = data[k + 2];
+        packet[p++] = (r & 0xF8) | (g >> 5);
+        packet[p++] = ((g & 0x1C) << 3) | (b >> 3);
+      }
+      frames.push(packet);
+    }
+    if (!frames.length) throw new Error('文件里没有可用帧');
+    return { frames, total, truncated: total > count };
+  } finally {
+    try { decoder.close(); } catch (e) {}
+  }
+}
+
+async function onGifFileChange(e) {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  gif.decoded = null;
+  gif.fileName = f.name || '';
+  gif.decoding = true;
+  renderGifCard();
+  setGifStatus('正在浏览器内解析 ' + gif.fileName + ' …');
+  try {
+    const res = await decodeGifFile(f);
+    gif.decoded = res;
+    const extra = res.truncated ? ('（原 ' + res.total + ' 帧，仅取前 ' + res.frames.length + ' 帧）') : '';
+    setGifStatus('已解析 ' + gif.fileName + '：' + res.frames.length + ' 帧' + extra + ' · 160×128 RGB565 · 点击“开始推流到动画页”');
+    toast('已解析 ' + res.frames.length + ' 帧，可开始推流');
+  } catch (err) {
+    gif.decoded = null;
+    const msg = err && err.message ? err.message : String(err);
+    setGifStatus('解析失败：' + msg);
+    toast('解析失败：' + msg, true);
+  } finally {
+    gif.decoding = false;
+    renderGifCard();
+  }
+}
+
+function waitDeviceOk(timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (serial.pending) { reject(new Error('上一条命令尚未完成')); return; }
+    const timer = setTimeout(() => {
+      if (serial.pending && serial.pending.cmd === 'ANIM_END') serial.pending = null;
+      reject(new Error('等待设备确认超时'));
+    }, timeoutMs);
+    serial.pending = { resolve: v => resolve(v), reject, timer, cmd: 'ANIM_END' };
+  });
+}
+
+async function startGifStream() {
+  if (gif.playing || gif.decoding) return;
+  if (!gif.decoded || !gif.decoded.frames.length) { toast('请先选择并解析本地 GIF / 图片', true); return; }
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  const fps = Math.max(1, Math.min(15, Math.round(Number($('gifFps').value) || 10)));
+  $('gifFps').value = String(fps);
+  const frames = gif.decoded.frames;
+
+  if (demo.active) {
+    gif.playing = true;
+    gif.framesSent = 0;
+    const runId = (gif.runId = (gif.runId || 0) + 1);
+    renderGifCard();
+    gif.loopPromise = (async () => {
+      let i = 0;
+      while (gif.playing && gif.runId === runId) {
+        gif.framesSent++;
+        setGifStatus('演示模式：模拟推流中 · 第 ' + (((i++) % frames.length) + 1) + '/' + frames.length + ' 帧 · ' + fps + ' fps（不会真正发送到设备）');
+        await delay(Math.max(30, Math.round(1000 / fps)));
+      }
+    })();
+    return;
+  }
+
+  try {
+    try { await serial.chain; } catch (e) {}
+    if (!serial.port || !serial.writer || !serial.keepReading) throw new Error('设备未连接');
+    // 进入二进制推帧模式：设备回复 OK 后不再解析文本命令
+    const resp = await send('ANIMSTREAM', 3000);
+    if (resp !== 'OK') throw new Error('设备返回 ' + resp);
+  } catch (e) {
+    renderGifCard();
+    setGifStatus('进入推流失败：' + (e && e.message ? e.message : e));
+    toast('无法进入动画推流：' + (e && e.message ? e.message : e), true);
+    return;
+  }
+
+  gif.playing = true;
+  gif.framesSent = 0;
+  const runId = (gif.runId = (gif.runId || 0) + 1);
+  renderGifCard();
+  gif.loopPromise = (async () => {
+    const writer = serial.writer;
+    const frameMs = 1000 / fps;
+    let idx = 0;
+    let nextAt = performance.now();
+    try {
+      while (gif.playing && gif.runId === runId && serial.writer === writer && serial.port) {
+        await writer.write(frames[idx]);
+        gif.framesSent++;
+        setGifStatus('推流中：' + gif.fileName + ' · 第 ' + (idx + 1) + '/' + frames.length + ' 帧 · ' + fps + ' fps · 请保持本标签页在前台');
+        idx = (idx + 1) % frames.length;
+        nextAt += frameMs;
+        const wait = nextAt - performance.now();
+        if (wait > 0) await delay(wait);
+        else if (wait < -frameMs * 2) nextAt = performance.now();
+      }
+    } catch (e) {
+      if (gif.playing) {
+        gif.playing = false;
+        const msg = e && e.message ? e.message : String(e);
+        setGifStatus('推流中断：' + msg);
+        toast('动画推流中断：' + msg, true);
+        renderGifCard();
+      }
+    }
+  })();
+}
+
+async function stopGifStream(silent) {
+  if (!gif.playing) { renderGifCard(); return; }
+  gif.playing = false;
+  gif.runId = (gif.runId || 0) + 1;
+  const loop = gif.loopPromise;
+  gif.loopPromise = null;
+  try { await loop; } catch (e) {}
+
+  if (demo.active) {
+    setGifStatus('演示模式：已停止模拟推流');
+    renderGifCard();
+    if (!silent) toast('已停止演示推流');
+    return;
+  }
+  try {
+    if (serial.writer && serial.port) {
+      const okp = waitDeviceOk(2500);
+      await serial.writer.write(ANIM_END_BYTES);
+      await okp;
+    }
+    if (!silent) toast('已停止动画推流，屏幕保持最后一帧');
+    if (serial.port) {
+      setGifStatus('已停止推流（屏幕保持最后一帧；设备系统菜单“清除自定义动画”可恢复内置动画）');
+      try { await refreshDisplay(); } catch (e) {}
+    }
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    if (!silent) toast('停止推流异常：' + msg, true);
+    setGifStatus('停止推流异常：' + msg);
+  }
+  renderGifCard();
+}
+
 // ===================== v5.0.0 WiFi / 在线数据（设备端连接 + Open-Meteo + NTP） =====================
 const WIFI_STATE_LABEL = { off: '已关闭', noconfig: '未配置', connecting: '连接中…', connected: '已连接', failed: '连接失败' };
 
@@ -3052,6 +3327,7 @@ function renderAll() {
   renderAdvanced();
   renderSound();
   renderDisplay();
+  renderGifCard();
   renderWifi();
   renderLayout();
 }
@@ -3920,7 +4196,7 @@ function switchTab(name) {
   if (name === 'neutral') renderNeutral();
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
-  if (name === 'device') { renderLayout(); renderDisplay(); renderWifi(); refreshStatus(); }
+  if (name === 'device') { renderLayout(); renderDisplay(); renderGifCard(); renderWifi(); refreshStatus(); }
 }
 
 function initMacUi() {
@@ -4055,6 +4331,10 @@ function init() {
     if (state.caps.includes('display')) toast('已刷新屏幕状态');
   };
   $('btnApplyDisplay').onclick = applyDisplay;
+  // v5.2 动画页 GIF / 图片推流
+  $('gifFile').onchange = onGifFileChange;
+  $('btnGifStart').onclick = startGifStream;
+  $('btnGifStop').onclick = () => stopGifStream(false);
   $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
 
   // ---------- v5.0.0 WiFi 与在线数据 ----------
@@ -4112,7 +4392,7 @@ function init() {
 
 // 定时刷新：键盘映射页轮询按键次数，设备页轮询状态
 setInterval(async () => {
-  if (!serial.port || serial.pending) return;
+  if (!serial.port || serial.pending || gif.playing) return;
   if ($('tab-neutral').classList.contains('active')) {
     try {
       const b = await send('BTN?', 2000);
@@ -4127,7 +4407,7 @@ setInterval(async () => {
 }, 600);
 
 setInterval(async () => {
-  if (!serial.port || serial.pending) return;
+  if (!serial.port || serial.pending || gif.playing) return;
   if ($('tab-device').classList.contains('active')) {
     await refreshStatus();
     if (!serial.pending && state.caps.includes('display')) await refreshDisplay();

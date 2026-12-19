@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.1.0"`，`FW_PROTOCOL 5`）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.2.0"`，`FW_PROTOCOL 5`）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -14,7 +14,7 @@
 >   （v5.1.0 的游戏模式仪表复用同一 WiFi 接收 DiRT Rally 2.0 UDP 遥测，同样不需要接线）。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
 >   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 / v5 的 TFT 引脚已避开）。
-> - v5.1.0 固件约 1.38MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）。
+> - v5.2.0 固件约 1.38MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）。
 
 ---
 
@@ -264,8 +264,9 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
   离屏画布（160×128 RGB565，约 40KB）优先分配到 PSRAM；无 PSRAM 模组保持 `Disabled` 也能运行（回退内部 RAM，或直接绘制到屏幕）。
   选错常见表现为反复重启、白屏或黑屏。
 - **分区选项（v5.0.0+ 必需）**：Arduino IDE 选择 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 FQBN `PartitionScheme=huge_app`）。
-  v5.1.0 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP 与 UDP 游戏遥测代码，编译结果约 **1,375,475 字节**，占 3MB（3,145,728 字节）应用分区的 **43%**，
+  v5.2.0 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP 与 UDP 游戏遥测代码，编译结果约 **1,378,427 字节**，占 3MB（3,145,728 字节）应用分区的 **43%**，
   全局变量 92,796 字节（28%）；默认 1.25MB 分区上限只有 1,310,720 字节，会溢出（约 105%）并报 `Sketch too big`。v4 固件约 502KB，也兼容该分区。
+- **TFT SPI 写时钟（v5.2.0）**：固件默认 40MHz（`TFT_SPI_WRITE_HZ` 宏，原 27000000），让 160×128 全屏推送从约 12ms 降到约 8ms；若杜邦线较长出现花屏 / 颜色错乱，把该宏改回 `27000000` 重新编译即可。
 - 完整命令行编译参数：
   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
 - 详细烧录步骤见 `usage.zh-CN.md` 第 3 节和根目录 `README.md`。
@@ -444,6 +445,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 屏幕完全不亮 / 白屏 | `VCC`/`GND` 接错或接了 5V、SPI 线接错、`BLK` 悬空 | 确认 3.3V 供电、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1，`DISP?` 看 `present` |
 | 屏幕亮但一直重启 / 花屏 | `PSRAM` 选项与模组不符（N16R8 / N8R8 必须 `OPI PSRAM`）、杜邦线过长 | 改 `PSRAM = OPI PSRAM`，缩短排线；检查是否误用了 GPIO33–37 |
 | 画面上下颠倒或竖屏 | `TFT_ROTATION` 不匹配 | 改 `TFT_ROTATION`（默认 `1`，颠倒试 `3`）后重新编译 |
+| 出现花屏 / 颜色错乱（换线后） | v5.2.0 默认 SPI 40MHz 对超长杜邦线偏快 | 把固件开头 `TFT_SPI_WRITE_HZ` 改回 `27000000` 后重新编译，并缩短排线 |
 | 颜色反相（底片色） | 模块 LCD 反相设置不同 | 改 `TFT_INVERT_COLOR 1` |
 | 红色和蓝色互换 | 模块 RGB/BGR 顺序不同 | 改 `TFT_RGB_ORDER 1` |
 | 屏幕边缘有花屏 / 画面偏移 | 模块显存偏移不同 | 微调 `TFT_OFFSET_X`（常见 0 或 2）、`TFT_OFFSET_Y`（常见 0 或 1） |
@@ -453,6 +455,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | WiFi 一直“连接失败” | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 仅支持 2.4GHz；重新扫描并核对密码；看 `WIFI?` 的 `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
 | 在线天气不刷新 / AQI 显示 `--` | WiFi 未连接、在线天气开关关闭、正在推 GIF，或空气质量接口失败 | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；失败 30 秒后自动重试；推流期间暂停刷新；空气质量失败只影响 AQI / PM2.5 |
 | 时间显示 `--` / 时间不对 | NTP 未同步，或 `tz` 不是合法 POSIX 规则 | 连上 WiFi 后等几秒；`WIFI?` 看 `timeSynced`；`tz` 用 `CST-8` 这类 POSIX 写法（不是 `UTC+8`） |
+| 从键盘映射拨到手柄档位不切换（屏幕 / LED 仍键盘映射） | 模式开关公共端 / GPIO9 接线不通，GPIO9 未拉低；或旧固件偶发误判 | 发 `STATUS?` 看 `pin8`/`pin9`（v5.2.0+）：手柄档应为 `pin8=1,pin9=0`；若 `pin9` 恒为 `1` 请检查开关公共端 GND、GPIO9 导线 / 焊点 / 开关触点；v5.2.0 已把模式采样改为 3 次多数表决 |
 | 看不到“游戏模式”页 | 当前不是手柄（GAMEPAD）模式 | 把模式开关拨到手柄档位（GPIO9 接 GND）；进入手柄模式自动显示游戏页，其他模式下列表 / 双击 / `DISP` 都会跳过并拒绝 |
 | 游戏模式一直“等待游戏启动…” / 没有仪表 | 没收到 DiRT Rally 2.0 UDP 遥测（端口 20778） | 确认 `WIFI?` 为 `connected` 且 NET 页有 IP；遥测发送端目标设为「设备 IP:20778」；同一局域网、关闭 AP 隔离、防火墙放行；`DISP?` 的 `game` 应为 `true`（详见 `usage.zh-CN.md` 5.4） |
 
@@ -461,7 +464,8 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 ## 14. 与固件/文档的对应关系
 
 - 引脚定义：`ESP32-S3-MacroPad.ino` 开头（约第 62–92 行：按键 / 模式 / LED / 蜂鸣器 / 编码器 / TFT 引脚与微调宏，v5.1.0 新增常量后行号略有下移）。
-- 模式判断：`readModeFromPins()` / `updateMode()`；模式切换时 `displaySyncModeChange()` 负责进入手柄自动显示游戏页 / 离开手柄恢复普通页。
+- 模式判断：`readModeFromPins()`（v5.2.0 每次连续读 3 次取多数）/ `updateMode()`（30ms 轮询 + 3 次稳定采样）；模式切换时 `displaySyncModeChange()` 负责进入手柄自动显示游戏页 / 离开手柄恢复普通页；`STATUS?` 的 `pin8`/`pin9` 返回两脚原始电平便于排查接线。
+- 主题绘制辅助（v5.2.0）：`drawBackdrop()` / `backdropColorAt()` / `fillBackdropRect()`（深蓝渐变背景）、`drawCard()` / `drawCardGlow()`（圆角卡片）、`drawBar()`（圆角渐变进度条）、`drawHeader()` / `drawMenuHeader()`（图标顶栏 + 页码 / 信息胶囊）、`drawHintCenter()`（底部药丸提示）、`blend565()`（颜色插值）。
 - 编码器：`encoderISR()` / `processEncoderRotation()`；
   中间按键：`scanEncoderSwitch()`（常态双击判定 / 单击挂起，菜单内调用 `menuShortPress()`）、`processEncoderSwitchPending()`（双击窗口结束后执行单击动作）、
   `processEncoderSwitchLong()`（长按打开菜单 / 菜单返回，阈值 `ENC_SW_LONG_PRESS_MS = 650`；双击窗口 `ENC_SW_DOUBLE_CLICK_MS = 320`）。

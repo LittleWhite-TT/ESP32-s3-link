@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.1.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.2.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -59,7 +59,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "5.1.0"
+AGENT_VERSION = "5.2.0"
 BAUDRATE = 115200
 
 # 推帧协议常量（必须与固件一致）
@@ -1060,7 +1060,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.1.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画（v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.2.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画（v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:

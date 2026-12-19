@@ -4,15 +4,16 @@
 
 | 保留方式 | 位置 | 用途 |
 | --- | --- | --- |
-| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0`） | 完整可回溯，随时 `git checkout v4.0.0` |
+| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0`） | 完整可回溯，随时 `git checkout v5.1.0` |
 | 文件归档 | `firmware/archive/<版本>/`、`pc-tool/archive/<版本>/` | 不装 git 也能直接拿到旧固件/旧网页 |
 | 发布页 | GitHub Releases | 每个大版本可单独下载 `.ino` 与 `config-tool.html` |
 | 变更记录 | `CHANGELOG.md` | 每个大版本改了什么、有没有破坏性变更 |
 
-当前版本：**v5.1.0**（在 v5.0.0 的设备端 WiFi 在线天气 / 空气质量 / NTP、中文界面、系统菜单、约 5 秒开机动画、第 5 页 NET 基础上，
-新增编码器双击切页、仅手柄模式可用的第 6 页「游戏模式」DiRT Rally 2.0 仪表，以及 `pc-agent.py` 共享串口 `--yield-port` / 开机自启脚本；
-界面是最新的 `config-tool.html` v5.1.0）。
-保留的旧大版本：**v5.0.0**（tag；v5.0.x 的上一版）、**v4.0.0**（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线）、**v3.0.0**（无屏幕）、**v2.0-usb**（原始基线）。
+当前版本：**v5.2.0**（在 v5.1.0 的编码器双击切页、手柄模式游戏仪表、共享串口 / 开机自启基础上，
+新增深色霓虹卡片风全屏 UI 重设计、40MHz SPI / 30fps 流畅动画、“黑客代码雨 01”内置动画、
+在线配置工具直接读取本地 GIF / 图片推流（无需 pc-agent.py）以及模式开关 3 次多数采样与 `pin8`/`pin9` 诊断；
+界面是最新的 `config-tool.html` v5.2.0）。
+保留的旧版本：**v5.1.0** / **v5.0.0**（git tag 可检出）、**v4.0.0**（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线，已归档）、**v3.0.0**（无屏幕，已归档）、**v2.0-usb**（原始基线，已归档）。
 
 ## 目录约定
 
@@ -32,9 +33,9 @@ firmware/
             └── ESP32-S3-MacroPad.ino
 
 pc-tool/
-├── config-tool.html              # 当前最新版配置工具（v5.1.0 界面）
-├── pc-agent.py                   # 当前最新版电脑端伴侣（v5.1.0：推电脑状态 / 天气(含风速/AQI/PM2.5) / GIF；--yield-port / --log-file）
-├── install-autostart.ps1         # v5.1.0：安装 / 卸载 pc-agent 开机自启（默认共享串口）
+├── config-tool.html              # 当前最新版配置工具（v5.2.0 界面：6 页屏幕 + WiFi + 本地 GIF 推流卡片）
+├── pc-agent.py                   # 当前最新版电脑端伴侣（v5.2.0：推电脑状态 / 天气(含风速/AQI/PM2.5) / GIF；--yield-port / --log-file）
+├── install-autostart.ps1         # v5.1.0+：安装 / 卸载 pc-agent 开机自启（默认共享串口）
 └── archive/
     ├── v2.0-usb/config-tool.html
     ├── v3.0.0/config-tool.html
@@ -44,8 +45,8 @@ pc-tool/
 > 归档目录里的 `.ino` 保持“父文件夹名 = 文件名”，所以 **旧版固件可以直接用 Arduino IDE 打开并烧录**，
 > 不需要改名，也不需要挪位置。
 >
-> 归档目录里的旧固件保持发布时的原样；当前 `firmware/ESP32-S3-MacroPad/` 为 v5.1.0 固件。
-> v4.0.0 已归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`；v5.0.0 是同大版本内的上一版（git tag `v5.0.0` 可检出），
+> 归档目录里的旧固件保持发布时的原样；当前 `firmware/ESP32-S3-MacroPad/` 为 v5.2.0 固件。
+> v4.0.0 已归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`；v5.0.0 / v5.1.0 是同大版本内的早期版本（git tag 可检出），
 > 下一次大版本发布时会把 v5.x 也归档到 `archive/`。
 
 ## 固件与配置工具的版本对应
@@ -60,45 +61,46 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
 
 | 界面版本 | 对应固件 | 实现方式 |
 | --- | --- | --- |
-| `v5.1.0`（默认） | 5.x（当前 `v5.1.0`：WiFi + 在线天气 + 游戏模式 + 中文菜单 + 6 页屏幕） | 直接使用 `pc-tool/config-tool.html` 本身 |
+| `v5.2.0`（默认） | 5.x（当前 `v5.2.0`：WiFi + 在线天气 + 游戏模式 + 代码雨 + 中文卡片 UI + 在线 GIF 推流） | 直接使用 `pc-tool/config-tool.html` 本身 |
 | `v4.0.0` | 4.x（`v4.0.0`：带屏幕、无 WiFi、4 页） | 同一页面加 `?ui=v4.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v4.0.0/config-tool.html` |
 | `v3.0.0` | 3.x（`v3.0.0`，无屏幕） | 同一页面加 `?ui=v3.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html` |
 | `v2.0-usb` | 2.x（原始 `v2.0-usb`） | 同一页面加 `?ui=v2.0-usb`，用 iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html` |
 
-- 切换后地址栏会带上 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新/收藏保持当前界面；切回 `v5.1.0` 会去掉该参数。
-  `v5.1.0` 界面同时兼容 v5.0.0 固件（按 `caps` 隐藏 / 禁用游戏页相关功能）。
+- 切换后地址栏会带上 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新/收藏保持当前界面；切回 `v5.2.0` 会去掉该参数。
+  `v5.2.0` 界面同时兼容 v5.0.0 / v5.1.0 固件（按 `caps` 隐藏 / 禁用游戏页与动画推流相关功能）。
 - `v4.0.0` / `v3.0.0` / `v2.0-usb` 归档文件本身没有改动，切换外壳只存在于当前最新版工具中。
 - 用旧版界面（如 `v4.0.0`、`v3.0.0`）时会提示“当前界面来自归档，若设备固件是 v5.x 请切换回最新界面”；
-  用 `v5.1.0` 界面连接旧固件时，工具会读取 `INFO?` 的固件版本；版本与当前界面不匹配会在页面顶部提示，
+  用 `v5.2.0` 界面连接旧固件时，工具会读取 `INFO?` 的固件版本；版本与当前界面不匹配会在页面顶部提示，
   并提供“切换到对应界面”按钮。
-- 通过 `git checkout v4.0.0`、`git checkout v3.0.0`、`git checkout v2.0-usb`、`git checkout v5.0.0` 或直接打开
+- 通过 `git checkout v5.1.0`、`git checkout v5.0.0`、`git checkout v4.0.0`、`git checkout v3.0.0`、`git checkout v2.0-usb` 或直接打开
   `pc-tool/archive/<版本>/config-tool.html` 仍然可以单独使用旧版工具。
-- `pc-agent.py` 只随当前最新版提供（v5.1.0），**没有历史版本**；它只与 v4.0.0+ 固件通信
+- `pc-agent.py` 只随当前最新版提供（v5.2.0），**没有历史版本**；它只与 v4.0.0+ 固件通信
   （握手时检查 `INFO?` 的 `protocol>=3` 与 `caps` 含 `display`，旧固件会提示升级并以退出码 2 退出）。
-  v5.0.0 固件的 `protocol` 为 `4`，v5.1.0 固件的 `protocol` 为 `5`；v5 固件保持 v4 命令兼容。`pc-agent.py` v5.1.0 会自动识别固件：
+  v5.0.0 固件的 `protocol` 为 `4`，v5.1.0 / v5.2.0 固件的 `protocol` 为 `5`；v5 固件保持 v4 命令兼容。`pc-agent.py` v5.2.0 会自动识别固件：
   连接 v4.0.0 固件（`protocol 3`、无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段（省略 `wind` / `aqi` / `pm25`，
   因为 v4 对未知字段返回 `ERR:unknown field`）；连接 v5.0.0 / v5.1.0 固件时才带上风速 / AQI / PM2.5。
 
 配置工具通过 `INFO?` 读取设备固件版本，并在页面上显示。规则：
 
 - **新网页 + 旧固件**：网页只显示旧固件 `caps` 里声明支持的功能，不会发送旧固件不认识的命令；
-  - v5.1.0 界面连接 v5.0.0 固件（无 `game-mode` / `enc-dblclick` 能力位）时，屏幕页选项 5「游戏模式」置灰禁用，其余功能照常。
-  - v5.1.0 界面连接 v4.0.0 固件时，“WiFi 与在线数据”卡片自动隐藏，不会发送 `WIFI` / `WIFI?`；
+  - v5.2.0 界面连接 v5.1.0 / v5.0.0 固件（无 `game-mode` / `enc-dblclick` 能力位）时，屏幕页选项 5「游戏模式」置灰禁用，其余功能照常；
+    本地 GIF 推流卡片在固件含 `display` + `anim-stream` 能力位时可用（v4.0.0+）。
+  - v5.2.0 界面连接 v4.0.0 固件时，“WiFi 与在线数据”卡片自动隐藏，不会发送 `WIFI` / `WIFI?`；
     “屏幕显示”卡片按 v4 范围显示（4 页、页名 `status|pc|weather|anim`、`pages:4`），游戏页选项禁用。
-  - v5.1.0 界面连接 v3 及更早固件时，“屏幕显示”与“WiFi 与在线数据”卡片都自动隐藏，
+  - v5.2.0 界面连接 v3 及更早固件时，“屏幕显示”“本地 GIF 推流”与“WiFi 与在线数据”卡片都自动隐藏，
     并且不会发送 `DISP?` / `PC?` / `WEA?` / `WIFI?`。
 - **旧网页 + 新固件**：新固件保持对旧版（`v2.0-usb` 起）全部文本命令的兼容，不会报错；
-  - v5.0.0 界面连接 v5.1.0 固件时仍可正常使用（`display.pages` 变为 6，游戏页仅在页面里被固件限制）；
-    如需设置 / 查看游戏模式页，请切回 v5.1.0 界面或用 `DISP page=game` 串口命令。
+  - v5.1.0 / v5.0.0 界面连接 v5.2.0 固件时仍可正常使用（`display.pages` 为 6，游戏页仅在页面里被固件限制）；
+    如需设置 / 查看游戏模式页或使用在线 GIF 推流，请切回 v5.2.0 界面，或直接用 `DISP page=game` / pc-agent 等串口命令。
   - v4.0.0 界面连接 v5.x 固件时看不到“WiFi 与在线数据”卡片、第 5 页 NET 与第 6 页游戏模式，屏幕页只显示 0–3；
-    可用 `WIFI` / `DISP` / `DISP?` / `WIFI?` 串口命令直接设置与查看，或切回 v5.1.0 界面。
+    可用 `WIFI` / `DISP` / `DISP?` / `WIFI?` 串口命令直接设置与查看，或切回 v5.2.0 界面。
   - v3 / v2 界面连接 v5 固件时看不到屏幕与 WiFi 设置，其余配置照常可用。
 - **配置文件 JSON**（`macropad-config-*.json`）导入时按 `version` 字段判断，高版本配置导入低版本固件会提示未支持项，不会写坏设备。
 - **NVS 键与版本独立存放**：core 配置版本 `CONFIG_VERSION = 5` 在 v3 / v4 / v5 之间保持不变；
   - v4.0.0 新增屏幕键：`dispPage`（0–4）/ `dispAuto` / `dispBright`；v5.1.0 的「游戏模式」页**不写入 NVS**，
     进入手柄模式自动显示、离开时回到上次普通页，`dispPage` 始终保存普通页。
   - v5.0.0 新增网络与系统键：`wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` /
-    `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`；v5.1.0 没有新增 NVS 键。
+    `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`；v5.1.0 / v5.2.0 没有新增 NVS 键。
   - 旧固件不认识这些键、读取时会忽略，不会因此报错或清空按键配置；再次烧回 v5.x 时设置仍然保留。
   - v5.x 的 `FACTORY` 恢复出厂（`prefs.clear()`）会把这些键连同 WiFi 账号密码 / 在线天气 / 开机动画 / LED 开关一起清除并重启
     （`dispPage` 回到第 0 页、亮度 80、不自动轮播；WiFi 需重新配置）。v4 及更早固件的 `FACTORY` 同样基于 `prefs.clear()`，
@@ -107,6 +109,9 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
 ## 回滚方法
 
 ```bash
+# 回到 v5.1.0（双击切页 + 游戏模式 + 共享串口，无 v5.2 卡片 UI / 代码雨）的完整代码
+git checkout v5.1.0
+
 # 回到 v5.0.0（WiFi 在线数据 + 5 页屏幕，无双击切页 / 游戏模式）的完整代码
 git checkout v5.0.0
 
@@ -128,15 +133,16 @@ git checkout v2.0-usb
 - 设备内的配置存储在 NVS 里，版本升级会**自动迁移**，不会因为刷了新版而清空按键配置。
 - **v5.x 编译要求**：ESP32-S3 3.3.x 开发板包、**LovyanGFX** 库、`PSRAM = OPI PSRAM`（命令行 `PSRAM=opi`），
   以及 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 `PartitionScheme=huge_app`）。
-  v5.1.0 固件编译约 1,375,475 字节（占 3MB 分区的 43%），全局变量 92,796 字节（28%）；
+  v5.2.0 固件编译约 1,378,427 字节（占 3MB 分区的 43%），全局变量 92,796 字节（28%）；
   默认 1.25MB 应用分区上限 1,310,720 字节，会报 `Sketch too big`（约 105%）。
-- **从 v5.1.0 回滚到 v5.0.0**：`git checkout v5.0.0` 后重新烧录，或下载 tag `v5.0.0` 的固件；`CONFIG_VERSION 5` 与 NVS 键完全兼容（v5.1 未新增键）。
-  注意 v5.0.0 的 `pc-agent.py` 在部分 ESP32-S3 原生 USB 上需要 DTR=1 才能收到回复（v5.1.0 已修复），v5.1.0 的 pc-agent 可继续配合 v5.0.0 固件使用。
-- **从 v5.1.0 回滚到 v4.0.0**：直接烧录 `firmware/archive/v4.0.0/.../ESP32-S3-MacroPad.ino`（或 `git checkout v4.0.0`）。
+- **从 v5.2.0 回滚到 v5.1.0 / v5.0.0**：`git checkout v5.1.0`（或 `v5.0.0`）后重新烧录对应固件；`CONFIG_VERSION 5` 与 NVS 键完全兼容（v5.1 / v5.2 未新增键）。
+  注意 v5.0.0 的 `pc-agent.py` 在部分 ESP32-S3 原生 USB 上需要 DTR=1 才能收到回复（v5.1.0 已修复），v5.2.0 的 pc-agent 可继续配合旧固件使用；
+  v5.0.0 / v5.1.0 的配置工具没有“本地 GIF 推流”卡片，可用 v5.2.0 工具（向后兼容）或 pc-agent `--gif`。
+- **从 v5.2.0 回滚到 v4.0.0**：直接烧录 `firmware/archive/v4.0.0/.../ESP32-S3-MacroPad.ino`（或 `git checkout v4.0.0`）。
   v4 固件需要安装 **LovyanGFX**（v1.2.28 验证）并在 N16R8 / N8R8 等 8MB Octal PSRAM 模组上选择 `PSRAM = OPI PSRAM`；
   v4 固件约 502KB，默认分区或 Huge APP 分区都能编译。v4 不连 WiFi、不显示在线天气 / 时间、NET 页与游戏模式，
   v5 写入的 WiFi / 系统键会被 v4 忽略但保留；再次烧回 v5.x 后已保存的 WiFi 凭据仍可自动重连。
-- **从 v5.1.0 回滚到 v3.0.0 / v2.0-usb**：直接烧录对应归档 `.ino` 即可，不需要 LovyanGFX / PSRAM 设置：
+- **从 v5.2.0 回滚到 v3.0.0 / v2.0-usb**：直接烧录对应归档 `.ino` 即可，不需要 LovyanGFX / PSRAM 设置：
   屏幕会被忽略（旧固件不初始化 TFT，也不占用这些 GPIO），WiFi 也不会启动；`pc-agent.py` 会识别出旧固件并拒绝推流。
   v3 / v2 的按键、映射、自定义快捷键与声音设置会自动迁移，无需重新配置。
 - 注意：**回滚到旧固件后**，v3 / v2 不认识 `DISP` / `PC` / `WEA` / `ANIMSTREAM` / `ANIMCLEAR` / `WIFI` 命令，

@@ -45,6 +45,13 @@
  *   - 游戏模式监听 DiRT Rally 2.0 UDP 遥测（端口 20778，结构与桌面项目一致）：无数据时播放 2.5D 等待游戏启动动画，
  *     收到数据时显示档位 / 时速 / RPM / 刹车 / 油门仪表，带划入切换与换档闪烁效果；不需要游戏数据时照常可用其他页面
  *   - 串口协议升级到 protocol 5：INFO? display.pages=6、caps 追加 game-mode / enc-dblclick；DISP? pages=6、新增 game 字段；DISP page=game
+ *
+ * v5.2.0 变更要点：
+ *   - 全部屏幕页面 UI 重设计：深蓝渐变背景 + 圆角卡片 + 主题色图标顶栏 + 药丸页码 / 底部提示 + 圆角渐变进度条
+ *   - 动画流畅度：TFT SPI 写时钟 27MHz -> 40MHz（可改 TFT_SPI_WRITE_HZ）；内置动画 30fps；游戏页 30fps
+ *   - 内置动画改为“黑客代码雨 01”：20 列 0/1 字符按各自速度 + 拖尾亮度快速滚动
+ *   - 配置工具 v5.2.0 新增“动画页 · 本地 GIF/图片推流”：浏览器内解析本地 GIF 并直接通过现有 ANIMSTREAM 协议推送到设备（无需 pc-agent.py）
+ *   - 模式开关采样改为 3 次多数表决；STATUS? 新增 pin8/pin9 原始电平诊断字段（0=拉低激活，1=释放）
  */
 
 #include <Preferences.h>
@@ -62,7 +69,7 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.1.0"
+#define FW_VERSION "5.2.0"
 #define FW_BUILD   "2026-12-19"
 #define FW_PROTOCOL 5
 
@@ -98,6 +105,9 @@ const int TFT_BL_PIN   = 1;    // -1 = 背光不占用 GPIO
 #define TFT_OFFSET_Y     0    // 常见 0 或 1
 const int TFT_WIDTH  = 160;    // 横屏分辨率
 const int TFT_HEIGHT = 128;
+// v5.2：SPI 写时钟 27MHz -> 40MHz，整屏 40KB 推送从约 12ms 降到约 8ms，动画更流畅。
+// 若个别模块杜邦线过长出现花屏，可改回 27000000。
+#define TFT_SPI_WRITE_HZ 40000000
 
 // ================= 全局对象 =================
 USBHIDKeyboard Keyboard;
@@ -118,7 +128,7 @@ public:
       auto cfg = _bus.config();
       cfg.spi_host    = SPI2_HOST;
       cfg.spi_mode    = 0;
-      cfg.freq_write  = 27000000;
+      cfg.freq_write  = TFT_SPI_WRITE_HZ;
       cfg.freq_read   = 16000000;
       cfg.spi_3wire   = true;
       cfg.use_lock    = true;
@@ -460,7 +470,7 @@ const uint8_t  ANIM_OP_END   = 0x00;
 const size_t   ANIM_FRAME_BYTES = (size_t)TFT_WIDTH * TFT_HEIGHT * 2;   // 40960
 const uint32_t ANIM_STREAM_TIMEOUT_MS = 3000;   // 超过 3 秒没有新字节就退出推流模式
 const uint32_t DISPLAY_AUTO_ROTATE_MS = 8000;   // 自动轮播间隔
-const uint8_t  DISPLAY_ANIM_FPS = 15;           // 内置动画帧率
+const uint8_t  DISPLAY_ANIM_FPS = 30;           // v5.2：内置代码雨动画帧率（30 fps）
 const uint32_t ENC_SW_LONG_PRESS_MS = 650;      // 编码器按键长按阈值：常态打开系统菜单，菜单内返回/取消
 const uint32_t ENC_SW_DOUBLE_CLICK_MS = 320;    // v5.1：常态下两次短按的间隔窗口（窗口内第二下 = 双击切页；单按动作延后窗口执行）
 
@@ -1381,8 +1391,15 @@ int modeIndex(Mode mode) {
 }
 
 Mode readModeFromPins() {
-  bool macroOn = digitalRead(MODE_MACRO_PIN) == LOW;
-  bool gamepadOn = digitalRead(MODE_GAMEPAD_PIN) == LOW;
+  // v5.2：每次采样多读 3 次取多数，降低模式开关触点抖动 / 长线干扰导致的偶发误判
+  int m = 0, g = 0;
+  for (int i = 0; i < 3; i++) {
+    if (digitalRead(MODE_MACRO_PIN) == LOW) m++;
+    if (digitalRead(MODE_GAMEPAD_PIN) == LOW) g++;
+    delayMicroseconds(40);
+  }
+  const bool macroOn = (m >= 2);
+  const bool gamepadOn = (g >= 2);
 
   if (macroOn && !gamepadOn) return MODE_MACRO;
   if (gamepadOn && !macroOn) return MODE_GAMEPAD;
@@ -1522,6 +1539,9 @@ void cmdStatus() {
   j += String((unsigned long)ESP.getMinFreeHeap());
   j += ",\"modeChanges\":";
   j += String((unsigned long)modeChangeCount);
+  // v5.2 诊断：模式开关两脚原始电平（0 = 被开关拉到 GND / 对应档位激活，1 = 上拉释放）
+  j += ",\"pin8\":"; j += (digitalRead(MODE_MACRO_PIN) == LOW) ? "0" : "1";
+  j += ",\"pin9\":"; j += (digitalRead(MODE_GAMEPAD_PIN) == LOW) ? "0" : "1";
   j += ",\"sound\":";
   j += keySoundEnabled ? "true" : "false";
   j += ",\"pressed\":[";
@@ -2435,28 +2455,36 @@ constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
   return (uint16_t)(((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) | (uint16_t)(b >> 3));
 }
 
-static const uint16_t C_BG      = rgb565(8, 10, 22);
-static const uint16_t C_PANEL2  = rgb565(32, 40, 62);
-static const uint16_t C_LINE    = rgb565(52, 64, 92);
-static const uint16_t C_TEXT    = rgb565(232, 238, 250);
-static const uint16_t C_DIM     = rgb565(130, 142, 168);
-static const uint16_t C_HINT    = rgb565(92, 104, 132);
-static const uint16_t C_GREEN   = rgb565(64, 220, 130);
-static const uint16_t C_YELLOW  = rgb565(255, 204, 64);
-static const uint16_t C_ORANGE  = rgb565(255, 140, 50);
-static const uint16_t C_RED     = rgb565(255, 84, 84);
-static const uint16_t C_CYAN    = rgb565(64, 210, 255);
-static const uint16_t C_PURPLE  = rgb565(180, 92, 255);
-static const uint16_t C_SKY     = rgb565(18, 92, 150);
-static const uint16_t C_NAVY    = rgb565(20, 60, 120);
-static const uint16_t C_TEAL    = rgb565(0, 118, 104);
+// v5.2 现代深色霓虹主题（深蓝渐变背景 + 圆角卡片 + 高饱和点缀色）
+static const uint16_t C_BG      = rgb565(9, 12, 26);
+static const uint16_t C_BG_TOP  = rgb565(19, 26, 54);
+static const uint16_t C_BG_BOT  = rgb565(7, 9, 20);
+static const uint16_t C_HEADER  = rgb565(16, 22, 44);
+static const uint16_t C_CARD    = rgb565(20, 27, 50);
+static const uint16_t C_CARD_HI = rgb565(30, 40, 74);
+static const uint16_t C_PANEL2  = rgb565(28, 38, 70);
+static const uint16_t C_LINE    = rgb565(48, 62, 102);
+static const uint16_t C_STROKE  = rgb565(66, 88, 140);
+static const uint16_t C_TEXT    = rgb565(238, 244, 255);
+static const uint16_t C_DIM     = rgb565(150, 166, 202);
+static const uint16_t C_HINT    = rgb565(100, 116, 154);
+static const uint16_t C_GREEN   = rgb565(64, 228, 152);
+static const uint16_t C_YELLOW  = rgb565(255, 206, 84);
+static const uint16_t C_ORANGE  = rgb565(255, 150, 70);
+static const uint16_t C_RED     = rgb565(255, 96, 112);
+static const uint16_t C_CYAN    = rgb565(72, 214, 255);
+static const uint16_t C_BLUE    = rgb565(88, 156, 255);
+static const uint16_t C_PURPLE  = rgb565(170, 112, 255);
+static const uint16_t C_SKY     = rgb565(24, 110, 184);
+static const uint16_t C_NAVY    = rgb565(30, 74, 156);
+static const uint16_t C_TEAL    = rgb565(0, 140, 128);
 static const uint16_t C_SUN     = rgb565(255, 200, 60);
-static const uint16_t C_CLOUD   = rgb565(210, 222, 240);
-static const uint16_t C_CLOUD_D = rgb565(140, 158, 188);
-static const uint16_t C_RAIN    = rgb565(90, 170, 255);
-static const uint16_t C_MENUBAR = rgb565(72, 48, 140);
-static const uint16_t C_MENUSEL = rgb565(36, 72, 150);
-static const uint16_t C_DANGER  = rgb565(150, 40, 40);
+static const uint16_t C_CLOUD   = rgb565(214, 226, 246);
+static const uint16_t C_CLOUD_D = rgb565(140, 160, 194);
+static const uint16_t C_RAIN    = rgb565(96, 178, 255);
+static const uint16_t C_MENUBAR = rgb565(96, 66, 190);
+static const uint16_t C_MENUSEL = rgb565(38, 84, 172);
+static const uint16_t C_DANGER  = rgb565(170, 48, 60);
 
 // 菜单状态相关（编辑值 / 确认框游标）
 static int editValue = 80;        // UI_EDIT：正在调节的背光亮度（0..100）
@@ -2560,6 +2588,66 @@ static void uiPush() {
   if (disp.canvasReady) canvas.pushSprite(0, 0);
 }
 
+// v5.2 主题辅助：RGB565 插值（t=0 -> a，t=255 -> b）
+static inline uint16_t blend565(uint16_t a, uint16_t b, uint8_t t) {
+  const int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
+  const int br = (b >> 11) & 0x1F, bg = (b >> 5) & 0x3F, bb = b & 0x1F;
+  const int r = ar + ((br - ar) * (int)t) / 255;
+  const int g = ag + ((bg - ag) * (int)t) / 255;
+  const int bl = ab + ((bb - ab) * (int)t) / 255;
+  return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+static inline uint16_t backdropColorAt(int y) {
+  if (y < 0) y = 0;
+  if (y >= TFT_HEIGHT) y = TFT_HEIGHT - 1;
+  return blend565(C_BG_TOP, C_BG_BOT, (uint8_t)((y * 255) / (TFT_HEIGHT - 1)));
+}
+
+// 全屏深蓝渐变背景（16 条 8px 色带，代价很低）
+static void drawBackdrop() {
+  for (int y = 0; y < TFT_HEIGHT; y += 8) {
+    ui->fillRect(0, y, TFT_WIDTH, 8, backdropColorAt(y + 4));
+  }
+}
+
+// 用当前 y 处的背景渐变填充一块矩形（用于擦除局部文字而不破坏渐变）
+static void fillBackdropRect(int x, int y, int w, int h) {
+  for (int yy = y; yy < y + h; yy += 4) {
+    const int hh = ((yy + 4) <= (y + h)) ? 4 : (y + h - yy);
+    if (hh > 0) ui->fillRect(x, yy, w, hh, backdropColorAt(yy + 1));
+  }
+}
+
+static void drawCard(int x, int y, int w, int h, uint16_t fill = C_CARD, uint16_t border = C_LINE, int r = 5) {
+  ui->fillRoundRect(x, y, w, h, r, fill);
+  ui->drawRoundRect(x, y, w, h, r, border);
+}
+
+// 带左侧主题色竖条的卡片（用于重点信息 / 选中项）
+static void drawCardGlow(int x, int y, int w, int h, uint16_t accent, uint16_t fill = C_CARD, int r = 5) {
+  ui->fillRoundRect(x, y, w, h, r, fill);
+  ui->drawRoundRect(x, y, w, h, r, blend565(accent, C_LINE, 130));
+  ui->fillRoundRect(x + 1, y + 2, 2, h - 4, 1, accent);
+}
+
+// 圆角进度条：底槽 + 渐变填充 + 顶部高光
+static void drawBar(int x, int y, int w, int h, int pct, uint16_t col, uint16_t track = C_PANEL2) {
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  const int r = (h >= 6) ? 3 : 2;
+  ui->fillRoundRect(x, y, w, h, r, track);
+  int fw = (int)((int32_t)w * pct / 100);
+  if (fw > 0) {
+    if (fw < h) fw = h;
+    if (fw > w) fw = w;
+    ui->fillRoundRect(x, y, fw, h, r, col);
+    if (fw > 6 && h >= 5) {
+      ui->fillRoundRect(x + 2, y + 1, fw - 4, 1, 1, blend565(col, C_TEXT, 90));
+    }
+  }
+}
+
 // 用 12px 中文字体绘制一行文字
 static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_BG,
                    lgfx::textdatum_t datum = lgfx::textdatum_t::top_left) {
@@ -2569,41 +2657,62 @@ static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_
   ui->drawString(text, x, y);
 }
 
-// 普通页面顶栏：左标题（中文，自动截断），右页码 n/6
-static void drawHeader(const char* title, uint16_t barColor) {
-  ui->fillRect(0, 0, TFT_WIDTH, 16, barColor);
+// 普通页面顶栏：深色顶栏 + 左侧主题色图标徽章 + 底部渐隐彩线 + 右侧页码胶囊
+static void drawHeader(const char* title, uint16_t accent) {
+  ui->fillRect(0, 0, TFT_WIDTH, 18, C_HEADER);
+  for (int x = 0; x < TFT_WIDTH; x += 8) {
+    const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
+    ui->fillRect(x, 16, w, 2, blend565(accent, C_HEADER, (uint8_t)(x * 235 / (TFT_WIDTH - 1))));
+  }
+  ui->fillRoundRect(4, 2, 14, 13, 4, accent);
+  ui->fillCircle(11, 8, 3, C_HEADER);
+  ui->fillCircle(11, 8, 1, C_TEXT);
   char tbuf[48];
-  fitUtf8(tbuf, sizeof(tbuf), title, 19, true);
+  fitUtf8(tbuf, sizeof(tbuf), title, 16, true);
   ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(C_TEXT, barColor);
-  ui->drawString(tbuf, 5, 8);
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::middle_right);
-  ui->setTextColor(rgb565(214, 224, 244), barColor);
+  ui->setTextColor(C_TEXT, C_HEADER);
+  ui->drawString(tbuf, 22, 9);
   char buf[10];
   snprintf(buf, sizeof(buf), "%d/%d", (int)disp.page + 1, (int)DPAGE_COUNT);
-  ui->drawString(buf, TFT_WIDTH - 4, 8);
+  ui->fillRoundRect(132, 3, 24, 11, 5, C_CARD_HI);
+  ui->drawRoundRect(132, 3, 24, 11, 5, blend565(accent, C_LINE, 110));
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_TEXT, C_CARD_HI);
+  ui->drawString(buf, 144, 9);
 }
 
-// 系统菜单 / 子页面顶栏：左中文标题，右 ASCII 信息（如 "3/12"）
-static void drawMenuHeader(const char* title, const char* rightAscii, uint16_t barColor) {
-  ui->fillRect(0, 0, TFT_WIDTH, 16, barColor);
+// 系统菜单 / 子页面顶栏：深色顶栏 + 主题色图标 + 右侧信息胶囊
+static void drawMenuHeader(const char* title, const char* rightAscii, uint16_t accent) {
+  ui->fillRect(0, 0, TFT_WIDTH, 18, C_HEADER);
+  for (int x = 0; x < TFT_WIDTH; x += 8) {
+    const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
+    ui->fillRect(x, 16, w, 2, blend565(accent, C_HEADER, (uint8_t)(x * 235 / (TFT_WIDTH - 1))));
+  }
+  ui->fillRoundRect(4, 2, 14, 13, 4, accent);
+  ui->fillCircle(11, 8, 3, C_HEADER);
+  ui->fillCircle(11, 8, 1, C_TEXT);
   char tbuf[40];
   fitUtf8(tbuf, sizeof(tbuf), title, 15, true);
   ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(C_TEXT, barColor);
-  ui->drawString(tbuf, 5, 8);
+  ui->setTextColor(C_TEXT, C_HEADER);
+  ui->drawString(tbuf, 22, 9);
   if (rightAscii && rightAscii[0]) {
+    const int tw = (int)strlen(rightAscii) * 6;
+    const int rw = tw + 12;
+    const int rx = TFT_WIDTH - rw - 4;
+    ui->fillRoundRect(rx, 3, rw, 11, 5, C_CARD_HI);
+    ui->drawRoundRect(rx, 3, rw, 11, 5, blend565(accent, C_LINE, 110));
     ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextDatum(lgfx::textdatum_t::middle_right);
-    ui->setTextColor(rgb565(214, 224, 244), barColor);
-    ui->drawString(rightAscii, TFT_WIDTH - 4, 8);
+    ui->setTextDatum(lgfx::textdatum_t::middle_center);
+    ui->setTextColor(C_TEXT, C_CARD_HI);
+    ui->drawString(rightAscii, rx + rw / 2, 9);
   }
 }
 
-// 页面底部提示（左下角，12px 中文）
+// 页面底部提示（左下角，12px 中文，透明背景）
 static void drawHint(const char* text, uint16_t fg = C_HINT, uint16_t bg = C_BG) {
   char b[48];
   fitUtf8(b, sizeof(b), text, 24, false);
@@ -2613,14 +2722,21 @@ static void drawHint(const char* text, uint16_t fg = C_HINT, uint16_t bg = C_BG)
   ui->drawString(b, 5, 127);
 }
 
-// 居中底部提示（菜单底部 / 确认框使用）
-static void drawHintCenter(const char* text, uint16_t fg = C_HINT, uint16_t bg = C_BG) {
+// 居中底部药丸提示（普通页面底部 / 菜单底部 / 确认框使用）：115..128 区域
+static void drawHintCenter(const char* text, uint16_t fg = C_DIM, uint16_t bg = C_HEADER) {
   char b[48];
-  fitUtf8(b, sizeof(b), text, 25, false);
+  fitUtf8(b, sizeof(b), text, 22, false);
+  const int cols = utf8Cols(b);
+  int w = cols * 6 + 18;
+  if (w < 44) w = 44;
+  if (w > 138) w = 138;
+  const int x = (TFT_WIDTH - w) / 2;
+  ui->fillRoundRect(x, 115, w, 13, 6, bg);
+  ui->drawRoundRect(x, 115, w, 13, 6, C_LINE);
   ui->setFont(cnFont());
-  ui->setTextDatum(lgfx::textdatum_t::bottom_center);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(fg, bg);
-  ui->drawString(b, TFT_WIDTH / 2, 127);
+  ui->drawString(b, TFT_WIDTH / 2, 122);
 }
 
 static uint16_t levelColor(int pct) {
@@ -2746,136 +2862,150 @@ static uint16_t wifiStateColor() {
   }
 }
 
-// ---------- 第 1 页：设备状态 ----------
+// ---------- 第 1 页：设备状态（v5.2 卡片式重设计） ----------
 void drawStatusPage(uint32_t now) {
-  uint16_t modeCol = rgb565(70, 78, 96);
+  uint16_t modeCol = C_BLUE;
   switch (currentMode) {
-    case MODE_MACRO:   modeCol = rgb565(30, 110, 220); break;
-    case MODE_GAMEPAD: modeCol = rgb565(125, 60, 210); break;
-    case MODE_NEUTRAL: modeCol = rgb565(0, 140, 115);  break;
-    case MODE_ERROR:   modeCol = rgb565(200, 50, 50);  break;
+    case MODE_MACRO:   modeCol = C_BLUE;   break;
+    case MODE_GAMEPAD: modeCol = C_PURPLE; break;
+    case MODE_NEUTRAL: modeCol = C_GREEN;  break;
+    case MODE_ERROR:   modeCol = C_RED;    break;
     default: break;
   }
 
-  ui->fillScreen(C_BG);
+  drawBackdrop();
   drawHeader(modeTitleCn(currentMode), modeCol);
 
-  // 5×2 按键指示，按下高亮
-  const int gridX = 4, gridY = 16, cellW = 29, cellH = 17, gap = 2;
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  // 5×2 立体键帽网格：按下时点亮并加高光
+  const int gridX = 6, gridY = 20, cellW = 28, cellH = 16, gap = 2;
   for (int i = 0; i < 10; i++) {
     const int col = i % 5;
     const int row = i / 5;
     const int x = gridX + col * (cellW + gap);
     const int y = gridY + row * (cellH + gap);
     const bool pressed = btnStates[i].debouncedState;
-    if (pressed) {
-      ui->fillRoundRect(x, y, cellW, cellH, 4, C_YELLOW);
-      ui->drawRoundRect(x, y, cellW, cellH, 4, hidLocked ? C_ORANGE : C_TEXT);
-      ui->setTextColor(rgb565(20, 20, 20), C_YELLOW);
-    } else {
-      ui->fillRoundRect(x, y, cellW, cellH, 4, C_PANEL2);
-      ui->drawRoundRect(x, y, cellW, cellH, 4, C_LINE);
-      ui->setTextColor(C_TEXT, C_PANEL2);
-    }
     char kb[4];
     snprintf(kb, sizeof(kb), "K%d", i + 1);
-    ui->drawString(kb, x + cellW / 2, y + cellH / 2);
+    if (pressed) {
+      ui->fillRoundRect(x, y, cellW, cellH, 4, C_YELLOW);
+      ui->fillRoundRect(x + 2, y + 1, cellW - 4, 3, 2, blend565(C_YELLOW, C_TEXT, 130));
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(rgb565(26, 22, 10), C_YELLOW);
+      ui->drawString(kb, x + cellW / 2, y + cellH / 2 + 1);
+    } else {
+      ui->fillRoundRect(x, y, cellW, cellH, 4, C_CARD_HI);
+      ui->drawRoundRect(x, y, cellW, cellH, 4, C_STROKE);
+      ui->fillRoundRect(x + 2, y + 1, cellW - 4, 2, 1, blend565(C_CARD_HI, C_TEXT, 45));
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(C_DIM, C_CARD_HI);
+      ui->drawString(kb, x + cellW / 2, y + cellH / 2 + 1);
+    }
   }
 
   const int mIdx = modeIndex(currentMode);
   char buf[56];
 
-  // 编码器旋转 / 按下动作
-  drawCn(5, 55, "旋:", C_DIM);
-  fitUtf8(buf, sizeof(buf), mIdx >= 0 ? encActionShortName(encActionMode[mIdx]) : "--", 8, false);
-  drawCn(24, 55, buf, C_TEXT);
-  drawCn(84, 55, "按:", C_DIM);
+  // 编码器动作卡片（左侧主题色竖条）
+  drawCardGlow(5, 57, 150, 15, modeCol);
+  drawCn(12, 58, "旋", C_HINT, C_CARD);
+  fitUtf8(buf, sizeof(buf), mIdx >= 0 ? encActionShortName(encActionMode[mIdx]) : "--", 9, false);
+  drawCn(24, 58, buf, C_TEXT, C_CARD);
+  ui->fillRect(82, 60, 1, 9, C_LINE);
+  drawCn(89, 58, "按", C_HINT, C_CARD);
   fitUtf8(buf, sizeof(buf), mIdx >= 0 ? actionShortName(encSwActionMode[mIdx]) : "--", 8, false);
-  drawCn(103, 55, buf, C_TEXT);
+  drawCn(101, 58, buf, C_TEXT, C_CARD);
 
-  // 运行时间
+  // 运行信息卡片：3 行（12px 字体 × 11px 行距）
+  drawCard(5, 75, 150, 38);
   const uint32_t up = now / 1000UL;
   snprintf(buf, sizeof(buf), "运行 %02lu:%02lu:%02lu",
            (unsigned long)(up / 3600UL),
            (unsigned long)((up % 3600UL) / 60UL),
            (unsigned long)(up % 60UL));
-  drawCn(5, 69, buf, C_TEXT);
+  drawCn(11, 76, buf, C_TEXT, C_CARD);
+  snprintf(buf, sizeof(buf), "内存 %luK", (unsigned long)(ESP.getFreeHeap() / 1024UL));
+  drawCn(150, 76, buf, C_DIM, C_CARD, lgfx::textdatum_t::top_right);
 
-  // 锁定 + WiFi 状态
-  drawCn(5, 83, hidLocked ? "锁定:开" : "锁定:关", hidLocked ? C_ORANGE : C_DIM);
-  snprintf(buf, sizeof(buf), "WiFi:%s", wifiStateCn());
-  drawCn(84, 83, buf, wifiStateColor());
-
-  // 本地时间 + 可用内存
   char tbuf[24];
   if (formatLocalTime("%m-%d %H:%M:%S", tbuf, sizeof(tbuf))) {
-    drawCn(5, 97, tbuf, C_TEXT);
+    drawCn(11, 88, tbuf, C_TEXT, C_CARD);
   } else {
-    drawCn(5, 97, "时间未同步", C_DIM);
+    drawCn(11, 88, "时间未同步", C_HINT, C_CARD);
   }
-  snprintf(buf, sizeof(buf), "内存 %luK", (unsigned long)(ESP.getFreeHeap() / 1024UL));
-  drawCn(156, 97, buf, C_DIM, C_BG, lgfx::textdatum_t::top_right);
+  drawCn(150, 88, hidLocked ? "锁定:开" : "锁定:关", hidLocked ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
 
-  drawHint("双击切页 长按菜单");
+  // 第三行：WiFi 状态 + 在线天气开关
+  ui->fillCircle(14, 106, 2, wifiStateColor());
+  snprintf(buf, sizeof(buf), "WiFi %s", wifiStateCn());
+  drawCn(20, 100, buf, wifiStateColor(), C_CARD);
+  drawCn(150, 100, wxOn ? "在线天气 开" : "在线天气 关", wxOn ? C_HINT : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+
+  drawHintCenter("双击切页 · 长按菜单", C_DIM, C_HEADER);
 }
 
-// ---------- 第 2 页：电脑状态 ----------
+// ---------- 第 2 页：电脑状态（v5.2 三卡片 + 信息卡） ----------
 void drawPcPage(uint32_t now) {
-  ui->fillScreen(C_BG);
-  drawHeader("电脑状态", C_NAVY);
+  drawBackdrop();
+  drawHeader("电脑状态", C_BLUE);
 
   if (!pcStats.valid) {
-    drawCn(TFT_WIDTH / 2, 40, "等待电脑数据", C_TEXT, C_BG, lgfx::textdatum_t::middle_center);
-    drawCn(TFT_WIDTH / 2, 62, "请运行 pc-agent.py", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
-    drawCn(TFT_WIDTH / 2, 78, "并保持 USB 连接电脑", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
-    drawHint("长按编码器:菜单");
+    drawCard(14, 24, 132, 90);
+    // 显示器图标（带呼吸感点缀）
+    const bool blink = ((now / 600UL) & 1U) != 0;
+    ui->drawRoundRect(55, 28, 50, 30, 4, C_STROKE);
+    ui->fillRoundRect(58, 31, 44, 24, 3, blink ? C_NAVY : C_CARD_HI);
+    ui->fillRoundRect(74, 58, 12, 4, 1, C_STROKE);
+    ui->fillRoundRect(64, 62, 32, 3, 1, C_STROKE);
+    ui->fillCircle(80, 43, 4, blink ? C_CYAN : C_BLUE);
+    ui->fillCircle(80, 43, 1, C_TEXT);
+    drawCn(80, 74, "等待电脑数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 90, "运行 pc-agent.py", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 104, "并保持 USB 连接", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+    drawHintCenter("双击切页 · 长按菜单", C_DIM, C_HEADER);
     return;
   }
 
-  const int barX = 6, barW = 148, barH = 5;
-  const int rowY[3] = {17, 39, 61};
   const char* labels[3] = {"CPU", "内存", "显卡"};
   const int vals[3] = {(int)pcStats.cpu, (int)pcStats.mem, (int)pcStats.gpu};
-
   for (int i = 0; i < 3; i++) {
-    const int y = rowY[i];
+    const int x = 5 + i * 51;
     const int v = vals[i];
+    const uint16_t col = (v < 0) ? C_HINT : levelColor(v);
     char pct[8];
-    if (v < 0) strlcpy(pct, "N/A", sizeof(pct));
+    if (v < 0) strlcpy(pct, "--", sizeof(pct));
     else snprintf(pct, sizeof(pct), "%d%%", v);
-    const uint16_t col = levelColor(v);
 
-    drawCn(barX, y, labels[i], C_DIM);
-
+    drawCard(x, 21, 48, 46, C_CARD, blend565(col, C_LINE, 150));
+    drawCn(x + 6, 23, labels[i], C_DIM, C_CARD);
     ui->setFont(&lgfx::fonts::Font2);
-    ui->setTextDatum(lgfx::textdatum_t::top_right);
-    ui->setTextColor(col, C_BG);
-    ui->drawString(pct, barX + barW, y - 3);
-
-    const int by = y + 15;
-    ui->fillRoundRect(barX, by, barW, barH, 2, C_PANEL2);
-    if (v > 0) {
-      int fw = (int)((int32_t)barW * (v > 100 ? 100 : v) / 100);
-      if (fw < 3) fw = 3;
-      ui->fillRoundRect(barX, by, fw, barH, 2, col);
-    }
+    ui->setTextDatum(lgfx::textdatum_t::middle_right);
+    ui->setTextColor(col, C_CARD);
+    ui->drawString(pct, x + 48 - 5, 43);
+    drawBar(x + 5, 54, 38, 6, v < 0 ? 0 : v, col);
   }
 
+  // 信息卡片：温度 / 网速 / 频率与更新时间
+  drawCard(5, 71, 150, 42);
   char t1[10], t2[10], line[64];
   if (pcStats.cpuTemp > -100) snprintf(t1, sizeof(t1), "%dC", (int)pcStats.cpuTemp);
   else strlcpy(t1, "--", sizeof(t1));
   if (pcStats.gpuTemp > -100) snprintf(t2, sizeof(t2), "%dC", (int)pcStats.gpuTemp);
   else strlcpy(t2, "--", sizeof(t2));
-  snprintf(line, sizeof(line), "温度 CPU %s  GPU %s", t1, t2);
-  drawCn(5, 84, line, C_TEXT);
+
+  drawCn(11, 73, "温度", C_HINT, C_CARD);
+  snprintf(line, sizeof(line), "CPU %s", t1);
+  drawCn(50, 73, line, C_ORANGE, C_CARD);
+  snprintf(line, sizeof(line), "GPU %s", t2);
+  drawCn(110, 73, line, C_ORANGE, C_CARD);
 
   char up[10], dn[10];
   formatRate(pcStats.netUp, up, sizeof(up));
   formatRate(pcStats.netDown, dn, sizeof(dn));
-  snprintf(line, sizeof(line), "网速 上:%s/s 下:%s/s", up, dn);
-  drawCn(5, 98, line, C_DIM);
+  drawCn(11, 85, "网速", C_HINT, C_CARD);
+  snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
+  drawCn(50, 85, line, C_CYAN, C_CARD);
 
   char freq[16];
   if (pcStats.cpuClock > 0) {
@@ -2888,11 +3018,15 @@ void drawPcPage(uint32_t now) {
   const uint32_t ageMs = (uint32_t)(now - pcStats.lastUpdate);
   char age[10];
   formatAge(ageMs, age, sizeof(age));
-  snprintf(line, sizeof(line), "频率 %s  更新 %s", freq, age);
   uint16_t ageCol = C_DIM;
   if (ageMs > 60000UL) ageCol = C_RED;
   else if (ageMs > 10000UL) ageCol = C_ORANGE;
-  drawCn(5, 112, line, ageCol);
+  drawCn(11, 97, "频率", C_HINT, C_CARD);
+  drawCn(50, 97, freq, C_TEXT, C_CARD);
+  snprintf(line, sizeof(line), "更新 %s", age);
+  drawCn(150, 97, line, ageCol, C_CARD, lgfx::textdatum_t::top_right);
+
+  drawHintCenter("双击切页 · 长按菜单", C_DIM, C_HEADER);
 }
 
 // ---------- 第 3 页：天气 ----------
@@ -2961,11 +3095,14 @@ static const char* aqiGradeCn(int aqi, uint16_t& col) {
 }
 
 void drawWeatherPage(uint32_t now) {
-  ui->fillScreen(C_BG);
+  drawBackdrop();
   drawHeader(weatherInfo.city[0] ? weatherInfo.city : "天气", C_SKY);
 
   if (!weatherInfo.valid) {
-    drawCn(TFT_WIDTH / 2, 36, "暂无天气数据", C_TEXT, C_BG, lgfx::textdatum_t::middle_center);
+    drawCard(14, 24, 132, 90);
+    const bool blink = ((now / 600UL) & 1U) != 0;
+    drawCloudShape(TFT_WIDTH / 2, 46, blink ? C_CLOUD : C_CLOUD_D);
+    drawCn(TFT_WIDTH / 2, 74, "暂无天气数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
     const char* l2 = "等待 WiFi 连接";
     uint16_t l2col = C_DIM;
     if (!wifiOn) { l2 = "WiFi 已关闭"; l2col = C_DIM; }
@@ -2973,125 +3110,137 @@ void drawWeatherPage(uint32_t now) {
     else if (wifiState == WS_CONNECTING) { l2 = "正在连接 WiFi..."; l2col = C_YELLOW; }
     else if (wifiState == WS_FAILED) { l2 = "WiFi 连接失败"; l2col = C_RED; }
     else if (wifiState == WS_CONNECTED && !wxOn) { l2 = "在线天气已关闭"; l2col = C_DIM; }
-    else if (wifiState == WS_CONNECTED) { l2 = "正在获取天气数据..."; l2col = C_CYAN; }
-    drawCn(TFT_WIDTH / 2, 57, l2, l2col, C_BG, lgfx::textdatum_t::middle_center);
-    drawCn(TFT_WIDTH / 2, 74, "请在配置工具设置WiFi", C_HINT, C_BG, lgfx::textdatum_t::middle_center);
-    drawHint("长按编码器:菜单");
+    else if (wifiState == WS_CONNECTED) { l2 = "正在获取天气..."; l2col = C_CYAN; }
+    drawCn(TFT_WIDTH / 2, 90, l2, l2col, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(TFT_WIDTH / 2, 104, "请在配置工具设置 WiFi", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+    drawHintCenter("双击切页 · 长按菜单", C_DIM, C_HEADER);
     return;
   }
 
-  // 左侧大号温度
+  // 主卡片：天空蓝圆角卡片 + 大号温度 + 天气图标 + AQI 胶囊
+  const uint16_t heroBg = rgb565(22, 56, 108);
+  const uint16_t heroHi = rgb565(34, 82, 148);
+  ui->fillRoundRect(5, 21, 150, 57, 6, heroBg);
+  ui->fillRoundRect(6, 22, 148, 2, 1, heroHi);
+  ui->drawRoundRect(5, 21, 150, 57, 6, blend565(C_SKY, C_TEXT, 90));
+
   char big[8];
   snprintf(big, sizeof(big), "%d", (int)weatherInfo.temp);
   const int tlen = (int)strlen(big);
   if (tlen >= 3) {
     ui->setFont(&lgfx::fonts::Font4);
-    ui->setTextDatum(lgfx::textdatum_t::top_left);
-    ui->setTextColor(C_TEXT, C_BG);
-    ui->drawString(big, 5, 30);
+    ui->setTextDatum(lgfx::textdatum_t::middle_left);
+    ui->setTextColor(C_TEXT, heroBg);
+    ui->drawString(big, 11, 46);
     const int tw = ui->textWidth(big);
-    ui->setTextColor(C_CYAN, C_BG);
-    ui->drawString("C", 5 + tw + 2, 30);
+    ui->setFont(&lgfx::fonts::Font2);
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    ui->setTextColor(C_CYAN, heroBg);
+    ui->drawString("C", 11 + tw + 3, 34);
   } else {
     ui->setFont(&lgfx::fonts::Font6);
-    ui->setTextDatum(lgfx::textdatum_t::top_left);
-    ui->setTextColor(C_TEXT, C_BG);
-    ui->drawString(big, 5, 20);
+    ui->setTextDatum(lgfx::textdatum_t::middle_left);
+    ui->setTextColor(C_TEXT, heroBg);
+    ui->drawString(big, 11, 45);
     const int tw = ui->textWidth(big);
-    ui->setFont(&lgfx::fonts::Font4);
-    ui->setTextColor(C_CYAN, C_BG);
-    ui->drawString("C", 5 + tw + 2, 40);
+    ui->setFont(&lgfx::fonts::Font2);
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    ui->setTextColor(C_CYAN, heroBg);
+    ui->drawString("C", 11 + tw + 3, 32);
   }
 
-  // 右侧天气图标
-  drawWeatherIcon(118, 46, (int)weatherInfo.code);
+  // 右侧天气图标（带深色圆形衬底）
+  ui->fillCircle(124, 41, 21, rgb565(16, 38, 78));
+  ui->drawCircle(124, 41, 21, blend565(C_SKY, C_TEXT, 100));
+  drawWeatherIcon(124, 41, (int)weatherInfo.code);
 
-  // 分隔线 + 中文描述 + 风速 + 湿度 / 最低最高 + 空气质量
-  ui->drawFastHLine(5, 84, 150, C_LINE);
-
-  char desc[40];
-  fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 13, true);
-  drawCn(5, 86, desc, C_TEXT);
-
-  char wind[24];
-  if (weatherInfo.wind >= 0) snprintf(wind, sizeof(wind), "风 %dkm/h", (int)weatherInfo.wind);
-  else strlcpy(wind, "风 --", sizeof(wind));
-  drawCn(156, 86, wind, C_CYAN, C_BG, lgfx::textdatum_t::top_right);
-
-  char hum[12];
-  if (weatherInfo.humidity >= 0) snprintf(hum, sizeof(hum), "%d%%", (int)weatherInfo.humidity);
-  else strlcpy(hum, "--", sizeof(hum));
-  char line[56];
-  snprintf(line, sizeof(line), "湿度 %s  %d~%dC", hum, (int)weatherInfo.tmin, (int)weatherInfo.tmax);
-  drawCn(5, 99, line, C_DIM);
-
+  // AQI 胶囊（右下）
+  char aqibuf[24];
   if (weatherInfo.aqi >= 0) {
     uint16_t gcol = C_DIM;
     const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
-    if (weatherInfo.pm25 >= 0) snprintf(line, sizeof(line), "空气 %s %d  PM2.5 %d", grade, (int)weatherInfo.aqi, (int)weatherInfo.pm25);
-    else snprintf(line, sizeof(line), "空气 %s %d", grade, (int)weatherInfo.aqi);
-    drawCn(5, 112, line, gcol);
+    snprintf(aqibuf, sizeof(aqibuf), "AQI %d %s", (int)weatherInfo.aqi, grade);
+    const int aw = (int)utf8Cols(aqibuf) * 6 + 12;
+    const int ax = 153 - aw;
+    ui->fillRoundRect(ax, 61, aw, 14, 7, blend565(gcol, C_BG, 110));
+    ui->drawRoundRect(ax, 61, aw, 14, 7, gcol);
+    drawCn(ax + aw / 2, 68, aqibuf, C_TEXT, blend565(gcol, C_BG, 110), lgfx::textdatum_t::middle_center);
   } else {
-    drawCn(5, 112, "空气 --", C_DIM);
+    drawCn(153, 68, "空气 --", C_DIM, heroBg, lgfx::textdatum_t::middle_right);
   }
+
+  // 描述胶囊 + 湿度胶囊
+  char desc[40];
+  fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 11, true);
+  drawCardGlow(5, 81, 86, 16, C_CYAN);
+  drawCn(13, 83, desc, C_TEXT, C_CARD);
+
+  char hum[24];
+  if (weatherInfo.humidity >= 0) snprintf(hum, sizeof(hum), "湿 %d%%", (int)weatherInfo.humidity);
+  else strlcpy(hum, "湿 --", sizeof(hum));
+  drawCard(95, 81, 60, 16);
+  drawCn(101, 83, hum, C_BLUE, C_CARD);
+
+  // 今日温度范围 + 风速
+  char line[56];
+  char wind[16];
+  if (weatherInfo.wind >= 0) snprintf(wind, sizeof(wind), "%dkm/h", (int)weatherInfo.wind);
+  else strlcpy(wind, "--", sizeof(wind));
+  snprintf(line, sizeof(line), "今日 %d~%dC  风 %s", (int)weatherInfo.tmin, (int)weatherInfo.tmax, wind);
+  drawCard(5, 99, 150, 15, C_CARD, C_LINE, 5);
+  drawCn(12, 101, line, C_DIM, C_CARD);
+
+  drawHintCenter("双击切页 · 长按菜单", C_DIM, C_HEADER);
 }
 
-// ---------- 第 4 页：动画（自定义推帧 / 内置动画） ----------
+// ---------- 第 4 页：动画（自定义推帧 / v5.2 内置“黑客代码雨 01”快速滚动） ----------
 void drawBuiltinAnim(uint32_t now) {
+  const uint16_t bg = rgb565(2, 7, 8);
+  ui->fillScreen(bg);
+  drawHeader("内置动画", C_GREEN);
+
+  // 代码雨区域：y 20..127，13 行 × 8px；20 列 × 8px（Font0 6×8 数字 0/1）
+  const int rows = 13;
+  const int topY = 20;
   const float t = (float)now * 0.001f;
-  ui->fillScreen(rgb565(4, 6, 18));
-
-  // 闪烁星点
-  for (int i = 0; i < 26; i++) {
-    const int sx = (i * 37 + 11) % TFT_WIDTH;
-    const int sy = (i * 53 + 7) % 92 + 4;
-    const float tw = 0.5f + 0.5f * sinf(t * (1.2f + (float)(i % 5) * 0.35f) + (float)i * 1.7f);
-    const uint8_t b = (uint8_t)(40.0f + tw * 170.0f);
-    ui->drawPixel(sx, sy, rgb565((uint8_t)(b / 2), (uint8_t)((b * 3) / 4), b));
-  }
-
-  // 标题与页码
-  ui->setFont(cnFont());
-  ui->setTextDatum(lgfx::textdatum_t::top_center);
-  ui->setTextColor(C_CYAN, rgb565(4, 6, 18));
-  ui->drawString("内置动画", TFT_WIDTH / 2, 8);
   ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::top_right);
-  char pgbuf[10];
-  snprintf(pgbuf, sizeof(pgbuf), "%d/%d", (int)DPAGE_ANIM + 1, (int)DPAGE_COUNT);
-  ui->drawString(pgbuf, TFT_WIDTH - 4, 3);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
 
-  // 两条霓虹正弦波
-  int prevY1 = 0, prevY2 = 0;
-  for (int x = 0; x < TFT_WIDTH; x++) {
-    const float fx = (float)x;
-    const int y1 = 80 + (int)(20.0f * sinf(fx * 0.065f + t * 2.1f));
-    const int y2 = 88 + (int)(14.0f * sinf(fx * 0.090f - t * 1.6f + 1.7f));
-    if (x > 0) {
-      ui->drawLine(x - 1, prevY1, x, y1, rgb565(40, 200, 255));
-      ui->drawLine(x - 1, prevY2, x, y2, rgb565(200, 80, 255));
+  // 背景下方淡淡的地平线光晕（增加层次）
+  ui->fillRect(0, 20, TFT_WIDTH, 2, rgb565(4, 22, 18));
+
+  for (int c = 0; c < 20; c++) {
+    // 每列独立：速度 9..23 行/秒，拖尾长度 5..12 行，相位错开
+    const uint32_t h1 = ((uint32_t)c * 2654435761u) >> 20;
+    const uint32_t h2 = (uint32_t)c * 40503u + 17u;
+    const float speed = 9.0f + (float)(h1 % 15U);
+    const int trail = 5 + (int)((h1 >> 4) % 8U);
+    const int period = rows + trail + 2;
+    float pos = fmodf(t * speed + (float)(h2 % (uint32_t)period), (float)period);
+    if (pos < 0.0f) pos += (float)period;
+    const int headRow = (int)pos - 1;
+    const int x = c * 8 + 1;
+    for (int d = 0; d < trail; d++) {
+      const int r = headRow - d;
+      if (r < 0 || r >= rows) continue;
+      uint16_t col;
+      if (d == 0) col = rgb565(228, 255, 236);            // 头部：近白亮绿
+      else if (d == 1) col = rgb565(136, 255, 184);       // 次亮
+      else {
+        const int fade = 255 - (d * 200) / trail;         // 175..55
+        const int g = 70 + (fade * 150) / 255;            // 约 100..173
+        col = rgb565(16, g, 62 + (fade * 26) / 255);
+      }
+      // 0/1 字符缓慢变化，形成“数据流动”感
+      const bool one = (((c * 7 + r * 13 + (int)(t * 2.5f + (float)c * 0.7f)) & 1) != 0);
+      const int y = topY + r * 8;
+      if (y + 8 <= TFT_HEIGHT) {
+        ui->setTextColor(col, bg);
+        ui->drawChar(one ? '1' : '0', x, y);
+      }
     }
-    prevY1 = y1;
-    prevY2 = y2;
   }
-
-  // 沿波移动的亮点 + 三个环绕光点
-  const int hx = 80 + (int)(70.0f * sinf(t * 0.9f));
-  const int hy1 = 80 + (int)(20.0f * sinf((float)hx * 0.065f + t * 2.1f));
-  ui->fillCircle(hx, hy1, 3, C_TEXT);
-  static const uint16_t dotCols[3] = {rgb565(64, 210, 255), rgb565(180, 92, 255), rgb565(64, 220, 130)};
-  for (int i = 0; i < 3; i++) {
-    const float a = t * (1.3f + (float)i * 0.35f) + (float)i * 2.094f;
-    const int ox = 80 + (int)(46.0f * cosf(a));
-    const int oy = 84 + (int)(24.0f * sinf(a * 1.3f));
-    ui->fillCircle(ox, oy, (i % 2) ? 2 : 3, dotCols[i]);
-  }
-
-  // 底部提示
-  ui->setFont(cnFont());
-  ui->setTextDatum(lgfx::textdatum_t::bottom_center);
-  ui->setTextColor(rgb565(110, 124, 154), rgb565(4, 6, 18));
-  ui->drawString("电脑可推送GIF动画", TFT_WIDTH / 2, 126);
 }
 
 void displayPushAnimFrame() {
@@ -3110,72 +3259,69 @@ void drawAnimPage(uint32_t now) {
   uiPush();
 }
 
-// ---------- 第 5 页：网络信息 ----------
+// ---------- 第 5 页：网络信息（v5.2 双卡片重设计） ----------
 void drawNetPage(uint32_t now) {
-  ui->fillScreen(C_BG);
+  drawBackdrop();
   drawHeader("网络信息", C_TEAL);
 
   char buf[64];
   const bool conn = (wifiState == WS_CONNECTED);
 
-  // WiFi 总状态
-  snprintf(buf, sizeof(buf), "WiFi: %s", wifiStateCn());
-  drawCn(5, 17, buf, wifiStateColor());
-
-  // SSID
-  drawCn(5, 30, "名称:", C_DIM);
-  if (wifiSsid.length()) fitUtf8(buf, sizeof(buf), wifiSsid.c_str(), 19, true);
-  else strlcpy(buf, "--", sizeof(buf));
-  drawCn(38, 30, buf, conn ? C_TEXT : C_DIM);
-
-  // IP 地址
-  drawCn(5, 43, "地址:", C_DIM);
-  if (conn) snprintf(buf, sizeof(buf), "%s", WiFi.localIP().toString().c_str());
-  else strlcpy(buf, "--", sizeof(buf));
-  drawCn(38, 43, buf, conn ? C_TEXT : C_DIM);
-
-  // 信号强度
-  drawCn(5, 56, "信号:", C_DIM);
+  // 卡片 1：WiFi 状态 / 信号 / 名称 / IP
+  drawCard(5, 21, 150, 41);
+  const uint16_t wcol = wifiStateColor();
+  ui->fillCircle(13, 30, 3, wcol);
+  snprintf(buf, sizeof(buf), "WiFi %s", wifiStateCn());
+  drawCn(20, 24, buf, wcol, C_CARD);
   if (conn) {
     const int rssi = WiFi.RSSI();
     const char* q = (rssi >= -60) ? "强" : (rssi >= -75) ? "中" : (rssi >= -85) ? "弱" : "很差";
     const uint16_t qcol = (rssi >= -60) ? C_GREEN : (rssi >= -75) ? C_YELLOW : C_RED;
     snprintf(buf, sizeof(buf), "%ddBm %s", rssi, q);
-    drawCn(38, 56, buf, qcol);
+    drawCn(150, 24, buf, qcol, C_CARD, lgfx::textdatum_t::top_right);
   } else {
-    drawCn(38, 56, "--", C_DIM);
+    drawCn(150, 24, "--", C_HINT, C_CARD, lgfx::textdatum_t::top_right);
   }
 
-  // 本地时间（NTP）
-  drawCn(5, 69, "时间:", C_DIM);
+  drawCn(11, 36, "名称", C_HINT, C_CARD);
+  if (wifiSsid.length()) fitUtf8(buf, sizeof(buf), wifiSsid.c_str(), 17, true);
+  else strlcpy(buf, "--", sizeof(buf));
+  drawCn(43, 36, buf, conn ? C_TEXT : C_DIM, C_CARD);
+
+  drawCn(11, 48, "地址", C_HINT, C_CARD);
+  if (conn) snprintf(buf, sizeof(buf), "%s", WiFi.localIP().toString().c_str());
+  else strlcpy(buf, "--", sizeof(buf));
+  drawCn(43, 48, buf, conn ? C_CYAN : C_DIM, C_CARD);
+
+  // 卡片 2：本地时间 / 天气来源 / 空气质量
+  drawCard(5, 65, 150, 48);
+  drawCn(11, 68, "时间", C_HINT, C_CARD);
   if (formatLocalTime("%m-%d %H:%M:%S", buf, sizeof(buf))) {
-    drawCn(38, 69, buf, C_TEXT);
+    drawCn(43, 68, buf, C_TEXT, C_CARD);
   } else {
-    drawCn(38, 69, conn ? "等待校时" : "未同步", C_DIM);
+    drawCn(43, 68, conn ? "等待校时" : "未同步", C_DIM, C_CARD);
   }
 
-  // 天气数据来源
-  drawCn(5, 82, "天气:", C_DIM);
+  drawCn(11, 82, "天气", C_HINT, C_CARD);
   const char* wsrc = "未获取";
-  uint16_t wcol = C_DIM;
+  uint16_t wsrcCol = C_DIM;
   if (!wxOn) { wsrc = "已关闭"; }
-  else if (weatherInfo.valid && strcmp(weatherInfo.source, "wifi") == 0) { wsrc = "WiFi 在线"; wcol = C_GREEN; }
-  else if (weatherInfo.valid && strcmp(weatherInfo.source, "pc") == 0) { wsrc = "电脑推送"; wcol = C_CYAN; }
-  drawCn(38, 82, wsrc, wcol);
+  else if (weatherInfo.valid && strcmp(weatherInfo.source, "wifi") == 0) { wsrc = "WiFi 在线"; wsrcCol = C_GREEN; }
+  else if (weatherInfo.valid && strcmp(weatherInfo.source, "pc") == 0) { wsrc = "电脑推送"; wsrcCol = C_CYAN; }
+  drawCn(43, 82, wsrc, wsrcCol, C_CARD);
 
-  // 空气质量
-  drawCn(5, 95, "空气:", C_DIM);
+  drawCn(11, 96, "空气", C_HINT, C_CARD);
   if (weatherInfo.valid && weatherInfo.aqi >= 0) {
     uint16_t gcol = C_DIM;
     const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
     if (weatherInfo.pm25 >= 0) snprintf(buf, sizeof(buf), "AQI %d %s  PM2.5 %d", (int)weatherInfo.aqi, grade, (int)weatherInfo.pm25);
     else snprintf(buf, sizeof(buf), "AQI %d %s", (int)weatherInfo.aqi, grade);
-    drawCn(38, 95, buf, gcol);
+    drawCn(43, 96, buf, gcol, C_CARD);
   } else {
-    drawCn(38, 95, "--", C_DIM);
+    drawCn(43, 96, "--", C_DIM, C_CARD);
   }
 
-  drawHint("双击切页 长按菜单");
+  drawHintCenter("双击切页 · 长按菜单", C_DIM, C_HEADER);
 }
 
 // ---------- 第 6 页（v5.1）：游戏模式（仅手柄模式）— DiRT Rally 2.0 UDP 遥测仪表 / 等待启动动画 ----------
@@ -3219,28 +3365,39 @@ static void gameDrawCarRear(int cx, int cy) {
 }
 
 static void drawGameWaiting(uint32_t now) {
-  const uint16_t c_sky    = rgb565(3, 5, 14);
-  const uint16_t c_road   = rgb565(24, 28, 40);
-  const uint16_t c_lane   = rgb565(255, 196, 48);
-  const uint16_t c_railR  = rgb565(230, 60, 60);
-  const uint16_t c_railW  = rgb565(236, 240, 248);
+  const uint16_t c_lane   = rgb565(255, 200, 60);
+  const uint16_t c_railR  = rgb565(240, 76, 96);
+  const uint16_t c_railW  = rgb565(238, 244, 255);
   const int horizon = 52;
 
-  ui->fillScreen(C_BG);
-  drawHeader("尘埃拉力 2.0", rgb565(16, 26, 50));
+  drawBackdrop();
+  drawHeader("DiRT RALLY 2.0", C_ORANGE);
 
-  // 星空
-  ui->fillRect(0, 16, TFT_WIDTH, horizon - 16, c_sky);
-  for (int i = 0; i < 14; i++) {
-    const int sx = (i * 29 + 7) % TFT_WIDTH;
-    const int sy = 18 + (i * 13 + 3) % (horizon - 22);
+  // 夜空渐变：深蓝 -> 地平线暮光
+  const uint16_t skyTop = rgb565(8, 14, 36);
+  const uint16_t skyHor = rgb565(64, 52, 118);
+  for (int y = 18; y < horizon; y += 4) {
+    ui->fillRect(0, y, TFT_WIDTH, 4, blend565(skyTop, skyHor, (uint8_t)((y - 18) * 255 / (horizon - 18))));
+  }
+  // 闪烁星点
+  for (int i = 0; i < 18; i++) {
+    const int sx = (i * 37 + 11) % TFT_WIDTH;
+    const int sy = 19 + (i * 13 + 3) % (horizon - 22);
     const uint32_t ph = (now / 90U + (uint32_t)i * 37U) % 100U;
-    const uint16_t sc = (ph < 55U) ? rgb565(210, 226, 250) : rgb565(84, 98, 132);
+    const uint16_t sc = (ph < 55U) ? rgb565(220, 234, 255) : rgb565(96, 110, 150);
     ui->drawPixel(sx, sy, sc);
   }
+  // 地平线霓虹光带
+  for (int x = 0; x < TFT_WIDTH; x += 8) {
+    const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
+    ui->fillRect(x, horizon - 2, w, 2, blend565(C_CYAN, C_PURPLE, (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
+  }
 
-  // 透视路面（消失点位于地平线中央）
-  ui->fillTriangle(TFT_WIDTH / 2, horizon, -22, TFT_HEIGHT, TFT_WIDTH + 22, TFT_HEIGHT, c_road);
+  // 透视路面
+  ui->fillTriangle(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, TFT_WIDTH + 24, TFT_HEIGHT, rgb565(18, 22, 36));
+  // 路面两侧霓虹边线
+  ui->drawLine(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, blend565(C_CYAN, C_BG, 150));
+  ui->drawLine(TFT_WIDTH / 2, horizon, TFT_WIDTH + 24, TFT_HEIGHT, blend565(C_PURPLE, C_BG, 150));
 
   // 车道虚线 + 红白护栏：按深度透视从远到近滚动
   const float roadOff = gameRoadOffset;
@@ -3250,11 +3407,11 @@ static void drawGameWaiting(uint32_t now) {
     const float scale = 60.0f / (z + 10.0f);
     const int pY = horizon + (int)(scale * 20.0f);
     if (pY >= TFT_HEIGHT - 2) continue;
-    int lw = (int)(scale * 2.0f); if (lw < 1) lw = 1;
-    int lh = (int)(scale * 3.0f); if (lh < 1) lh = 1;
+    int lw = (int)(scale * 2.4f); if (lw < 1) lw = 1;
+    int lh = (int)(scale * 3.4f); if (lh < 1) lh = 1;
     ui->fillRect(TFT_WIDTH / 2 - lw / 2, pY, lw, lh, c_lane);
-    int rw = (int)(scale * 3.0f); if (rw < 1) rw = 1;
-    int rh = (int)(scale * 2.0f); if (rh < 1) rh = 1;
+    int rw = (int)(scale * 3.2f); if (rw < 1) rw = 1;
+    int rh = (int)(scale * 2.2f); if (rh < 1) rh = 1;
     const int railL = TFT_WIDTH / 2 - (int)(scale * 35.0f);
     const int railR = TFT_WIDTH / 2 + (int)(scale * 35.0f);
     const uint16_t rc = (i % 2 == 0) ? c_railR : c_railW;
@@ -3262,22 +3419,23 @@ static void drawGameWaiting(uint32_t now) {
     ui->fillRect(railR, pY, rw, rh, rc);
   }
 
-  // 固定在屏幕下方的 3D 车尾（带轻微引擎震动）
+  // 固定在屏幕下方的宽体赛车车尾（带轻微引擎震动）
   const int vib = ((now / 70U) & 1U) ? 1 : 0;
   gameDrawCarRear(TFT_WIDTH / 2, 95 + vib);
 
-  // 顶部状态文字
+  // 顶部 HUD 胶囊：等待状态 + UDP 端口提示
   const bool wifiOk = (wifiState == WS_CONNECTED);
-  drawCn(TFT_WIDTH / 2, 26, wifiOk ? "等待游戏启动..." : "WiFi 未连接",
-         wifiOk ? C_YELLOW : C_ORANGE, c_sky, lgfx::textdatum_t::middle_center);
-  if (wifiOk) {
-    ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextDatum(lgfx::textdatum_t::middle_center);
-    ui->setTextColor(rgb565(150, 166, 196), c_sky);
-    ui->drawString("UDP 20778", TFT_WIDTH / 2, 42);
-  } else {
-    drawCn(TFT_WIDTH / 2, 42, "无法接收游戏数据", C_DIM, c_sky, lgfx::textdatum_t::middle_center);
-  }
+  const uint16_t pillBg = rgb565(9, 16, 34);
+  ui->fillRoundRect(14, 22, 132, 27, 8, pillBg);
+  ui->drawRoundRect(14, 22, 132, 27, 8, blend565(wifiOk ? C_ORANGE : C_RED, C_LINE, 150));
+  if (wifiOk) ui->fillCircle(22, 30, 2, C_YELLOW);
+  else ui->fillCircle(22, 30, 2, C_RED);
+  drawCn(28, 30, wifiOk ? "等待游戏启动..." : "WiFi 未连接", wifiOk ? C_YELLOW : C_ORANGE,
+         pillBg, lgfx::textdatum_t::middle_left);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_DIM, pillBg);
+  ui->drawString(wifiOk ? "UDP 20778  READY" : "NO WIFI  CONNECTION", TFT_WIDTH / 2, 41);
 }
 
 // DiRT Rally 2.0 仪表盘：RPM 条 / 大字档位 / 大字时速 / 刹车 & 油门条
@@ -3316,54 +3474,66 @@ static void drawGameDashboard(uint32_t now, float trans) {
   if (!(curRpm >= 0.0f)) curRpm = 0.0f;
   if (curRpm > 8000.0f) curRpm = 8000.0f;
   if (trans < 1.0f) curRpm *= trans;
-  int rpmW = (int)((146.0f * curRpm) / 8000.0f + 0.5f);
+  const int rpmPct = (int)((curRpm * 100.0f) / 8000.0f + 0.5f);
   uint16_t rpmCol = C_GREEN;
   if (curRpm > 7000.0f) rpmCol = C_RED;
   else if (curRpm > 5500.0f) rpmCol = C_YELLOW;
 
-  ui->fillScreen(C_BG);
-  drawHeader("DiRT RALLY 2.0", rgb565(16, 26, 50));
+  drawBackdrop();
+  drawHeader("DiRT RALLY 2.0", C_ORANGE);
 
-  // RPM 进度条（x 5..155，y 18..28）
-  ui->drawRect(5, 18, 150, 10, C_CYAN);
-  if (rpmW > 0) {
-    if (rpmW > 146) rpmW = 146;
-    ui->fillRect(7, 20, rpmW, 6, rpmCol);
-  }
+  // RPM 进度条（圆角渐变条 + 5500 / 7000 刻度）
+  drawBar(6, 22, 148, 9, rpmPct, rpmCol, C_PANEL2);
+  ui->drawRoundRect(6, 22, 148, 9, 4, C_LINE);
+  ui->drawFastVLine(6 + (148 * 5500) / 8000, 22, 9, blend565(C_LINE, C_TEXT, 90));
+  ui->drawFastVLine(6 + (148 * 7000) / 8000, 22, 9, blend565(C_RED, C_TEXT, 70));
 
-  // 档位大字（左中）
+  // 档位卡片（左中，换档时边框与文字一起闪烁）
+  drawCard(6, 35, 66, 62, C_CARD, gearFlash ? C_YELLOW : blend565(C_PURPLE, C_LINE, 150), 7);
+  if (gearFlash) ui->fillRoundRect(8, 36, 62, 2, 1, C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(6.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
-  ui->setTextColor(gearFlash ? C_YELLOW : (rawGear < 0 ? C_ORANGE : C_TEXT), C_BG);
-  ui->drawString(gearStr, 34, 58);
+  ui->setTextColor(gearFlash ? C_YELLOW : (rawGear < 0 ? C_ORANGE : C_TEXT), C_CARD);
+  ui->drawString(gearStr, 39, 59);
   ui->setTextSize(1.0f);
-  drawCn(34, 90, "档位", C_HINT, C_BG, lgfx::textdatum_t::middle_center);
+  drawCn(39, 90, "档位", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
 
-  // 时速大字（右中）
+  // 时速卡片（右中）
+  drawCard(76, 35, 78, 62, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
   char speedStr[8];
   snprintf(speedStr, sizeof(speedStr), "%d", speedKmh);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(4.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_right);
-  ui->setTextColor(C_YELLOW, C_BG);
-  ui->drawString(speedStr, 153, 61);
+  ui->setTextColor(C_YELLOW, C_CARD);
+  ui->drawString(speedStr, 148, 61);
   ui->setTextSize(1.0f);
-  ui->setTextDatum(lgfx::textdatum_t::top_right);
-  ui->setTextColor(C_CYAN, C_BG);
-  ui->drawString("km/h", 154, 91);
+  ui->setTextDatum(lgfx::textdatum_t::middle_right);
+  ui->setTextColor(C_CYAN, C_CARD);
+  ui->drawString("km/h", 148, 88);
 
-  // 刹车（红，左） / 油门（绿，右）条
-  const int barY = 117, barH = 7, barW = 68;
-  const int xL = 8, xR = 84;
-  drawCn(xL, 102, "刹车", C_DIM);
-  drawCn(xR, 102, "油门", C_DIM);
-  ui->fillRect(xL, barY, barW, barH, C_PANEL2);
-  ui->fillRect(xR, barY, barW, barH, C_PANEL2);
-  int bw = (int)((float)barW * brake + 0.5f);
-  int tw = (int)((float)barW * throttle + 0.5f);
-  if (bw > 0) ui->fillRect(xL, barY, bw, barH, C_RED);
-  if (tw > 0) ui->fillRect(xR, barY, tw, barH, C_GREEN);
+  // 刹车（红，左） / 油门（绿，右）卡片
+  drawCard(6, 100, 72, 24, C_CARD, blend565(C_RED, C_LINE, 150), 6);
+  drawCard(82, 100, 72, 24, C_CARD, blend565(C_GREEN, C_LINE, 150), 6);
+  const int brakePct = (int)(brake * 100.0f + 0.5f);
+  const int throttlePct = (int)(throttle * 100.0f + 0.5f);
+  drawCn(11, 101, "刹车", C_DIM, C_CARD);
+  char pbuf[8];
+  snprintf(pbuf, sizeof(pbuf), "%d%%", brakePct);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(C_RED, C_CARD);
+  ui->drawString(pbuf, 73, 103);
+  drawBar(11, 114, 62, 6, brakePct, C_RED);
+
+  drawCn(87, 101, "油门", C_DIM, C_CARD);
+  snprintf(pbuf, sizeof(pbuf), "%d%%", throttlePct);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(C_GREEN, C_CARD);
+  ui->drawString(pbuf, 149, 103);
+  drawBar(87, 114, 62, 6, throttlePct, C_GREEN);
 }
 
 static void drawGamePage(uint32_t now) {
@@ -3495,51 +3665,53 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
 static void drawMenuFooter(uint32_t now) {
   if (menuToast[0] && (int32_t)(menuToastUntil - now) > 0) {
     char tb[56];
-    fitUtf8(tb, sizeof(tb), menuToast, 24, true);
-    drawHintCenter(tb, C_YELLOW, C_BG);
+    fitUtf8(tb, sizeof(tb), menuToast, 22, true);
+    drawHintCenter(tb, C_YELLOW, rgb565(40, 36, 24));
   } else {
-    drawHintCenter("短按确认 长按返回", C_HINT, C_BG);
+    drawHintCenter("短按确认 · 长按返回", C_DIM, C_HEADER);
   }
 }
 
 // 主菜单列表（6 行滚动窗口 + 右侧滚动条）
 static void drawMenuList(uint32_t now) {
-  ui->fillScreen(C_BG);
+  drawBackdrop();
   char idxBuf[10];
   snprintf(idxBuf, sizeof(idxBuf), "%d/%d", menuIndex + 1, (int)MI_COUNT);
-  drawMenuHeader("系统菜单", idxBuf, C_MENUBAR);
+  drawMenuHeader("系统菜单", idxBuf, C_PURPLE);
 
   for (int r = 0; r < MENU_VISIBLE; r++) {
     const int idx = menuTop + r;
     if (idx >= MI_COUNT) break;
-    const int y = 17 + r * MENU_ROW_H;
+    const int y = 21 + r * MENU_ROW_H;
     const bool sel = (idx == menuIndex);
     const uint16_t rowBg = sel ? C_MENUSEL : C_BG;
     if (sel) {
-      ui->fillRoundRect(3, y - 1, 151, 15, 3, C_MENUSEL);
-      ui->fillRect(3, y - 1, 2, 15, C_CYAN);
+      ui->fillRoundRect(4, y - 1, 149, 14, 4, C_MENUSEL);
+      ui->drawRoundRect(4, y - 1, 149, 14, 4, blend565(C_CYAN, C_MENUSEL, 120));
+      ui->fillRoundRect(5, y + 1, 2, 10, 1, C_CYAN);
     }
     char lbl[48];
     fitUtf8(lbl, sizeof(lbl), menuLabel(idx), 16, false);
-    drawCn(8, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
+    drawCn(11, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
 
     char val[24];
     uint16_t vcol = C_DIM;
     menuItemValue(idx, val, sizeof(val), vcol);
     if (val[0]) {
-      uint16_t showCol = sel ? vcol : (vcol == C_GREEN ? rgb565(60, 155, 105) : (vcol == C_ORANGE ? C_ORANGE : C_HINT));
-      drawCn(151, y, val, showCol, rowBg, lgfx::textdatum_t::top_right);
+      uint16_t showCol = sel ? vcol : (vcol == C_GREEN ? C_GREEN : (vcol == C_ORANGE ? C_ORANGE : C_HINT));
+      if (!sel) showCol = blend565(showCol, C_BG, 70);
+      drawCn(150, y, val, showCol, rowBg, lgfx::textdatum_t::top_right);
     }
   }
 
-  // 右侧滚动条
+  // 右侧滚动条（圆角细条）
   if (MI_COUNT > MENU_VISIBLE) {
-    const int trackX = 156, trackY = 17, trackH = 90;
-    ui->fillRect(trackX, trackY, 2, trackH, C_LINE);
+    const int trackX = 156, trackY = 21, trackH = 89;
+    ui->fillRoundRect(trackX, trackY, 2, trackH, 1, C_LINE);
     const int thumbH = trackH * MENU_VISIBLE / (int)MI_COUNT;
     const int maxTop = (int)MI_COUNT - MENU_VISIBLE;
     const int thumbY = trackY + (trackH - thumbH) * menuTop / maxTop;
-    ui->fillRect(trackX, thumbY, 2, thumbH, C_CYAN);
+    ui->fillRoundRect(trackX, thumbY, 2, thumbH, 1, C_CYAN);
   }
 
   drawMenuFooter(now);
@@ -3551,9 +3723,9 @@ static void menuSetToast(const char* msg) {
   menuNeedsRedraw = true;
 }
 
-// 子页面：显示页面选择（v5.1：普通 5 页 + 仅手柄模式出现的“游戏模式”共 6 页）
+// 子页面：显示页面选择（v5.2 卡片式列表；普通 5 页 + 仅手柄模式出现的“游戏模式”共 6 页）
 static void drawMenuPageSelect() {
-  ui->fillScreen(C_BG);
+  drawBackdrop();
   int pages[(int)DPAGE_COUNT];
   int cnt = 0;
   for (int i = 0; i < (int)DPAGE_COUNT; i++) {
@@ -3565,83 +3737,88 @@ static void drawMenuPageSelect() {
   }
   char rb[12];
   snprintf(rb, sizeof(rb), "%d/%d", selPos + 1, cnt);
-  drawMenuHeader("显示页面", rb, C_MENUBAR);
+  drawMenuHeader("显示页面", rb, C_PURPLE);
 
-  const int rowH = 16;
+  // 每页一个主题色小圆点，视觉上区分页面
+  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE};
   for (int r = 0; r < cnt; r++) {
     const int pg = pages[r];
-    const int y = 19 + r * rowH;
+    const int y = 20 + r * 15;
     const bool sel = (pg == (int)menuPageIdx);
-    const uint16_t rowBg = sel ? C_MENUSEL : C_BG;
-    if (sel) {
-      ui->fillRoundRect(3, y - 1, 151, 15, 3, C_MENUSEL);
-      ui->fillRect(3, y - 1, 2, 15, C_CYAN);
-    }
+    const uint16_t accent = pageAccent[pg];
+    const uint16_t rowBg = sel ? C_MENUSEL : C_CARD;
+    ui->fillRoundRect(4, y, 152, 13, 4, rowBg);
+    ui->drawRoundRect(4, y, 152, 13, 4, sel ? blend565(accent, C_TEXT, 90) : C_LINE);
+    if (sel) ui->fillRoundRect(5, y + 2, 2, 9, 1, accent);
+    ui->fillCircle(15, y + 7, 3, accent);
     char lbl[32];
     fitUtf8(lbl, sizeof(lbl), pageTitleCn(pg), 16, false);
-    drawCn(10, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
+    drawCn(23, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
     if (pg == (int)disp.page) {
-      drawCn(151, y, "当前", sel ? C_YELLOW : C_GREEN, rowBg, lgfx::textdatum_t::top_right);
+      drawCn(150, y, "当前", sel ? C_YELLOW : C_GREEN, rowBg, lgfx::textdatum_t::top_right);
     } else if (sel) {
-      drawCn(151, y, "切换", C_CYAN, rowBg, lgfx::textdatum_t::top_right);
+      drawCn(150, y, "切换", C_CYAN, rowBg, lgfx::textdatum_t::top_right);
     }
   }
-  drawHintCenter("短按切换 长按返回", C_HINT, C_BG);
+  drawHintCenter("短按切换 · 长按返回", C_DIM, C_HEADER);
 }
 
 // 子页面：背光亮度编辑（实时预览，短按保存，长按恢复旧值）
 static void drawMenuEdit() {
-  ui->fillScreen(C_BG);
-  drawMenuHeader("背光亮度", "", C_MENUBAR);
+  drawBackdrop();
+  drawMenuHeader("背光亮度", "", C_PURPLE);
+  drawCard(24, 26, 112, 44, C_CARD, C_LINE, 6);
   char vb[12];
   snprintf(vb, sizeof(vb), "%d%%", editValue);
   ui->setFont(&lgfx::fonts::Font4);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString(vb, TFT_WIDTH / 2, 44);
+  ui->setTextColor(C_TEXT, C_CARD);
+  ui->drawString(vb, TFT_WIDTH / 2, 48);
 
-  const int bx = 16, by = 68, bw = 128, bh = 8;
-  ui->fillRoundRect(bx, by, bw, bh, 4, C_PANEL2);
-  int fw = (bw * clampInt(editValue, 0, 100) + 50) / 100;
-  if (fw > 0) {
-    if (fw < bh) fw = bh;
-    ui->fillRoundRect(bx, by, fw, bh, 4, editValue < 30 ? C_ORANGE : C_CYAN);
-  }
-  drawCn(TFT_WIDTH / 2, 90, "旋转调节亮度", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
-  drawHintCenter("短按保存 长按取消", C_HINT, C_BG);
+  drawBar(18, 78, 124, 9, editValue, editValue < 30 ? C_ORANGE : C_CYAN);
+  const uint16_t editBg = backdropColorAt(100);
+  drawCn(20, 91, "0", C_HINT, editBg);
+  drawCn(140, 91, "100", C_HINT, editBg, lgfx::textdatum_t::top_right);
+  drawCn(TFT_WIDTH / 2, 101, "旋转调节亮度", C_DIM, editBg, lgfx::textdatum_t::middle_center);
+  drawHintCenter("短按保存 · 长按取消", C_DIM, C_HEADER);
 }
 
 // 子页面：恢复出厂设置确认框（默认停在“取消”，防止误触）
 static void drawMenuConfirm() {
-  ui->fillScreen(C_BG);
-  drawMenuHeader("恢复出厂设置", "", C_DANGER);
-  drawCn(TFT_WIDTH / 2, 32, "恢复出厂设置?", C_YELLOW, C_BG, lgfx::textdatum_t::middle_center);
-  drawCn(TFT_WIDTH / 2, 54, "所有按键映射与 WiFi 设置", C_TEXT, C_BG, lgfx::textdatum_t::middle_center);
-  drawCn(TFT_WIDTH / 2, 70, "都将被清空并重启", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
+  drawBackdrop();
+  drawMenuHeader("恢复出厂设置", "", C_RED);
+  drawCard(12, 23, 136, 58, C_CARD, blend565(C_DANGER, C_LINE, 120), 6);
+  // 警告三角图标
+  ui->fillTriangle(TFT_WIDTH / 2, 26, TFT_WIDTH / 2 - 8, 40, TFT_WIDTH / 2 + 8, 40, C_ORANGE);
+  ui->fillRect(TFT_WIDTH / 2 - 1, 31, 2, 5, C_CARD);
+  ui->fillRect(TFT_WIDTH / 2 - 1, 37, 2, 2, C_CARD);
+  drawCn(TFT_WIDTH / 2, 49, "恢复出厂设置?", C_YELLOW, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 62, "按键 / WiFi / 屏幕设置", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 74, "都将清空并重启", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
 
-  const int by = 86, bh = 20, bw = 52;
-  const int x0 = 22, x1 = 86;
+  const int by = 91, bh = 20, bw = 58;
+  const int x0 = 17, x1 = 85;
   const bool selYes = (confirmIdx == 0);
 
   if (selYes) {
-    ui->fillRoundRect(x0, by, bw, bh, 5, C_RED);
-    ui->drawRoundRect(x0, by, bw, bh, 5, C_TEXT);
+    ui->fillRoundRect(x0, by, bw, bh, 6, C_RED);
+    ui->drawRoundRect(x0, by, bw, bh, 6, C_TEXT);
   } else {
-    ui->fillRoundRect(x0, by, bw, bh, 5, C_PANEL2);
-    ui->drawRoundRect(x0, by, bw, bh, 5, C_LINE);
+    ui->fillRoundRect(x0, by, bw, bh, 6, C_CARD);
+    ui->drawRoundRect(x0, by, bw, bh, 6, C_LINE);
   }
-  drawCn(x0 + bw / 2, by + bh / 2, "确认", selYes ? C_TEXT : C_DIM, selYes ? C_RED : C_PANEL2, lgfx::textdatum_t::middle_center);
+  drawCn(x0 + bw / 2, by + bh / 2, "确认", selYes ? C_TEXT : C_DIM, selYes ? C_RED : C_CARD, lgfx::textdatum_t::middle_center);
 
   if (!selYes) {
-    ui->fillRoundRect(x1, by, bw, bh, 5, C_NAVY);
-    ui->drawRoundRect(x1, by, bw, bh, 5, C_TEXT);
+    ui->fillRoundRect(x1, by, bw, bh, 6, C_BLUE);
+    ui->drawRoundRect(x1, by, bw, bh, 6, C_TEXT);
   } else {
-    ui->fillRoundRect(x1, by, bw, bh, 5, C_PANEL2);
-    ui->drawRoundRect(x1, by, bw, bh, 5, C_LINE);
+    ui->fillRoundRect(x1, by, bw, bh, 6, C_CARD);
+    ui->drawRoundRect(x1, by, bw, bh, 6, C_LINE);
   }
-  drawCn(x1 + bw / 2, by + bh / 2, "取消", !selYes ? C_TEXT : C_DIM, !selYes ? C_NAVY : C_PANEL2, lgfx::textdatum_t::middle_center);
+  drawCn(x1 + bw / 2, by + bh / 2, "取消", !selYes ? C_TEXT : C_DIM, !selYes ? C_BLUE : C_CARD, lgfx::textdatum_t::middle_center);
 
-  drawHintCenter("旋转选择 短按执行", C_HINT, C_BG);
+  drawHintCenter("旋转选择 · 短按执行", C_DIM, C_HEADER);
 }
 
 // 菜单界面总入口：根据当前 UI 模式绘制对应视图并推屏
@@ -4047,55 +4224,65 @@ void displayInit() {
   disp.present = true;   // 写屏 SPI 无法回读探测，初始化流程完成即视为可用
 }
 
-// 启动画面（静态部分）：标题 / 版本 / 硬件信息 / 进度条轨道
+// 启动画面（v5.2 重设计：渐变背景 + 中心品牌卡片 + 胶囊状态栏 + 渐变进度条）
 void drawSplashFrame() {
   if (!disp.present) return;
-  ui->fillScreen(C_BG);
-  ui->fillRect(0, 0, TFT_WIDTH, 3, C_CYAN);
-  ui->fillRect(0, TFT_HEIGHT - 3, TFT_WIDTH, 3, C_PURPLE);
+  drawBackdrop();
+  // 顶部 / 底部霓虹渐变线
+  for (int x = 0; x < TFT_WIDTH; x += 8) {
+    const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
+    ui->fillRect(x, 0, w, 3, blend565(C_BLUE, C_PURPLE, (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
+    ui->fillRect(x, TFT_HEIGHT - 3, w, 3, blend565(C_PURPLE, C_CYAN, (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
+  }
 
-  ui->setFont(cnFont());
+  // 品牌卡片
+  drawCard(10, 16, 140, 72, C_CARD, blend565(C_BLUE, C_LINE, 120), 8);
+  ui->fillRoundRect(10, 16, 140, 3, 2, blend565(C_BLUE, C_PURPLE, 130));
+  // 顶部小徽标
+  ui->fillRoundRect(62, 23, 36, 12, 6, C_NAVY);
+  ui->drawRoundRect(62, 23, 36, 12, 6, blend565(C_BLUE, C_TEXT, 80));
+  ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString("ESP32-S3 宏键盘", TFT_WIDTH / 2, 30);
+  ui->setTextColor(C_TEXT, C_NAVY);
+  ui->drawString("ESP32-S3", 80, 29);
 
+  drawCn(TFT_WIDTH / 2, 41, "宏键盘 · 三模控制器", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
+
+  // 版本胶囊
+  ui->fillRoundRect(55, 51, 50, 17, 8, C_BLUE);
+  ui->fillRoundRect(57, 52, 46, 3, 2, blend565(C_BLUE, C_TEXT, 110));
   ui->setFont(&lgfx::fonts::Font2);
-  ui->setTextColor(C_CYAN, C_BG);
-  ui->drawString("V" FW_VERSION, TFT_WIDTH / 2, 54);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_TEXT, C_BLUE);
+  ui->drawString("V" FW_VERSION, TFT_WIDTH / 2, 60);
 
   ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString("ST7735S 160X128  LovyanGFX", TFT_WIDTH / 2, 74);
-
-  ui->fillRoundRect(22, 104, 116, 6, 3, C_PANEL2);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_DIM, C_CARD);
+  ui->drawString("ST7735S 160X128  LovyanGFX", TFT_WIDTH / 2, 78);
 }
 
-// 启动画面（动态部分）：进度条 + 中文状态文字 + 百分比
+// 启动画面（动态部分）：状态胶囊 + 渐变进度条 + 百分比
 void displaySplashProgress(int pct, const char* status) {
   if (!disp.present) return;
   pct = clampInt(pct, 0, 100);
 
-  ui->fillRect(8, 84, TFT_WIDTH - 16, 15, C_BG);
+  // 状态胶囊
+  ui->fillRoundRect(14, 93, 132, 17, 8, C_HEADER);
+  ui->drawRoundRect(14, 93, 132, 17, 8, C_LINE);
   char sbuf[48];
-  fitUtf8(sbuf, sizeof(sbuf), status ? status : "", 23, false);
-  ui->setFont(cnFont());
-  ui->setTextDatum(lgfx::textdatum_t::middle_center);
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString(sbuf, TFT_WIDTH / 2, 91);
-
-  ui->fillRoundRect(22, 104, 116, 6, 3, C_PANEL2);
-  int w = (116 * pct + 50) / 100;
-  if (w > 0) {
-    if (w < 6) w = 6;
-    ui->fillRoundRect(22, 104, w, 6, 3, pct >= 100 ? C_GREEN : C_CYAN);
-  }
-
+  fitUtf8(sbuf, sizeof(sbuf), status ? status : "", 14, true);
+  drawCn(22, 101, sbuf, C_TEXT, C_HEADER, lgfx::textdatum_t::middle_left);
   char pb[8];
   snprintf(pb, sizeof(pb), "%d%%", pct);
   ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::top_center);
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString(pb, TFT_WIDTH / 2, 114);
+  ui->setTextDatum(lgfx::textdatum_t::middle_right);
+  ui->setTextColor(pct >= 100 ? C_GREEN : C_CYAN, C_HEADER);
+  ui->drawString(pb, 140, 101);
+
+  // 进度条（圆角底槽 + 填充高光）
+  drawBar(14, 114, 132, 8, pct, pct >= 100 ? C_GREEN : C_CYAN, C_PANEL2);
+  ui->drawRoundRect(14, 114, 132, 8, 4, C_LINE);
   uiPush();
 }
 
@@ -4198,7 +4385,7 @@ void displayTick(uint32_t now) {
   if (disp.page == DPAGE_PC) interval = 500;       // 电脑页：数据更新时由 dirty 立即重绘
   else if (disp.page == DPAGE_WEATHER) interval = 1000;
   else if (disp.page == DPAGE_NET) interval = 500;
-  else if (disp.page == DPAGE_GAME) interval = 40;  // v5.1：游戏仪表 / 等待动画约 25 fps
+  else if (disp.page == DPAGE_GAME) interval = 33;  // v5.2：游戏仪表 / 等待动画约 30 fps
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
