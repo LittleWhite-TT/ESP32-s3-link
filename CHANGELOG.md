@@ -338,3 +338,53 @@
 - 自定义 GIF 帧只在内存中，重启后回到“黑客代码雨 01”内置动画；离线保存多套动画仍未实现。
 - TFT 写时钟 40MHz 对少数超长杜邦线 / 劣质模块可能出现花屏，可在固件开头把 `TFT_SPI_WRITE_HZ` 改回 `27000000`。
 - 模式切换若在 `STATUS?` 中看到 `pin9` 始终为 `1`（手柄档位不拉低），说明是开关 / 接线 / GPIO9 硬件问题而非固件误判，请检查模式开关公共端是否接 GND、GPIO9 是否接对。
+
+---
+
+## v5.3.0 — 2026-12-19（欧卡2 + CS2 游戏中心 + 5 个内置动画 + 动画图片色彩修复 + 文件限制）
+
+> 固件、配置工具与 `pc-agent.py` 版本号一起升到 v5.3.0；`FW_PROTOCOL` 升到 6（新增 `ANIM preset=`、`DISP ...;game=`，`INFO?`/`DISP?` 追加多游戏与内置动画字段）。`CONFIG_VERSION` 仍为 5；新增 NVS 键 `animPreset`、`gameSel`。
+
+### 新增
+
+- **游戏中心（第 6 页，手柄模式）**：在原有 DiRT Rally 2.0 基础上新增 **欧卡2（Euro Truck Simulator 2）** 与 **CS2（Counter-Strike 2）**。
+  - 手柄模式下自动进入游戏页；**页内双击编码器**在 `DiRT Rally 2.0 → 欧卡2 → CS2` 之间切换当前游戏（写入 NVS `gameSel` 并上报 `GAME:SEL=n`）；
+  - **页内长按编码器**退出游戏页，自动回到最近一次普通页（`lastNormalPage`，上报 `DISP:PAGE=n`），不会打开系统菜单；
+  - 普通页上的双击切页 / 长按菜单 / 单击配置动作保持不变。
+  - 欧卡2 仪表：车速大字 + 档位胶囊 + 定速 `CC`、RPM 圆角条、油量百分比与进度条、限速、定速、导航剩余距离/时间、疲劳休息倒计时；等待界面为夜间高速 + 厢式货车尾部双闪动画。
+  - CS2 面板：CT/T 比分与回合计时（炸弹安放 / 拆弹时闪红并显示炸弹倒计时）、大号生命 + 护甲、当前武器 + 弹夹/备弹、击杀/死亡/助攻/金钱、拆弹器与 C4 状态；等待界面为雷达扫描 + 准星动画。
+  - 设备新增 WiFi UDP 端口 `20779` 接收 `pc-agent.py` 转发的小端紧凑遥测包（magic `MP`，type 1=ETS2 48 字节 / type 2=CS2 36 字节，带 active 心跳），仅在 WiFi 已连接时监听。
+- **`pc-agent.py` v5.3.0 后台游戏遥测桥（默认开启，`--no-game-bridge` 关闭）**：
+  - ETS2：读取游戏目录 `ets2-telemetry-server.dll` 创建的共享内存 `Local\Ets2TelemetryServer`（检测 `eurotrucks2.exe` 进程），每 0.1s 通过 UDP 20779 发送车速 / 档位 / RPM / 油量 / 导航 / 定速 / 休息时间；`pc-agent.py` 通过串口 `WIFI?` 自动获取设备当前 IP，也支持 `--game-udp-ip` / 环境变量 `MACROPAD_IP`。
+  - CS2：内置本机 HTTP GSI 服务（默认 `127.0.0.1:3052`），自动向所有 Steam 库中的 `Counter-Strike Global Offensive/game/csgo/cfg/` 写入 `gamestate_integration_macropad.cfg`（token `MACROPAD_GSI`）；解析 `map/round/phase_countdowns/bomb/player.state/player.weapons/player.match_stats` 后 3Hz 发送；超过 8 秒无 GSI 自动标记为未连接。
+  - 游戏遥测桥是独立守护线程，即使串口被配置工具占用 / `--yield-port` 正在等待也能继续通过 WiFi 发送；不占用 HID；串口连接后自动刷新设备 IP。
+  - 图片限制同步到 `--gif` 与在线工具：静态图片 ≤ 1MB、≤ 1000×1000 像素面积；GIF ≤ 4MB、≤ 1000×1000、最多 160 帧。
+- **内置动画扩展为 5 个**（`ANIM preset=0..4|next|prev`，系统菜单新增“内置动画”循环切换，配置工具新增内置动画选择 + “应用内置动画”按钮；自定义帧仍优先，选择内置动画会清除自定义帧）：
+  - `0` 黑客代码雨 01（原有）；
+  - `1` **代码编译 02**：终端逐行打字滚动编译日志（`gcc -O2 -Wall`、`warn` 黄色警告、`[ OK ] build finished` 绿色）、进度条与百分比、成功后闪烁“编译成功”；
+  - `2` 霓虹波形 03：示波器网格 + 双频正弦波 + 扫描光带；
+  - `3` 星际穿越 04：74 颗星从中心加速飞行 + 拖尾光线 + 星云带；
+  - `4` 霓虹弹球 05：6 颗彩色霓虹球带残影弹跳。
+- **配置工具 v5.3.0**：内置动画选择器；静态图片只推 1 帧并保持显示（按钮变“显示图片到动画页”，不再循环推流）；文件解析前校验大小 / 尺寸 / 帧数并给出明确拒绝提示；`DISP?` 状态显示当前游戏、各游戏遥测状态、内置动画名；编码器 / 游戏中心说明更新。
+- **协议升级为 `FW_PROTOCOL 6`**：`INFO?` 增加 `caps: game-hub / game-ets2 / game-cs2 / anim-presets`、`games[]`、`animPresets[]`；`DISP?` 增加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`；`DISP ...;game=dirt|ets2|cs2|next|0..2`；新增 `ANIM preset=<0..4|next|prev>`。
+
+### 修复
+
+- **自定义图片 / GIF 颜色错乱（v5.2 回归）**：`displayPushAnimFrame()` 原先使用 `tft.setSwapBytes(true)`，而电脑端发送的已经是 ST7735S 需要的大端 RGB565 字节流，`setSwapBytes(true)` 再次交换高低字节导致整张图片偏色 / 花屏。v5.3 改为 `setSwapBytes(false)` 原样推送；静态图片 1:1（160×128 时不再重采样）正确显示。
+- 静态图片不再按 GIF 方式循环推帧；只发送 1 帧后自动结束二进制流并保持显示。
+- 修复 v5.2 在线工具中大图片 / 大 GIF 无大小限制可能导致浏览器卡顿或设备内存风险的问题：静态图片 > 1MB、任意图片尺寸 > 1000×1000（总面积 > 1,000,000）、GIF > 4MB 或超过 160 帧直接拒绝解析。
+- `pc-agent.py --yield-port` 的 `WIFI?` IP 刷新与游戏桥线程异常均做兜底，避免配置工具释放串口的瞬间退出；`--log-file` 仍记录未捕获异常堆栈。
+
+### 变更
+
+- 固件 `FW_VERSION "5.3.0"`、`FW_BUILD "2026-12-19"`、`FW_PROTOCOL 6`；编译体积约 1,391,435 字节（44%）+ 93,108 字节全局变量（28%）（Huge APP 3MB 分区）。
+- `pc-agent.py` / `config-tool.html` 版本号升到 v5.3.0；`pc-agent.py --version` 显示 `pc-agent.py 5.3.0`；演示模式 `5.3.0-demo`（`protocol 6`）。
+- 文档（README、`docs/usage.zh-CN.md`、`docs/wiring.zh-CN.md`、`docs/VERSIONS.md`）更新到 v5.3.0。
+
+### 已知限制
+
+- ETS2 遥测依赖游戏目录已安装的 SCS 遥测插件（本机已有 `ets2-telemetry-server.dll` / `SHETS2Telemetry_x64.dll`）；若插件未安装或被游戏更新覆盖，需要重新安装对应 DLL；游戏内必须进入驾驶（或至少载入存档）后共享内存 `timeAbsolute` 才非 0。
+- CS2 GSI 需要重启游戏后读取 `gamestate_integration_macropad.cfg`；CS2 主菜单 / 未进入对局时 player 状态缺失，设备显示等待动画；比分取 `map.team_ct/team_t.score`，不同模式可能不提供比分则显示 0。
+- ETS2 / CS2 遥测走设备 WiFi UDP 20779；设备 WiFi 未连接时只能显示等待界面。设备 IP 变化后凭 `pc-agent.py` 串口自动刷新或 `--game-udp-ip` 指定。
+- 内置动画预设与游戏选择保存在 NVS；自定义图片帧仍只保存在内存，重启回到所选内置动画。
+- 设备端未实现 HTTP 服务器（按要求），所有 PC 侧数据均由 `pc-agent.py` 或游戏 UDP 主动推送。

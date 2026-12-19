@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.2.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.3.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -762,12 +762,14 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </label>
       <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
       <div class="note">
-        编码器中间按键（v5.1.0）：<b>双击</b>切换下一个显示页面；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）；
+        编码器中间按键：<b>双击</b>切换下一个显示页面；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）；
         <b>短按</b>执行原配置动作（会延后约 0.3 秒等待双击判定）。
         菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消；可切换显示页面、自动轮播、背光亮度、WiFi 开关、
-        在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置。菜单打开时编码器只操作菜单、不自动轮播。
-        <b>游戏模式（第 6 页）</b>只在手柄（GAMEPAD）模式下可用，切入手柄模式时屏幕自动显示该页，其他模式下不会出现 / 无法切换。
-        电脑状态 / GIF 动画由电脑运行 <code>pc-tool/pc-agent.py</code> 经 USB 串口推送；天气可由设备端 WiFi 直接在线获取，也可由电脑推送。
+        在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、内置动画（5 个预设）、清除自定义动画、恢复出厂设置。菜单打开时编码器只操作菜单、不自动轮播。
+        <b>游戏模式（第 6 页，v5.3 游戏中心）</b>只在手柄（GAMEPAD）模式下可用，切入手柄模式时自动显示：
+        页内<b>双击编码器</b>在 DiRT Rally 2.0 → 欧卡2 (ETS2) → CS2 之间切换游戏；页内<b>长按编码器</b>退出游戏页并回到最近一次普通页。
+        欧卡2 / CS2 遥测由电脑运行 <code>pc-tool/pc-agent.py</code> 自动桥接（ETS2 共享内存 + CS2 GSI → UDP 20779）；
+        电脑状态 / GIF 动画经 USB 串口推送；天气可由设备端 WiFi 直接在线获取，也可由电脑推送。
       </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
@@ -776,7 +778,22 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
     <div class="card" id="gifCard">
       <div class="card-head">
-        <h2>动画页 · 本地 GIF / 图片推流（v5.2）</h2>
+        <h2>动画页 · 内置动画 / 本地 GIF / 图片推流（v5.3）</h2>
+      </div>
+      <div class="row" id="animPresetRow">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="animPresetSel">内置动画（没有自定义帧时循环播放，v5.3 共 5 个）</label>
+          <select id="animPresetSel">
+            <option value="0">黑客代码雨 01</option>
+            <option value="1">代码编译 02</option>
+            <option value="2">霓虹波形 03</option>
+            <option value="3">星际穿越 04</option>
+            <option value="4">霓虹弹球 05</option>
+          </select>
+        </div>
+        <div class="grow" style="min-width:110px;max-width:170px;display:flex;align-items:flex-end">
+          <button class="btn-ghost" id="btnAnimPreset" style="width:100%">应用内置动画</button>
+        </div>
       </div>
       <div class="row">
         <div class="grow" style="min-width:220px">
@@ -784,19 +801,20 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp">
         </div>
         <div class="grow" style="min-width:110px;max-width:150px">
-          <label class="field" for="gifFps">推流帧率（1–15）</label>
+          <label class="field" for="gifFps">GIF 推流帧率（1–15）</label>
           <input type="number" id="gifFps" min="1" max="15" step="1" value="10" style="width:100%">
         </div>
       </div>
-      <div class="note" id="gifStatus">尚未选择文件。选择文件后由浏览器解析并缩放居中到 160×128（黑边填充），通过现有 ANIMSTREAM 协议发送到设备动画页，无需运行 pc-agent.py。</div>
+      <div class="note" id="gifStatus">尚未选择文件。单张静态图片只发送 1 帧并一直显示（不再循环推流）；GIF 循环播放。选择文件后由浏览器解析并等比缩放居中到 160×128（黑边填充），通过 ANIMSTREAM 协议发送到设备动画页。</div>
       <div class="btnrow">
-        <button class="btn-primary" id="btnGifStart" disabled>开始推流到动画页</button>
+        <button class="btn-primary" id="btnGifStart" disabled>显示图片 / 推流到动画页</button>
         <button class="btn-ghost" id="btnGifStop" disabled>停止推流</button>
       </div>
       <div class="note">
+        <b>文件限制（v5.3 防卡死）：</b>静态图片最大 <b>1 MB</b>、最大 <b>1000×1000 像素</b>（总面积 ≤ 1,000,000）；GIF 最大 4 MB、1000×1000 像素、最多 160 帧，超过会直接提示并拒绝解析。
         推流期间串口由本页占用：配置工具的其他轮询 / 命令会暂停，设备只接收二进制动画帧；点“停止推流”或“断开设备”即结束并保持最后一帧。
         若启用了共享串口开机自启的 <code>pc-agent.py</code>，无需停止脚本（它会自动等待）；推流期间请保持本标签页在前台。
-        自定义动画只保存在设备内存，重启后回到内置动画；可在设备系统菜单“清除自定义动画”恢复。
+        自定义动画只保存在设备内存，重启后回到所选内置动画；可在设备系统菜单“内置动画 / 清除自定义动画”切换或恢复。
       </div>
     </div>
 
@@ -1023,8 +1041,12 @@ const state = {
     present: false, page: 0, pageName: 'status', auto: false, bright: 80,
     width: 160, height: 128, pages: 6, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
-    game: false, wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
+    game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
+    animPreset: 0, animName: '黑客代码雨 01',
+    wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
   },
+  animPresets: [],
+  games: [],
   // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
   wifi: {
     enabled: true, configured: false, state: 'off', ssid: '', ip: '', rssi: 0,
@@ -1064,9 +1086,17 @@ const serial = {
 // 不访问 Web Serial，用来预览界面 / 给 GitHub Pages 访客看。
 const demo = { active: false, lock: false, startedAt: 0, changes: 0, pc: null, weather: null };
 
-// v5.2：动画页本地 GIF / 图片推流（浏览器内解码成 160x128 RGB565 帧，走现有 ANIMSTREAM 二进制协议）
+// v5.2/v5.3：动画页本地 GIF / 图片推流（浏览器内解码成 160x128 RGB565 帧，走现有 ANIMSTREAM 二进制协议）
 const GIF_MAX_FRAMES = 160;
+const IMG_MAX_STATIC_BYTES = 1024 * 1024;     // 静态图片最大 1 MB
+const GIF_MAX_FILE_BYTES = 4 * 1024 * 1024;   // GIF 最大 4 MB
+const IMG_MAX_DIM = 1000;                     // 单边最大 1000px
+const IMG_MAX_AREA = 1000 * 1000;             // 像素面积最大 1,000,000
 const ANIM_END_BYTES = new Uint8Array([0xA5, 0x5A, 0x00]);
+const ANIM_PRESET_FALLBACK = [
+  { id: 0, name: '黑客代码雨 01' }, { id: 1, name: '代码编译 02' }, { id: 2, name: '霓虹波形 03' },
+  { id: 3, name: '星际穿越 04' }, { id: 4, name: '霓虹弹球 05' }
+];
 const gif = {
   playing: false, decoding: false, decoded: null, fileName: '', loopPromise: null,
   runId: 0, framesSent: 0
@@ -1076,9 +1106,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.2.0';
+const TOOL_VERSION = '5.3.0';
 const UI_VERSIONS = [
-  { id: 'v5.2.0', label: 'v5.2.0 · 最新固件（WiFi + 游戏模式 + 代码雨 + 中文菜单）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.3.0', label: 'v5.3.0 · 最新固件（欧卡2 + CS2 游戏中心 + 5 个内置动画 + 中文菜单）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1580,6 +1610,16 @@ function handleLine(line) {
     }
     return;
   }
+  // v5.3：游戏页双击编码器切换游戏时固件上报 GAME:SEL=n（0=DiRT 1=欧卡2 2=CS2）
+  if (line.startsWith('GAME:SEL=')) {
+    const n = Number(line.slice(9));
+    if (Number.isFinite(n) && n >= 0 && n <= 2) {
+      state.display.gameSel = n;
+      state.display.gameName = ['dirt', 'ets2', 'cs2'][n] || 'dirt';
+      renderDisplay();
+    }
+    return;
+  }
   // BRIGHTNESS: / WHEEL: 为历史事件，忽略
 }
 
@@ -1723,8 +1763,15 @@ function demoSeed() {
     present: true, page: 0, pageName: 'status', auto: false, bright: 80,
     width: 160, height: 128, pages: 6, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
-    game: false, wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
+    game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
+    animPreset: 0, animName: '黑客代码雨 01',
+    wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
   };
+  state.animPresets = ANIM_PRESET_FALLBACK.map(x => ({ id: x.id, name: x.name }));
+  state.games = [
+    { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
+    { id: 2, key: 'cs2', name: 'CS2' }
+  ];
   state.wifi = {
     enabled: true, configured: true, state: 'connected', ssid: 'MacroPad-Demo', pass: 'demo1234',
     ip: '192.168.1.23', rssi: -52, city: '北京', lat: '', lon: '', wx: true, wxInterval: 15,
@@ -1750,13 +1797,19 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.2.0-demo', build: 'demo', protocol: 5,
+      version: '5.3.0-demo', build: 'demo', protocol: 6,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 6 },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
-             'screen-menu', 'utf8', 'game-mode', 'enc-dblclick'],
+             'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
+             'game-hub', 'game-ets2', 'game-cs2', 'anim-presets'],
+      games: [
+        { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
+        { id: 2, key: 'cs2', name: 'CS2' }
+      ],
+      animPresets: ANIM_PRESET_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       encActions: 10
     };
   }
@@ -1764,7 +1817,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.2.0-demo',
+      version: '5.3.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -1809,6 +1862,9 @@ async function demoCommand(cmd) {
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
       stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0,
       game: !!d.game,
+      gameSel: d.gameSel | 0, gameName: d.gameName || 'dirt',
+      gameDirt: !!d.gameDirt, gameEts2: !!d.gameEts2, gameCs2: !!d.gameCs2,
+      animPreset: d.animPreset | 0, animName: d.animName || '黑客代码雨 01',
       wifi: (state.wifi || {}).state || 'off', wx: !!(state.wifi && state.wifi.wx),
       menu: false, tz: (state.wifi || {}).tz || 'CST-8',
       time: (state.wifi && state.wifi.timeSynced) ? (state.wifi.time || '') : ''
@@ -1992,6 +2048,34 @@ async function demoCommand(cmd) {
       if (!Number.isInteger(v) || v < 0 || v > 100) throw new Error('bad bright');
       d.bright = v;
     }
+    if (k.game !== undefined) {
+      const gv = String(k.game).trim().toLowerCase();
+      const namedGame = { dirt: 0, dirt2: 0, rally: 0, ets2: 1, truck: 1, cs2: 2, csgo: 2 };
+      let ng = namedGame[gv];
+      if (gv === 'next') ng = ((d.gameSel | 0) + 1) % 3;
+      else if (gv === 'prev') ng = ((d.gameSel | 0) + 2) % 3;
+      else if (ng === undefined) ng = Number(gv);
+      if (!Number.isInteger(ng) || ng < 0 || ng > 2) throw new Error('bad game');
+      d.gameSel = ng;
+      d.gameName = ['dirt', 'ets2', 'cs2'][ng];
+    }
+    return 'OK';
+  }
+  if (cmd.startsWith('ANIM ')) {
+    const k = kvParse(cmd.slice(5));
+    const pv = String(k.preset !== undefined ? k.preset : (k.builtin !== undefined ? k.builtin : '')).trim().toLowerCase();
+    if (!pv) throw new Error('missing preset');
+    let n;
+    if (pv === 'next') n = ((state.display.animPreset | 0) + 1) % ANIM_PRESET_FALLBACK.length;
+    else if (pv === 'prev') n = ((state.display.animPreset | 0) + ANIM_PRESET_FALLBACK.length - 1) % ANIM_PRESET_FALLBACK.length;
+    else n = Number(pv);
+    if (!Number.isInteger(n) || n < 0 || n >= ANIM_PRESET_FALLBACK.length) throw new Error('bad preset');
+    const names = (state.animPresets && state.animPresets.length ? state.animPresets : ANIM_PRESET_FALLBACK);
+    state.display.animPreset = n;
+    state.display.animName = (names[n] && names[n].name) || ANIM_PRESET_FALLBACK[n].name;
+    state.display.anim = false;
+    state.display.frames = 0;
+    state.display.dropped = 0;
     return 'OK';
   }
   if (cmd.startsWith('PC ')) {
@@ -2154,8 +2238,9 @@ async function demoConnect() {
 
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
-                'screen-menu', 'utf8', 'game-mode', 'enc-dblclick'];
-  state.version = '5.2.0-demo';
+                'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
+                'game-hub', 'game-ets2', 'game-cs2', 'anim-presets'];
+  state.version = '5.3.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -2709,7 +2794,9 @@ function renderDisplay() {
       gameOpt.disabled = (state.caps.length > 0 && !state.caps.includes('game-mode'));
       gameOpt.textContent = gameOpt.disabled
         ? '5 · 游戏模式（需 v5.1.0+ 固件）'
-        : '5 · 游戏模式（仅手柄模式 DiRT Rally 2.0 仪表）';
+        : (state.caps.includes('game-hub')
+          ? '5 · 游戏模式（手柄模式：DiRT / 欧卡2 / CS2，双击换游戏 / 长按退出）'
+          : '5 · 游戏模式（仅手柄模式 DiRT Rally 2.0 仪表）');
     }
   }
   const br = $('dispBright');
@@ -2735,9 +2822,21 @@ function renderDisplay() {
       '电脑状态：' + (d.pc ? '已收到' : '未收到'),
       '天气：' + (d.weather ? '已收到' : '未收到'),
       '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置动画）'),
+      '内置动画：' + (d.animName || (ANIM_PRESET_FALLBACK[d.animPreset | 0] || ANIM_PRESET_FALLBACK[0]).name) +
+        (state.caps.includes('anim-presets') ? '（# ' + ((d.animPreset | 0) + 1) + '/5）' : ''),
       '已收动画帧：' + (d.frames || 0)
     ];
-    if (d.game !== undefined) parts.push('游戏遥测：' + (d.game ? '已收到（DiRT Rally 2.0 仪表）' : '未收到（等待游戏启动动画）'));
+    if (d.game !== undefined) {
+      const gnames = { dirt: 'DiRT 2.0', ets2: '欧卡2', cs2: 'CS2' };
+      const gk = d.gameName || 'dirt';
+      const stale = (gk === 'ets2' && d.gameEts2 !== undefined) ? d.gameEts2
+        : (gk === 'cs2' && d.gameCs2 !== undefined) ? d.gameCs2 : d.game;
+      if (state.caps.includes('game-hub')) {
+        parts.push('当前游戏：' + (gnames[gk] || 'DiRT 2.0') + '（' + (stale ? '遥测已收到' : '等待遥测数据') + '）');
+      } else {
+        parts.push('游戏遥测：' + (d.game ? '已收到（DiRT Rally 2.0 仪表）' : '未收到（等待游戏启动动画）'));
+      }
+    }
     if (d.wifi !== undefined) parts.push('WiFi：' + (WIFI_STATE_LABEL[d.wifi] || d.wifi));
     if (d.wx !== undefined) parts.push('在线天气：' + (d.wx ? '开启' : '关闭'));
     if (d.menu) parts.push('屏幕系统菜单已打开');
@@ -2773,6 +2872,13 @@ async function refreshDisplay() {
         frames: Number(r.frames) || 0,
         dropped: Number(r.dropped) || 0,
         game: !!r.game,
+        gameSel: Number.isFinite(Number(r.gameSel)) ? Number(r.gameSel) : (state.display.gameSel | 0),
+        gameName: r.gameName || state.display.gameName || 'dirt',
+        gameDirt: r.gameDirt !== undefined ? !!r.gameDirt : !!state.display.gameDirt,
+        gameEts2: r.gameEts2 !== undefined ? !!r.gameEts2 : !!state.display.gameEts2,
+        gameCs2: r.gameCs2 !== undefined ? !!r.gameCs2 : !!state.display.gameCs2,
+        animPreset: Number.isFinite(Number(r.animPreset)) ? Number(r.animPreset) : (state.display.animPreset | 0),
+        animName: r.animName || state.display.animName || '黑客代码雨 01',
         wifi: r.wifi || state.display.wifi || 'off',
         wx: r.wx !== undefined ? !!r.wx : state.display.wx,
         menu: !!r.menu,
@@ -2781,6 +2887,7 @@ async function refreshDisplay() {
       });
     }
     renderDisplay();
+    renderGifCard();
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
 }
 
@@ -2820,6 +2927,35 @@ function setGifStatus(msg) {
   if (el) el.textContent = msg;
 }
 
+function animPresetList() {
+  return (Array.isArray(state.animPresets) && state.animPresets.length)
+    ? state.animPresets : ANIM_PRESET_FALLBACK;
+}
+
+function renderAnimPresetSelect() {
+  const row = $('animPresetRow'), sel = $('animPresetSel'), btn = $('btnAnimPreset');
+  const supported = !(state.caps.length > 0 && !state.caps.includes('anim-presets'));
+  if (row) row.hidden = !supported;
+  if (btn) btn.disabled = !supported || (!serial.port && !demo.active) || gif.playing || gif.decoding;
+  if (!sel) return;
+  const list = animPresetList();
+  const sig = list.map(x => x.id + ':' + x.name).join('|');
+  if (sel.dataset.sig !== sig) {
+    sel.innerHTML = '';
+    list.forEach(x => {
+      const o = document.createElement('option');
+      o.value = String(x.id);
+      o.textContent = x.name + (Number(x.id) === 0 ? '（默认）' : '');
+      sel.appendChild(o);
+    });
+    sel.dataset.sig = sig;
+  }
+  if (document.activeElement !== sel || !sel.options.length) {
+    const want = String((state.display && state.display.animPreset) | 0);
+    sel.value = [...sel.options].some(o => o.value === want) ? want : '0';
+  }
+}
+
 function renderGifCard() {
   const card = $('gifCard');
   if (!card) return;
@@ -2828,24 +2964,37 @@ function renderGifCard() {
   card.hidden = oldFw;
   const connected = !!(serial.port || demo.active);
   const fileIn = $('gifFile'), fpsIn = $('gifFps'), startBtn = $('btnGifStart'), stopBtn = $('btnGifStop');
+  const single = !!(gif.decoded && gif.decoded.single);
   if (fileIn) fileIn.disabled = gif.playing || gif.decoding;
-  if (fpsIn) fpsIn.disabled = gif.playing;
-  if (startBtn) startBtn.disabled = gif.playing || gif.decoding || !gif.decoded || !connected;
+  if (fpsIn) fpsIn.disabled = gif.playing || single;
+  if (startBtn) {
+    startBtn.disabled = gif.playing || gif.decoding || !gif.decoded || !connected;
+    startBtn.textContent = single ? '显示图片到动画页' : '开始推流到动画页';
+  }
   if (stopBtn) stopBtn.disabled = !gif.playing;
+  renderAnimPresetSelect();
 }
 
 async function decodeGifFile(file) {
+  const size = Number(file && file.size) || 0;
+  if (size > GIF_MAX_FILE_BYTES) {
+    throw new Error('文件过大（' + (size / 1048576).toFixed(2) + ' MB），最大允许 4 MB');
+  }
+  let type = (file && file.type) || '';
+  const fname = String((file && file.name) || '').toLowerCase();
+  if (!type) {
+    type = fname.endsWith('.gif') ? 'image/gif' : fname.endsWith('.png') ? 'image/png'
+      : (fname.endsWith('.jpg') || fname.endsWith('.jpeg')) ? 'image/jpeg'
+      : fname.endsWith('.webp') ? 'image/webp' : 'image/gif';
+  }
+  const isGifType = /gif/i.test(type) || fname.endsWith('.gif');
+  if (!isGifType && size > IMG_MAX_STATIC_BYTES) {
+    throw new Error('静态图片过大（' + (size / 1048576).toFixed(2) + ' MB），最大允许 1 MB');
+  }
   if (typeof ImageDecoder === 'undefined') {
     throw new Error('当前浏览器不支持 WebCodecs ImageDecoder，请使用新版 Chrome / Edge（https 或 localhost 下）');
   }
   const buf = await file.arrayBuffer();
-  let type = file.type || '';
-  if (!type) {
-    const n = (file.name || '').toLowerCase();
-    type = n.endsWith('.gif') ? 'image/gif' : n.endsWith('.png') ? 'image/png'
-      : (n.endsWith('.jpg') || n.endsWith('.jpeg')) ? 'image/jpeg'
-      : n.endsWith('.webp') ? 'image/webp' : 'image/gif';
-  }
   let decoder;
   try {
     decoder = new ImageDecoder({ data: buf, type });
@@ -2857,6 +3006,10 @@ async function decodeGifFile(file) {
     const track = decoder.tracks.selectedTrack;
     const total = Math.max(1, track && track.frameCount ? track.frameCount : 1);
     const count = Math.min(total, GIF_MAX_FRAMES);
+    const single = total <= 1;
+    if (single && size > IMG_MAX_STATIC_BYTES) {
+      throw new Error('静态图片过大（' + (size / 1048576).toFixed(2) + ' MB），最大允许 1 MB');
+    }
     const canvas = document.createElement('canvas');
     canvas.width = 160; canvas.height = 128;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -2872,12 +3025,17 @@ async function decodeGifFile(file) {
       const image = decoded.image;
       const iw = image.displayWidth || image.codedWidth || 1;
       const ih = image.displayHeight || image.codedHeight || 1;
+      if (iw > IMG_MAX_DIM || ih > IMG_MAX_DIM || iw * ih > IMG_MAX_AREA) {
+        try { image.close(); } catch (e) {}
+        throw new Error('图片尺寸过大（' + iw + '×' + ih + '），最大 1000×1000 像素（总面积 ≤ 1,000,000）');
+      }
       const scale = Math.min(160 / iw, 128 / ih);
       const dw = Math.max(1, Math.min(160, Math.round(iw * scale)));
       const dh = Math.max(1, Math.min(128, Math.round(ih * scale)));
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, 160, 128);
       ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(image, Math.round((160 - dw) / 2), Math.round((128 - dh) / 2), dw, dh);
       try { image.close(); } catch (e) {}
       const data = ctx.getImageData(0, 0, 160, 128).data;
@@ -2892,7 +3050,7 @@ async function decodeGifFile(file) {
       frames.push(packet);
     }
     if (!frames.length) throw new Error('文件里没有可用帧');
-    return { frames, total, truncated: total > count };
+    return { frames, total, truncated: total > count, single: single && frames.length === 1 };
   } finally {
     try { decoder.close(); } catch (e) {}
   }
@@ -2909,9 +3067,14 @@ async function onGifFileChange(e) {
   try {
     const res = await decodeGifFile(f);
     gif.decoded = res;
-    const extra = res.truncated ? ('（原 ' + res.total + ' 帧，仅取前 ' + res.frames.length + ' 帧）') : '';
-    setGifStatus('已解析 ' + gif.fileName + '：' + res.frames.length + ' 帧' + extra + ' · 160×128 RGB565 · 点击“开始推流到动画页”');
-    toast('已解析 ' + res.frames.length + ' 帧，可开始推流');
+    if (res.single) {
+      setGifStatus('已解析静态图片 ' + gif.fileName + '：160×128 RGB565 · 点击“显示图片到动画页”（只发送 1 帧并保持显示，不再循环推流）');
+      toast('已解析静态图片，可显示到动画页');
+    } else {
+      const extra = res.truncated ? ('（原 ' + res.total + ' 帧，仅取前 ' + res.frames.length + ' 帧）') : '';
+      setGifStatus('已解析 ' + gif.fileName + '：' + res.frames.length + ' 帧' + extra + ' · 160×128 RGB565 · 点击“开始推流到动画页”');
+      toast('已解析 ' + res.frames.length + ' 帧，可开始推流');
+    }
   } catch (err) {
     gif.decoded = null;
     const msg = err && err.message ? err.message : String(err);
@@ -2941,8 +3104,16 @@ async function startGifStream() {
   const fps = Math.max(1, Math.min(15, Math.round(Number($('gifFps').value) || 10)));
   $('gifFps').value = String(fps);
   const frames = gif.decoded.frames;
+  const single = !!gif.decoded.single || frames.length === 1;
 
   if (demo.active) {
+    if (single) {
+      gif.framesSent = 1;
+      setGifStatus('演示模式：静态图片已显示（模拟，仅发送 1 帧并保持显示）');
+      toast('演示模式：静态图片已显示（模拟）');
+      renderGifCard();
+      return;
+    }
     gif.playing = true;
     gif.framesSent = 0;
     const runId = (gif.runId = (gif.runId || 0) + 1);
@@ -2975,6 +3146,36 @@ async function startGifStream() {
   gif.framesSent = 0;
   const runId = (gif.runId = (gif.runId || 0) + 1);
   renderGifCard();
+
+  if (single) {
+    // v5.3：单张静态图片只发送 1 帧，然后结束二进制流；设备保持显示这张图，不再循环重复推帧
+    const writer = serial.writer;
+    let errText = '';
+    try {
+      await writer.write(frames[0]);
+      gif.framesSent = 1;
+      const okp = waitDeviceOk(2500);
+      await writer.write(ANIM_END_BYTES);
+      await okp;
+    } catch (e) {
+      errText = e && e.message ? e.message : String(e);
+    } finally {
+      gif.playing = false;
+      gif.loopPromise = null;
+      gif.runId++;
+      renderGifCard();
+    }
+    if (!errText) {
+      setGifStatus('静态图片已显示到动画页：' + gif.fileName + '（直接显示并保持，不再循环推流；设备重启后恢复所选内置动画）');
+      toast('图片已显示到动画页');
+      if (serial.port) { try { await refreshDisplay(); } catch (e) {} }
+    } else {
+      setGifStatus('显示图片失败：' + errText);
+      toast('显示图片失败：' + errText, true);
+    }
+    return;
+  }
+
   gif.loopPromise = (async () => {
     const writer = serial.writer;
     const frameMs = 1000 / fps;
@@ -3001,6 +3202,27 @@ async function startGifStream() {
       }
     }
   })();
+}
+
+async function applyAnimPreset() {
+  if (gif.playing || gif.decoding) return;
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('anim-presets')) {
+    toast('内置动画切换需要 v5.3.0 及以上固件', true);
+    return;
+  }
+  const sel = $('animPresetSel');
+  const val = Number(sel && sel.value);
+  if (!Number.isInteger(val) || val < 0) { toast('请选择内置动画', true); return; }
+  if (await runCmd('ANIM preset=' + val, '内置动画已切换')) {
+    state.display.animPreset = val;
+    state.display.anim = false;
+    state.display.frames = 0;
+    const list = animPresetList();
+    state.display.animName = (list.find(x => Number(x.id) === val) || ANIM_PRESET_FALLBACK[val] || ANIM_PRESET_FALLBACK[0]).name;
+    renderDisplay();
+    renderGifCard();
+  }
 }
 
 async function stopGifStream(silent) {
@@ -3430,6 +3652,8 @@ async function refreshAll() {
     const info = await send('INFO?');
     state.version = info.version || '';
     state.caps = Array.isArray(info.caps) ? info.caps : [];
+    state.animPresets = Array.isArray(info.animPresets) ? info.animPresets : [];
+    state.games = Array.isArray(info.games) ? info.games : [];
     $('fwVersion').textContent = demo.active
       ? ' · 演示模式（不连接设备）'
       : (state.version ? (' · 固件 v' + state.version) : '');
@@ -4345,10 +4569,11 @@ function init() {
     if (state.caps.includes('display')) toast('已刷新屏幕状态');
   };
   $('btnApplyDisplay').onclick = applyDisplay;
-  // v5.2 动画页 GIF / 图片推流
+  // v5.2/v5.3 动画页：内置动画切换 + 本地 GIF / 图片推流
   $('gifFile').onchange = onGifFileChange;
   $('btnGifStart').onclick = startGifStream;
   $('btnGifStop').onclick = () => stopGifStream(false);
+  if ($('btnAnimPreset')) $('btnAnimPreset').onclick = applyAnimPreset;
   $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
 
   // ---------- v5.0.0 WiFi 与在线数据 ----------

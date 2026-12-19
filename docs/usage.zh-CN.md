@@ -1,10 +1,12 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.2.0）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.3.0）
 
-本目录是“增高架按键项目”的最新版本（**v5.2.0**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
-在 v5.0.0（设备端 WiFi 在线数据 / NTP、中文界面、第 5 页网络信息、约 5 秒开机动画、系统菜单）与
-v5.1.0（编码器双击切页、仅手柄模式可用的第 6 页 DiRT Rally 2.0 游戏仪表、`pc-agent.py --yield-port` 共享串口与开机自启）基础上，
-v5.2.0 新增**深色霓虹卡片风全屏 UI 重设计**、**40MHz SPI / 30fps 流畅动画**、**“黑客代码雨 01”内置动画**、
-配置工具**“本地 GIF / 图片直接推流到动画页”**（浏览器内解析，无需 pc-agent.py），以及模式开关 3 次多数采样与 `pin8`/`pin9` 诊断。
+本目录是“增高架按键项目”的最新版本（**v5.3.0**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+在 v5.0.0（设备端 WiFi 在线数据 / NTP、中文界面、第 5 页网络信息、约 5 秒开机动画、系统菜单）、
+v5.1.0（编码器双击切页、仅手柄模式可用的第 6 页 DiRT Rally 2.0 游戏仪表、`pc-agent.py --yield-port` 共享串口与开机自启）与
+v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、配置工具本地 GIF 推流）基础上，v5.3.0 新增：
+**游戏中心（DiRT Rally 2.0 / 欧卡2 ETS2 / CS2，游戏页双击编码器切换游戏、长按退出回到最近普通页）**、
+`pc-agent.py` **后台游戏遥测桥（ETS2 共享内存 + CS2 GSI → 设备 UDP 20779）**、
+**5 个内置动画（含代码编译 02）**、**修复自定义图片 / GIF 色彩错乱**、**静态图片单帧直显**与 **1MB / 1000×1000 文件限制**。
 不配置 WiFi 时设备仍可完全离线作为键盘 / 手柄使用。
 
 > 开源仓库：<https://github.com/LittleWhite-TT/ESP32-s3-link>
@@ -12,7 +14,7 @@ v5.2.0 新增**深色霓虹卡片风全屏 UI 重设计**、**40MHz SPI / 30fps 
 > 在线配置工具：
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 >
-> 在线工具只有一个链接；默认展示 **v5.2.0** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
+> 在线工具只有一个链接；默认展示 **v5.3.0** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
 > `v4.0.0`（4.x，带屏幕、无 WiFi）、`v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面。
 
 ---
@@ -21,9 +23,9 @@ v5.2.0 新增**深色霓虹卡片风全屏 UI 重设计**、**40MHz SPI / 30fps 
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.2.0（USB HID + 可选设备端 WiFi 在线数据 / NTP + ST7735S 6 页中文霓虹卡片界面 + 系统菜单 + 手柄模式游戏仪表 + 代码雨内置动画） |
-| `pc-tool/config-tool.html` | 电脑端配置界面（v5.2.0），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 6 页屏幕显示、本地 GIF 推流与 WiFi 配置卡片） |
-| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.2.0（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画；支持 `--yield-port` 共享串口与 `--log-file` |
+| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.3.0（USB HID + 可选设备端 WiFi 在线数据 / NTP + ST7735S 6 页中文霓虹卡片界面 + 系统菜单 + 游戏中心 DiRT/欧卡2/CS2 + 5 个内置动画） |
+| `pc-tool/config-tool.html` | 电脑端配置界面（v5.3.0），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 6 页屏幕显示、内置动画切换、本地图片/GIF 推流与文件限制、WiFi 配置卡片） |
+| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.3.0（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画，并后台桥接欧卡2（ETS2 共享内存）与 CS2（GSI HTTP）遥测到设备 UDP 20779；支持 `--yield-port`、`--log-file`、`--no-game-bridge`、`--game-udp-ip`、`--cs2-gsi-port` |
 | `pc-tool/install-autostart.ps1` | **v5.1.0 新增**：一键安装 / 卸载 `pc-agent.py` 开机自启（默认共享串口、隐藏窗口运行；`-Remove` 卸载） |
 | `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v4.0.0` 带屏幕离线版、`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
 | `docs/usage.zh-CN.md` | 本文件（烧录、连接、配置、屏幕 / 菜单 / WiFi / `pc-agent.py`、协议、排障） |
@@ -32,14 +34,29 @@ v5.2.0 新增**深色霓虹卡片风全屏 UI 重设计**、**40MHz SPI / 30fps 
 | `CHANGELOG.md` | 每个大版本的更新记录 |
 
 > 原来的 WiFi 版固件 `可用代码（2026-8-28）.ino` **没有改动**，仍保留在作者本地。
-> 本仓库的配置始终走 USB 串口（不启动 HTTP 服务器）；v5.0.0+ 的 WiFi 用于设备端在线天气 / 空气质量 / NTP 校时，
-> v5.1.0 起还用于接收 DiRT Rally 2.0 游戏遥测（UDP 20778）；不配置也能离线使用。
+> 本仓库的配置始终走 USB 串口（设备端不启动 HTTP 服务器）；v5.0.0+ 的 WiFi 用于设备端在线天气 / 空气质量 / NTP 校时，
+> v5.1.0 起还用于接收 DiRT Rally 2.0 游戏遥测（UDP 20778），v5.3.0 起增加接收 pc-agent 转发的欧卡2 / CS2 遥测（UDP 20779）；
+> 不配置也能离线使用。
 
 ---
 
 ## 2. 这一版改了什么
 
-### v5.2.0 新增
+### v5.3.0 新增
+
+1. **游戏中心（第 6 页，手柄模式）**：在 DiRT Rally 2.0 基础上新增 **欧卡2（ETS2）** 与 **CS2**。
+   - 手柄模式自动进入游戏页；**页内双击编码器**在 `DiRT → 欧卡2 → CS2` 之间切换（写入 NVS `gameSel`，上报 `GAME:SEL=n`）；
+   - **页内长按编码器**退出游戏页并自动回到最近一次普通页（上报 `DISP:PAGE=n`，不打开系统菜单）；普通页上的双击切页 / 长按菜单不变；
+   - 欧卡2 仪表（车速 / 档位 / 定速 / RPM / 油量 / 限速 / 导航距离与时间 / 休息倒计时 + 货车尾部等待动画）；
+   - CS2 面板（CT/T 比分 / 回合计时 / 生命 / 护甲 / 武器 / 弹夹备弹 / K/D/助攻 / 金钱 / C4 与拆弹器 + 雷达等待动画）；
+   - 设备监听 WiFi UDP **20779** 接收 `pc-agent.py` 发来的 ETS2 / CS2 紧凑遥测包（magic `MP`，带 active 心跳）。
+2. **`pc-agent.py` v5.3.0 后台游戏遥测桥（默认开启）**：ETS2 读共享内存 `Local\Ets2TelemetryServer`（0.1s/次），CS2 内置本机 HTTP GSI 服务（默认 `127.0.0.1:3052`，自动写入所有 Steam 库的 `game/csgo/cfg/gamestate_integration_macropad.cfg`）；设备 IP 自动从串口 `WIFI?` 获取，也支持 `--game-udp-ip` / `MACROPAD_IP`；`--no-game-bridge` 可关闭；桥线程独立于串口，配置工具占用 COM 时照常更新游戏页。
+3. **内置动画扩展为 5 个**：`0` 黑客代码雨 01、`1` **代码编译 02**（终端逐行编译日志 + 进度条 + 编译成功）、`2` 霓虹波形 03、`3` 星际穿越 04、`4` 霓虹弹球 05；系统菜单新增“内置动画”、配置工具新增选择器、串口新增 `ANIM preset=0..4|next|prev`。
+4. **修复自定义图片 / GIF 色彩错乱**：推帧字节序写反（`setSwapBytes(true)` 多交换一次），v5.3 改为 `swapBytes=false` 原样推送；静态图片单帧直接显示并保持（不再循环推流）。
+5. **文件限制防卡死**：静态图片 ≤ **1 MB**、≤ **1000×1000 像素**（总面积 ≤ 1,000,000）；GIF ≤ **4 MB**、≤ 1000×1000、≤ 160 帧；在线工具与 `pc-agent.py --gif` 都会在解析前校验并给出明确提示。
+6. **版本**：固件 / 配置工具 / `pc-agent.py` 升为 v5.3.0；`FW_PROTOCOL` 升为 **6**；`CONFIG_VERSION` 仍为 5（新增 NVS 键 `animPreset` / `gameSel`）。编译体积约 1,391,435 字节（44%）+ 93,108 字节全局变量（28%）。
+
+### v5.2.0 新增（历史）
 
 1. **全屏 UI 重设计（深色霓虹卡片风）**：深蓝渐变背景 + 圆角卡片 + 主题色竖条 + 图标顶栏 + 药丸页码 / 底部提示 + 圆角渐变进度条；
    设备状态 / 电脑状态 / 天气 / 网络信息 / 启动画面 / 系统菜单 / 游戏仪表全部重新排版（详见 5.1、5.3、5.4）。
@@ -502,7 +519,7 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 
 ---
 
-## 5. 屏幕显示、系统菜单、设备端 WiFi、游戏模式与电脑端 pc-agent.py（v5.2.0）
+## 5. 屏幕显示、系统菜单、设备端 WiFi、游戏中心与电脑端 pc-agent.py（v5.3.0）
 
 ### 5.1 屏幕 6 个页面与中文界面
 
@@ -511,9 +528,9 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 | 0 | 设备状态（STATUS） | 当前模式与锁定状态、运行时间、堆内存 / 最低内存、编码器动作 | 固件自身（离线即可用） |
 | 1 | 电脑状态（PC） | CPU / 内存 / GPU 占用、CPU / GPU 温度、网络上下行、CPU 频率、数据年龄 | `pc-agent.py` 发送的 `PC ...` 命令 |
 | 2 | 天气（WEATHER） | 城市、天气图标与描述、当前温度、最高 / 最低温、湿度、风速、AQI 等级 + PM2.5、数据来源（`WiFi 在线` / `电脑推送`）、数据年龄 | 设备端 WiFi 在线获取（Open-Meteo）或 `pc-agent.py` 发送的 `WEA ...` 命令 |
-| 3 | 动画（ANIM） | 未收到自定义帧：内置“黑客代码雨 01”动画（v5.2.0，30 fps）；收到帧后：全屏显示推送的 GIF / 图片 | 固件内置 / `pc-agent.py --gif` 或配置工具“本地 GIF 推流”的 `ANIMSTREAM` 二进制帧 |
+| 3 | 动画（ANIM） | 未收到自定义帧：5 个内置动画之一（默认“黑客代码雨 01”，v5.3.0 另有代码编译 02 / 霓虹波形 03 / 星际穿越 04 / 霓虹弹球 05，30 fps）；收到帧后：全屏显示推送的 GIF / 静态图片（v5.3 修复色彩） | 固件内置 / `pc-agent.py --gif` 或配置工具“本地 GIF / 图片推流”的 `ANIMSTREAM` 二进制帧 |
 | 4 | 网络信息（NET） | WiFi 状态（已关闭 / 未配置 / 连接中 / 已连接 / 连接失败）、SSID、IP 地址、信号强度与质量、NTP 本地时间、天气来源、AQI / PM2.5、底部提示 | 固件自身（WiFi / NTP / 在线天气） |
-| 5 | 游戏模式（GAME） | **仅手柄（GAMEPAD）模式可用**：等待游戏启动动画 / DiRT Rally 2.0 仪表盘（档位、时速、RPM、刹车、油门） | 设备端 WiFi 接收的 DiRT Rally 2.0 UDP 遥测（端口 20778），见 5.4 |
+| 5 | 游戏模式（GAME，v5.3 游戏中心） | **仅手柄（GAMEPAD）模式可用**：DiRT Rally 2.0 / 欧卡2（ETS2）/ CS2 三选一，页内双击编码器切换游戏、长按退出回到最近普通页；各自有等待动画与仪表 / 面板 | DiRT：UDP 20778 原始遥测；欧卡2 / CS2：`pc-agent.py` 桥接后发到设备 UDP 20779，见 5.4 |
 
 - **全中文 12px 界面（v5.2.0 深色霓虹卡片风重设计）**：使用 LovyanGFX 内置 `efontCN_12` 中文字库（约 213KB Flash；ASCII 约 6px、汉字约 12px）；
   所有文字用 `fitUtf8()` 按列宽做 UTF-8 安全截断，不会把汉字截成半个。页码显示为 `n/6`（游戏页为 `6/6`）。
@@ -522,17 +539,19 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
   设备状态 / 电脑状态 / 天气 / 网络信息 / 启动画面 / 系统菜单 / 游戏仪表均已重新排版。
 - **动画流畅度（v5.2.0）**：ST7735S SPI 写时钟 27MHz → **40MHz**（固件开头宏 `TFT_SPI_WRITE_HZ`，默认 `40000000`；若模块线长花屏可改回 `27000000`）；
   动画页与游戏模式页重绘约 **30 fps**（内置动画 15→30 fps，游戏页 25→30 fps）。
-- **内置动画“黑客代码雨 01”**：20 列 × 13 行 `0/1` 字符按各自速度（9–23 行/秒）与拖尾长度（5–12 行）快速下落，
-  近白亮绿头部 + 亮绿次行 + 渐暗绿色拖尾，字符随列相位缓慢变化；顶部为绿色主题顶栏。收到自定义 GIF 帧后改为全屏显示自定义帧。
+- **5 个内置动画（v5.3.0）**：`0` 黑客代码雨 01（20 列 × 13 行 `0/1` 字符按各自速度与拖尾下落）；`1` **代码编译 02**（终端逐行打出 `gcc -O2 -Wall` 编译日志、`warn` 黄色警告、`[ OK ] build finished`、进度条百分比与闪烁“编译成功”，9 秒循环）；`2` 霓虹波形 03（网格 + 双频正弦波 + 扫描线）；`3` 星际穿越 04（74 颗星拖尾飞行）；`4` 霓虹弹球 05（6 球带残影弹跳）。
+  未收到自定义帧时播放所选内置动画；收到自定义帧后优先显示自定义帧。可在系统菜单“内置动画”（短按循环切换，同时清除自定义帧）、配置工具“应用内置动画”或 `ANIM preset=0..4|next|prev` 切换并保存 NVS `animPreset`。
 - **开机画面（v5.2.0 重设计）**：深蓝渐变背景 + 霓虹顶 / 底线 + 品牌卡片（`ESP32-S3` 徽标、`宏键盘 · 三模控制器`、`V5.2.0` 蓝色版本胶囊、`ST7735S 160X128  LovyanGFX`）+ 药丸状态栏 + 圆角渐变进度条，随后播放约 5 秒开机动画（见 5.3）；
   未接屏幕或初始化失败时其余功能不受影响。
 - **不运行 `pc-agent.py` 且未配置 WiFi 时**：电脑状态页显示等待提示，天气页无数据时显示等待提示，动画页播放内置动画；
   设备状态页与网络信息页照常显示（网络信息页会提示 WiFi 未配置 / 已关闭）。WiFi 与在线天气见 5.2，游戏模式见 5.4。
-- **切页方式（v5.1.0；编码器常态手势）**：
-  - **双击编码器中间按键**（两次短按间隔 ≤ 0.32 秒）：切换到下一个可用页面；写入 NVS（`dispPage` 只存普通页）并主动上报事件 `DISP:PAGE=n`。
+- **切页方式（v5.1.0；v5.3 游戏页手势调整）**：
+  - **普通页双击编码器中间按键**（两次短按间隔 ≤ 0.32 秒）：切换到下一个可用页面；写入 NVS（`dispPage` 只存普通页）并主动上报事件 `DISP:PAGE=n`。
     手柄模式下可用页面为 0–5（含游戏页），其他模式自动跳过游戏页（仅 0–4）。
-  - **长按编码器中间按键 ≥ 0.65 秒**：打开屏幕**系统菜单**；在菜单里选“显示页面” → 旋转选择可用页面 → 短按确认（同样写入 NVS 并上报 `DISP:PAGE=n`）；长按返回不切换。
+  - **游戏页（手柄模式且第 6 页）双击编码器**：v5.3 改为**切换当前游戏**（`DiRT Rally 2.0 → 欧卡2 → CS2 → DiRT`，写入 NVS `gameSel` 并上报 `GAME:SEL=n`），不再翻页。
+  - **普通页长按编码器 ≥ 0.65 秒**：打开屏幕**系统菜单**；在菜单里选“显示页面” → 旋转选择可用页面 → 短按确认（同样写入 NVS 并上报 `DISP:PAGE=n`）；长按返回不切换。
     手柄模式下列表有 6 项（含“游戏模式”），其他模式只有 5 项，无法选中游戏页。
+  - **游戏页长按编码器 ≥ 0.65 秒**：v5.3 改为**退出游戏页**，自动回到最近一次普通页（`lastNormalPage`，上报 `DISP:PAGE=n`），不打开系统菜单；回到普通页后长按即可打开系统菜单。重新进入游戏页可在手柄模式下双击循环页面或菜单“显示页面”选择。
   - **短按编码器**：执行原来的配置动作，但会先等待约 0.32 秒双击窗口（期间没有第二下才执行）；长按会取消挂起的单击动作。
     菜单内短按立即确认 / 执行、长按立即返回 / 取消，不做双击判定；菜单内编码器不产生 HID 输出。
   - 串口命令：`DISP page=next` / `DISP page=prev`（跳过当前模式下不可用的页面），或直接 `DISP page=0..5` / `status|pc|weather|anim|net|game`
@@ -547,10 +566,10 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 - **背光亮度 0–100**：默认 80，可在系统菜单“背光亮度”编辑（旋转 ±5 实时预览，短按保存，长按取消并恢复原值），
   也可用配置工具滑杆或 `DISP bright=60` 调整；调到 0 时背光 PWM 占空比为 0，屏幕可能完全看不见。
   `BLK` 直接接 3V3 且 `TFT_BL_PIN=-1` 时不可调光。
-- **设置保存**：NVS `"macropad"` 命名空间的 `dispPage`（0–4 普通页；游戏页不写入，进入手柄模式自动显示）、`dispAuto`（bool）、`dispBright`（0–100）；
-  `FACTORY` / 菜单“恢复出厂设置”会清除并回到默认值（第 0 页、亮度 80、不自动轮播）。
+- **设置保存**：NVS `"macropad"` 命名空间的 `dispPage`（0–4 普通页；游戏页不写入，进入手柄模式自动显示）、`dispAuto`（bool）、`dispBright`（0–100）、v5.3 `animPreset`（内置动画 0–4，默认 0）、`gameSel`（游戏中心当前游戏 0–2，默认 0=DiRT）；
+  `FACTORY` / 菜单“恢复出厂设置”会清除并回到默认值（第 0 页、亮度 80、不自动轮播、代码雨、DiRT）。
 - **状态查看**：串口发 `DISP?`，返回是否检测到屏幕（`present`）、当前页 / 页名（`status|pc|weather|anim|net|game`）、自动轮播、亮度、
-  离屏画布与 PSRAM、是否收到电脑状态 / 天气 / 自定义动画、推流状态、收帧数与丢帧数、`game`（当前是否收到游戏遥测，v5.1.0），
+  离屏画布与 PSRAM、是否收到电脑状态 / 天气 / 自定义动画、推流状态、收帧数与丢帧数、`game`（当前所选游戏遥测是否新鲜）、v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，
   以及 `wifi`（`off|noconfig|connecting|connected|failed`）、`wx`、`menu`（系统菜单是否打开）、`tz`、`time`（本地时间，未校时为空串）。完整字段见第 8 节。
 
 ### 5.2 设备端 WiFi、在线天气与 NTP 校时（v5.0.0+）
@@ -626,9 +645,9 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
 
 #### 编码器手势与菜单操作
 
-- **正常状态（v5.1.0）**：
-  - **双击**（两次短按间隔 ≤ 0.32 秒）：切换下一个可用显示页面（手柄模式含游戏页；其他模式跳过游戏页），写 NVS（游戏页不写）并上报 `DISP:PAGE=n`；双击有 1900Hz / 30ms 短提示音。
-  - **长按 ≥ 0.65 秒**：打开屏幕系统菜单（取消挂起的单击双击判定）。
+- **正常状态（v5.1.0；v5.3.0 游戏页有专用手势）**：
+  - **双击**（两次短按间隔 ≤ 0.32 秒）：普通页切换下一个可用显示页面（手柄模式含游戏页；其他模式跳过游戏页），写 NVS（游戏页不写）并上报 `DISP:PAGE=n`；双击有 1900Hz / 30ms 短提示音。**游戏页（手柄模式）双击**改为切换游戏（DiRT → 欧卡2 → CS2），写 NVS `gameSel` 并上报 `GAME:SEL=n`，提示音 2100Hz。
+  - **长按 ≥ 0.65 秒**：普通页打开屏幕系统菜单（取消挂起的单击双击判定）；**游戏页长按**改为退出游戏页，回到最近一次普通页（上报 `DISP:PAGE=n`，不打开系统菜单）。
   - **单击**：执行该模式下配置的编码器按下动作；因为要等待双击判定，动作会延后约 0.32 秒执行。
   - 旋转仍按该模式配置输出 HID（菜单外）。
 - **菜单打开时**：屏幕切换到中文菜单界面；`DISP?` 的 `menu` 为 `true`；自动轮播暂停、普通页面暂停刷新；
@@ -637,7 +656,7 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
   主菜单底栏提示 `短按确认 长按返回`，子页面底栏提示 `短按切换 长按返回`。列表一次显示 6 行，随光标滚动。
 - 按键声音开启时，菜单短按 / 长按有蜂鸣提示音（长按 1500Hz 与短按区分）。
 
-#### 菜单项（共 12 项，按顺序）
+#### 菜单项（共 13 项，按顺序）
 
 | 序号 | 菜单项 | 操作 |
 | --- | --- | --- |
@@ -650,9 +669,10 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
 | 7 | 开机动画 | 短按切换 `bootAnim`（开 / 关，写入 NVS） |
 | 8 | 按键声音 | 短按切换按键蜂鸣（与 `SOUND 0/1` 同一设置） |
 | 9 | LED 指示灯 | 短按切换 `ledOn`（开 / 关，写入 NVS，立即应用到当前模式 LED） |
-| 10 | 清除自定义动画 | 显示“执行”/“--”；短按清除已收到的自定义动画帧（等同 `ANIMCLEAR`），无自定义帧时 toast 提示“没有自定义动画” |
-| 11 | 恢复出厂设置 | 短按进入确认框：旋转在“取消 / 确定”间切换，**默认停在“取消”**；短按执行当前选项，长按取消返回。选“确定”会执行 `prefs.clear()` 清除全部 NVS 配置（按键 / 映射 / 自定义 / 声音 / 屏幕 / WiFi / 在线天气 / 开机动画 / LED 开关）并重启 |
-| 12 | 退出菜单 | 短按退出菜单回到普通页面（重置自动轮播计时） |
+| 10 | 内置动画（v5.3.0） | 右侧显示当前预设简称；短按循环切换 5 个内置动画（代码雨 → 代码编译 → 霓虹波形 → 星际穿越 → 霓虹弹球），写入 NVS `animPreset`，同时清除自定义帧并立即生效；toast 显示“内置动画: 名称” |
+| 11 | 清除自定义动画 | 显示“执行”/“--”；短按清除已收到的自定义动画帧（等同 `ANIMCLEAR`），无自定义帧时 toast 提示“没有自定义动画”；清除后播放当前所选内置动画 |
+| 12 | 恢复出厂设置 | 短按进入确认框：旋转在“取消 / 确定”间切换，**默认停在“取消”**；短按执行当前选项，长按取消返回。选“确定”会执行 `prefs.clear()` 清除全部 NVS 配置（按键 / 映射 / 自定义 / 声音 / 屏幕 / WiFi / 在线天气 / 开机动画 / LED 开关 / `animPreset` / `gameSel`）并重启 |
+| 13 | 退出菜单 | 短按退出菜单回到普通页面（重置自动轮播计时） |
 
 - 退出菜单（或长按返回）后，若当前页是动画页且已有自定义帧，会重新推送整帧。
 - 在确认框中选“取消”或长按返回，都会回到主菜单并停在“恢复出厂设置”项。
@@ -666,14 +686,18 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
 - 在系统菜单把“开机动画”设为关（`bootAnim=false`）后，开机只显示“跳过开机动画”约 350ms 即进入正常界面；`FACTORY` / 恢复出厂会恢复默认开启。
 - USB HID 在开机动画开始前就已初始化，电脑可在动画期间完成枚举；WiFi 在开机动画结束后才开始连接。
 
-### 5.4 游戏模式（仅手柄模式，DiRT Rally 2.0 仪表，v5.1.0）
+### 5.4 游戏中心（仅手柄模式：DiRT Rally 2.0 / 欧卡2 / CS2，v5.1.0 / v5.3.0）
 
-「游戏模式」是屏幕第 6 页（页面编号 5，页名 `game`，标题栏显示 `6/6`），**只在模式开关处于手柄（GAMEPAD）档位时存在**：
+「游戏模式」是屏幕第 6 页（页面编号 5，页名 `game`，标题栏显示 `6/6`），**只在模式开关处于手柄（GAMEPAD）档位时存在**。
+v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Truck Simulator 2）、CS2 三个游戏之间切换：
 
-- 拨到手柄档位（GPIO9 接 GND、GPIO8 悬空）时，屏幕自动切到游戏模式页；手柄模式下仍可用编码器双击 / 系统菜单切到其他页面并切回。
+- 拨到手柄档位（GPIO9 接 GND、GPIO8 悬空）时，屏幕自动切到游戏页（显示上次选择的游戏，NVS `gameSel`，默认 DiRT）。
+- **游戏页内双击编码器**：切换到下一个游戏 `DiRT Rally 2.0 → 欧卡2 → CS2 → DiRT`（写入 NVS `gameSel`，上报 `GAME:SEL=n`，n=0/1/2）。
+- **游戏页内长按编码器 ≥0.65 秒**：退出游戏页，自动回到最近一次普通页（`lastNormalPage`，上报 `DISP:PAGE=n`），**不打开系统菜单**；普通页长按仍打开系统菜单。
+- 手柄模式下在普通页双击仍按页切换（可循环回到游戏页），也可用系统菜单“显示页面”选择游戏页；游戏页本身不写入 NVS `dispPage`。
 - 离开手柄模式（切到宏按键或键盘映射）时，若当前在游戏页，自动回到进入手柄模式前的普通页（`dispPage`）。
 - 其他模式下：菜单“显示页面”只有 5 项（无游戏模式），双击切页 / 自动轮播 / `DISP page=next|prev` 均跳过游戏页；
-  `DISP page=game` 或 `page=5` 返回 `ERR:game only in gamepad`。游戏页不会写入 NVS `dispPage`。
+  `DISP page=game` 或 `page=5` 返回 `ERR:game only in gamepad`。`DISP game=ets2|cs2|dirt|next|0..2` 可选择游戏预设（保存 `gameSel`）。
 
 #### 数据来源：DiRT Rally 2.0 UDP 遥测
 
@@ -710,10 +734,50 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
   - 遥测中断超过 2.5 秒自动回到等待动画，重新收到数据再划入仪表盘；
   - 游戏页刷新间隔约 33ms（约 30 fps，v5.2 起）；停留在游戏页时跳过在线天气的阻塞 HTTP 刷新，避免游戏仪表卡顿。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.2.0）
+#### 欧卡2（ETS2）遥测与仪表（v5.3.0）
 
-`pc-tool/pc-agent.py`（v5.2.0）是一个 Python 3 脚本：只通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+- 设备 WiFi 已连接时，固件同时监听 **UDP 端口 20779**（`PCGAME_UDP_PORT`），接收 `pc-agent.py` 转发的小端紧凑遥测包
+  （magic `'M''P'`、version 1、type 1=ETS2 / 2=CS2；ETS2 固定 48 字节，带 active 位心跳；超过 3 秒无有效包回到等待动画）。
+- **数据链路**：欧卡2 游戏目录 `bin\win_x64\plugins` 里的 SCS 遥测插件（本机已有 `ets2-telemetry-server.dll` / `SHETS2Telemetry_x64.dll`）
+  创建共享内存 `Local\Ets2TelemetryServer` → `pc-agent.py` v5.3.0 每 0.1 秒读取（检测 `eurotrucks2.exe` 进程）→ UDP 20779 发到设备当前 IP。
+  设备 IP 由 `pc-agent.py` 通过串口 `WIFI?` 自动刷新（也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP`）；无需 SimHub。
+- **等待界面**（未收到 ETS2 遥测）：夜间高速透视公路 + 厢式货车尾部双闪 + 状态胶囊“等待欧卡2数据…”；胶囊下小字显示 `PC-AGENT ONLINE`（收到桥心跳）/ `PC-AGENT OFFLINE`，WiFi 未连接显示“WiFi 未连接”。
+- **仪表盘**：
+  - 顶部 RPM 圆角条（按 `rpm / rpmMax` 0–100%，>65% 黄、>85% 红，带 65% 刻度线）；
+  - 左卡片：大字**车速**（`speed × 3.6` km/h，绝对值，上限 999）+ 左上档位胶囊（`displayedGear`，负值 `R`、0 `N`、正数直出）+ 定速开启时右上绿色 `CC`；暂停时车速变暗；
+  - 右卡片：**油量**百分比 + 进度条（<15% 红、<30% 黄）、**限速**（`navigationSpeedLimit × 3.6` km/h，无则 `--`）、**定速**（巡航速度或“关”）；
+  - 底部左卡片：**导航**剩余距离（≥1000m 显示 km）/ 剩余时间（分或 `h:mm`，无导航显示“无导航”）；右卡片：**休息**倒计时（`nextRestStop - timeAbsolute` 分钟，>60 绿 / ≤60 黄 / ≤20 红，无则 `--`）。
+- 单位换算：共享内存 `speed` / `cruiseControlSpeed` / `navigationSpeedLimit` 为 m/s（×3.6 转 km/h）；`navigationTime` 为秒，`nextRestStop` 与 `timeAbsolute` 为游戏内分钟。
+- 游戏内进入驾驶 / 载入存档后共享内存 `timeAbsolute` 非 0 才开始显示数据；`pc-agent.py` 日志会打印“ETS2 遥测已连接（xx km/h）” / “ETS2 遥测等待中…”。`DISP?` 的 `gameEts2` 表示是否新鲜收到；`gameSel=1`（`gameName:"ets2"`）时 `game` 同 `gameEts2`。
+
+#### CS2 遥测与面板（v5.3.0）
+
+- **数据链路**：`pc-agent.py` v5.3.0 启动本机 HTTP GSI 服务 `http://127.0.0.1:3052`（`--cs2-gsi-port` 可改），并自动向所有检测到的 Steam 库中
+  `Counter-Strike Global Offensive\game\csgo\cfg\gamestate_integration_macropad.cfg` 写入 GSI 配置（token `MACROPAD_GSI`，heartbeat 5 秒，请求 `provider/map/round/player_state/player_weapons/player_match_stats/phase_countdowns/bomb` 等）；
+  **重启 CS2 后生效**。也可用环境变量 `MACROPAD_CS2_CFG_DIR` 指定 cfg 目录。SimHub 已有自己的 `gamestate_integration_simhub.cfg`（端口 3051），两者可共存。
+- 游戏每有状态变化 / 按 throttle 节流向 3052 推送 JSON；`pc-agent.py` 解析后 3Hz 通过 UDP 20779 发到设备（8 秒收不到 GSI 自动标记未连接）。
+  **不在对局中**（主菜单 / 无 `player.state`）视为未连接，设备显示等待；进入对局才显示面板。
+- **等待界面**：雷达圆盘扫描 + 准星 + 状态胶囊“等待 CS2 数据…” / `GSI -> PC-AGENT OK`（收到 GSI）/ `GSI NOT RECEIVED`；底部提示“双击换游戏 · 长按退出”。
+- **面板**：
+  - 顶部比分卡：`CT 分数`（青）/ `T 分数`（橙，当前阵营高亮）+ 中央回合倒计时（mm:ss，Font0 ×2）；准备阶段青色、结束 / 热身灰色、炸弹安放时红 / 橙闪烁、拆弹中绿色；
+  - 左卡片：**生命**大字（>50 绿、>25 黄、其余红；阵亡时显示“已阵亡”）+ 右上**护甲** `甲 n`；
+  - 右卡片：当前武器名（`weapon_ak47` → `AK-47`，常见武器映射表，其余去前缀大写）+ 右上备弹 `/ n` + 大字**弹夹**弹药；
+  - 底部卡片：`击杀 n 死亡 n`、`助攻 n`、`$金钱`；有拆弹器显示“有拆弹器”，C4 已安放时闪烁“C4 已安放”/“拆弹中”。
+- 字段来源：`player.state.health/armor/helmet/defusekit/money`、`player.match_stats.kills/deaths/assists`、`player.weapons`（优先 `state=="active"` 的武器，取 `ammo_clip/ammo_reserve`）、`map.team_ct/team_t.score`、`round.phase` / `phase_countdowns.phase_ends_in`、`bomb.state/countdown`。`DISP?` 的 `gameCs2` 表示 CS2 遥测是否新鲜；`gameSel=2` 时 `game` 同 `gameCs2`。
+
+#### 游戏遥测 UDP 20779 包格式（pc-agent → 设备）
+
+- 统一 4 字节头：`magic0='M'(0x4D)`、`magic1='P'(0x50)`、`version=1`、`type`（1=ETS2，2=CS2）；多字节字段均为**小端**。
+- ETS2（48 字节，`<4BBb2B9fhH`）：`magic0,magic1,version,type, flags, gear(int8), r0,r1, speedKmh, rpm, rpmMax, fuel, fuelCapacity, navDistance, navTime, navSpeedLimit, cruiseSpeedKmh, restMinutes(int16), r2`；`flags` bit0 active / bit1 paused / bit2 cruiseOn / bit3 engineOn。
+- CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
+- 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
+
+### 5.5 电脑端伴侣 pc-agent.py（v5.3.0）
+
+`pc-tool/pc-agent.py`（v5.3.0）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
+v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
+设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
 天气数据包含**风速、欧洲 AQI 与 PM2.5**；屏幕天气也可由 v5 固件的设备端 WiFi 直接在线获取（见 5.2），
 `pc-agent.py` 的 `--city/--lat/--lon` 天气是可选替代方案，不运行本脚本时电脑状态页之外的页面不受影响。
 
@@ -736,8 +800,11 @@ python pc-tool/pc-agent.py --lat 39.90 --lon 116.40 --city-label Beijing   # 经
 python pc-tool/pc-agent.py --gif cat.gif --fps 12         # 电脑状态 + 循环推 GIF（160x128，1–15 fps）
 python pc-tool/pc-agent.py --gif cat.gif --once           # 推一轮状态 / 天气并完整推一遍 GIF 后退出
 python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF，不推电脑状态
-python pc-tool/pc-agent.py --yield-port                   # 共享串口：每次推送后释放串口，配置工具可随时连接
+python pc-tool/pc-agent.py --yield-port                   # 共享串口：每次推送后释放串口，配置工具可随时连接（默认同时开游戏遥测桥）
 python pc-tool/pc-agent.py --yield-port --log-file "%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log"  # 隐藏运行 / 开机自启用法
+python pc-tool/pc-agent.py --no-game-bridge               # 不启动 ETS2/CS2 游戏遥测桥
+python pc-tool/pc-agent.py --game-udp-ip 192.168.1.247    # 手动指定设备 IP（否则从串口 WIFI? 自动获取）
+python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 端口（默认 3052；SimHub 用 3051）
 ```
 
 **参数说明**（`python pc-tool/pc-agent.py --help` 查看全部）：
@@ -758,13 +825,16 @@ python pc-tool/pc-agent.py --yield-port --log-file "%LOCALAPPDATA%\ESP32-S3-Macr
 | `--no-stats` | — | 不推送电脑状态（只推天气 / GIF；此时至少要有 `--gif` 或天气参数） |
 | `--yield-port` | 关闭 | **共享串口模式（v5.1.0）**：每次推送后关闭串口并休眠到下次推送，配置工具可随时连接；配置工具占用期间自动等待，断开后自动恢复。不能与 `--gif` 同时使用 |
 | `--log-file PATH` | — | **写日志文件（v5.1.0）**：日志追加写入 UTF-8 文件，启动时超过 2MB 自动轮换为 `.old`；配合 `pythonw.exe` / 开机自启隐藏运行 |
-| `--version` | — | 显示 `pc-agent.py 5.2.0` |
+| `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
+| `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
+| `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
+| `--version` | — | 显示 `pc-agent.py 5.3.0` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
 
 **握手与固件要求**：启动时先发 `PING` 等 `PONG`，再发 `INFO?`；要求 `protocol >= 3` 且 `caps` 含 `display`
-（即 **v4.0.0+ 固件**；v5.0.0 固件为 `protocol 4`，v5.1.0 / v5.2.0 固件为 `protocol 5`）。旧固件会明确提示需要升级并以**退出码 2** 退出。本脚本随 v5.2.0 提供。
+（即 **v4.0.0+ 固件**；v5.0.0 固件为 `protocol 4`，v5.1.0 / v5.2.0 固件为 `protocol 5`，**v5.3.0 固件为 `protocol 6`**）。旧固件会明确提示需要升级并以**退出码 2** 退出。本脚本随 v5.3.0 提供。
 脚本会自动适配固件版本：连接 v4.0.0 固件（`protocol 3`、无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段
 （省略 `wind` / `aqi` / `pm25`，因为 v4 对未知字段返回 `ERR:unknown field`）；连接 v5.x 固件时才带上风速 / AQI / PM2.5。
 ESP32-S3 原生 USB（TinyUSB CDC）只有在主机 **DTR=1** 时才会回传串口数据，脚本对原生 USB（VID `0x303A`）自动置 `DTR=True`；
@@ -775,6 +845,11 @@ CH340 / CP2102 等 UART 桥保持 `DTR/RTS=False`，避免触发自动复位电�
 - 常驻运行时如果 USB 断开 / 设备复位，会每隔 2 秒尝试重新连接；`Ctrl+C` 退出时若正在推流，会先发结束帧让屏幕停留在最后一帧。
 - **共享串口模式（`--yield-port`）**：每轮按计划时间连接 → 握手 → 推送到点的电脑状态 / 天气 → 立即关闭串口并休眠到下次推送（默认每 1 秒一轮，两次之间约 0.7–0.9 秒串口空闲）。
   串口被配置工具 / 串口监视器占用时每 2 秒重试并安静等待（等待提示每 10 秒最多打印一次），配置工具断开后自动恢复推送；首次连接与更换串口时才打印“已连接”横幅。
+- **游戏遥测桥（v5.3.0，默认开启）**：独立守护线程，不依赖串口是否空闲：
+  - ETS2：检测 `eurotrucks2.exe` 并打开共享内存 `Local\Ets2TelemetryServer`（`ets2-telemetry-server.dll` 插件创建），每 0.1s 读取并发送 48 字节 UDP 包到 `设备IP:20779`；未运行游戏时 1Hz 发送 inactive 心跳（设备显示“等待欧卡2数据…”并标明 PC-AGENT 在线 / 离线）；日志在连接状态变化时打印“ETS2 遥测已连接 / 等待中”。
+  - CS2：启动 `http://127.0.0.1:3052`（仅本机回环）接收 GSI；启动时自动写入所有存在的 `game\csgo\cfg\gamestate_integration_macropad.cfg`；收到 `auth.token=MACROPAD_GSI` 的 JSON 后解析并以 3Hz 重发缓存状态；8 秒无 GSI 变 inactive 并打印“CS2 GSI 超时”。
+  - 设备 IP：串口每次连接后（节流 15 秒）发 `WIFI?` 获取 `ip`；也可以用 `--game-udp-ip` 或环境变量 `MACROPAD_IP` 手动指定。首次拿到 IP 时日志打印“游戏遥测目标设备 IP: x.x.x.x（UDP 20779）”。
+  - 出错（端口被占用 / UDP 发送失败 / 找不到 CS2 cfg）只打印警告并按间隔节流，不退出主程序；`--no-game-bridge` 可完全关闭。
 - 推 GIF 时：进入 `ANIMSTREAM` → 按 `--fps` 发帧 → 每 `--telemetry-every` 秒发结束帧、回文本模式刷新一次电脑状态 / 天气 → 再继续推流（推 GIF 必须使用独占模式，不能加 `--yield-port`）。
 - 单帧图片（PNG/JPG）每轮刷新一次；多帧 GIF 按设定帧率循环；`--once` 时完整推一遍后发结束帧并退出。
 - 控制台会打印连接到的固件版本、推送的状态摘要（CPU / 内存 / GPU / 网络）、天气摘要（含风速 / AQI / PM2.5，仅 v5 固件）与推流帧数。
@@ -885,11 +960,11 @@ python pc-tool/pc-agent.py --yield-port
    - 也可以直接双击本地 `pc-tool/config-tool.html`；如果浏览器提示
      不支持 Web Serial，可在该目录执行 `python -m http.server 8000`，
      然后访问 `http://localhost:8000/config-tool.html`。
-   - **选择界面版本**：在线工具默认是 `v5.2.0` 界面（对应 5.x 固件）。
+   - **选择界面版本**：在线工具默认是 `v5.3.0` 界面（对应 5.x 固件）。
      如果设备烧录的是 `v4.0.0`（带屏幕、无 WiFi）、`v3.0.0`（无屏幕）或 `v2.0-usb` 原始固件，在标题下方的 **“界面版本”** 下拉框切到对应版本，
      页面会在同一链接内载入归档的旧版界面（地址栏出现 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新后保持）；
-     切回 `v5.2.0` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
-   - 也可以用 `v5.2.0` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
+     切回 `v5.3.0` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
+   - 也可以用 `v5.3.0` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
      点 **“切换到对应界面”** 按钮即可。连接 v5.0.0 固件（无 `game-mode` 能力位）时第 5 页「游戏模式」选项自动置灰；
      连接 v4.0.0 固件时“WiFi 与在线数据”卡片自动隐藏、屏幕卡片按 4 页显示；
      v3 及更早固件下“屏幕显示”与“WiFi 与在线数据”卡片都自动隐藏。
@@ -917,8 +992,8 @@ python pc-tool/pc-agent.py --yield-port
 
 1. 关闭配置工具页面（串口是独占的，同时停掉 `pc-agent.py`）。
 2. Arduino IDE → 工具 → 串口监视器，波特率 **115200**，换行选 **Newline**。
-3. 发送 `PING`，正常应返回 `PONG`；可再发 `INFO?`（v5.2.0 应有 `"version":"5.2.0"`、`"protocol":5`、`"pages":6`、`"wifi":true`、`caps` 含 `game-mode` / `enc-dblclick`）、
-   `DISP?`（接了屏幕看 `"present":true`、`"pages":6`、`"game"`），`DISP page=game`（宏模式下应返回 `ERR:game only in gamepad`）和 `WIFI?`（`"state":"connected"` 表示已连上）。
+3. 发送 `PING`，正常应返回 `PONG`；可再发 `INFO?`（v5.3.0 应有 `"version":"5.3.0"`、`"protocol":6`、`"pages":6`、`"wifi":true`、`caps` 含 `game-mode` / `enc-dblclick` / `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`，以及 `games` / `animPresets`）、
+   `DISP?`（接了屏幕看 `"present":true`、`"pages":6`、`"game"`、`gameSel`、`gameEts2`、`gameCs2`、`animPreset`），`DISP page=game`（宏模式下应返回 `ERR:game only in gamepad`）、`ANIM preset=1` 和 `WIFI?`（`"state":"connected"` 表示已连上）。
 4. 如果返回 `PONG`，说明固件和串口正常；关闭串口监视器后再打开配置工具连接（或改跑 `pc-agent.py`）。
 5. 如果没有返回，检查烧录设置（3.1）、是否烧录了 `ESP32-S3-MacroPad.ino`、按一下复位。
 
@@ -928,8 +1003,8 @@ python pc-tool/pc-agent.py --yield-port
   可用上方按钮在宏按键 / 手柄 / 键盘映射之间切换预览；按下实体键时对应格子实时高亮；
   下面同时显示编码器旋转 / 按下的动作。
 - **预设模板**：办公 / 媒体 / 游戏三套布局，一键写入按键、键盘映射、手柄按钮和编码器。
-- **演示模式**：在网址后加 `?demo=1`，不连接设备也能预览和操作整套界面（v5.1 演示模式包含 6 页屏幕状态、WiFi 状态 / 扫描 / 连接 / 刷新示例数据、
-  `PC` / `WEA`（含风速 / AQI / PM2.5）与 `INFO?` `protocol:5` 等；在屏幕页选择「游戏模式」会模拟把模式拨到手柄档位）；页面顶部会显示“演示模式”提示条。
+- **演示模式**：在网址后加 `?demo=1`，不连接设备也能预览和操作整套界面（v5.3 演示模式 `5.3.0-demo` 包含 6 页屏幕状态、WiFi 状态 / 扫描 / 连接 / 刷新示例数据、
+  `PC` / `WEA`（含风速 / AQI / PM2.5）、`INFO?` `protocol:6`、`games` / `animPresets`、`ANIM preset=...` 及模拟的静态图片单帧显示 / GIF 推流；在屏幕页选择「游戏模式」会模拟把模式拨到手柄档位）；页面顶部会显示“演示模式”提示条。
 - **宏按键**：给 10 个实体按键分别选功能；设置编码器旋转/按下。
 - **手柄**：把每个实体按键映射成任意 HID 手柄按钮（A/B/X/Y、Start、Select、L3/R3 等），
   也可以设为“不映射”；编码器可选左摇杆左右、十字键左右。
@@ -969,7 +1044,7 @@ python pc-tool/pc-agent.py --yield-port
 如果你想把配置功能合并进自己的 Windows 辅助程序，可以直接发文本命令。
 串口参数：**115200, 8N1**，每条命令以 `\n` 结尾。
 
-> 固件 `INFO?` 返回的 `protocol` 当前为 **5**（v5.1.0 / v5.2.0；v5.2.0 未改线协议，仅 `STATUS?` 追加 `pin8` / `pin9`）；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
+> 固件 `INFO?` 返回的 `protocol` 当前为 **6**（v5.3.0；新增 `ANIM preset=`、`DISP ...;game=`、`INFO?`/`DISP?` 多游戏与内置动画字段）；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
 > 每条文本命令回 `OK` / `ERR:原因` / `JSON:{...}` 之一；设备也可能主动上报事件行（见下文）。
 
 ### 读取命令
@@ -990,9 +1065,9 @@ python pc-tool/pc-agent.py --yield-port
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
 | `LOCK?` | `JSON:{"lock":true}`（v3.0.0+） |
-| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick` |
+| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，**v5.3.0 为 6**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 `caps` 追加 `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`，并新增 `games[]`（`{id,key,name}`）与 `animPresets[]`（`{id,name}`） |
 | `HELP?` | 一行命令帮助 |
-| `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`；v5.1.0 的 `pages` 为 6 并新增 `game`（当前是否收到游戏遥测），`pageName` 可为 `game` |
+| `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`；v5.1.0 的 `pages` 为 6 并新增 `game`，`pageName` 可为 `game`；v5.3.0 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，`game` 表示**当前所选游戏**遥测是否新鲜 |
 | `PC?` | 最近一次电脑状态 JSON（v4.0.0+）：`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age` |
 | `WEA?` | 最近一次天气 JSON（v4.0.0+）：`valid/city/desc/temp/tmin/tmax/hum/code/age`；v5.0.0 另含 `wind/aqi/pm25/source` |
 | `WIFI?` | WiFi / 在线天气 / NTP / 系统开关状态 JSON（v5.0.0+）：`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`（**永不回传密码**） |
@@ -1009,7 +1084,10 @@ python pc-tool/pc-agent.py --yield-port
 | `pc` / `weather` / `anim` | 是否已收到电脑状态 / 天气 / 自定义动画帧（`weather` 在 v5 也包含设备端在线天气） |
 | `stream` | 当前是否处于二进制推帧模式 |
 | `frames` / `dropped` | 已收到的自定义动画帧数 / 因处理不过来丢弃的帧数 |
-| `game` | v5.1.0：当前是否在 2.5 秒内收到 DiRT Rally 2.0 UDP 遥测（`true` = 仪表盘数据有效；`false` = 等待游戏启动动画） |
+| `game` | 当前所选游戏的遥测是否有效（v5.1.0 仅 DiRT：2.5 秒内收到 UDP 20778；v5.3 按 `gameSel` 对应 DiRT / ETS2 / CS2，分别有 2.5–3 秒超时；`true` = 仪表 / 面板数据有效，`false` = 等待动画） |
+| `gameSel` / `gameName` | v5.3.0：游戏中心当前游戏编号 0–2 / 键名 `dirt`、`ets2`、`cs2` |
+| `gameDirt` / `gameEts2` / `gameCs2` | v5.3.0：三个游戏各自是否在超时内收到有效遥测（与当前选择无关） |
+| `animPreset` / `animName` | v5.3.0：当前内置动画预设 0–4 / 中文名（如 `代码编译 02`） |
 | `wifi` | v5.0.0：WiFi 状态 `off`（关闭）/ `noconfig`（未配置）/ `connecting` / `connected` / `failed` |
 | `wx` | v5.0.0：在线天气开关 `wxOn` 是否开启 |
 | `menu` | v5.0.0：屏幕系统菜单（含子页面）当前是否打开 |
@@ -1056,13 +1134,14 @@ python pc-tool/pc-agent.py --yield-port
 | `SOUND 1` / `SOUND 0` | 开/关蜂鸣器 |
 | `SOUNDTEST` | 测试蜂鸣器 |
 | `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v3.0.0+） |
-| `DISP page=0..5\|status\|pc\|weather\|anim\|net\|game\|next\|prev;auto=0\|1;bright=0..100` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS（`dispPage` 只保存普通页 0–4，游戏页不写入）；未知字段返回 `ERR:unknown field`；非法页返回 `ERR:bad page`；v5.1.0 起支持 `game` / `5`，但**仅手柄模式可用**（其他模式返回 `ERR:game only in gamepad`），`next` / `prev` 自动跳过当前模式下不可用的页面（v4.0.0+） |
+| `DISP page=0..5\|status\|pc\|weather\|anim\|net\|game\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|prev\|0..2]` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS（`dispPage` 只保存普通页 0–4，游戏页不写入）；未知字段返回 `ERR:unknown field`；非法页返回 `ERR:bad page`；v5.1.0 起支持 `game` / `5`，但**仅手柄模式可用**（其他模式返回 `ERR:game only in gamepad`），`next` / `prev` 自动跳过当前模式下不可用的页面（v4.0.0+）。v5.3.0 的 `game=` 选择游戏中心当前游戏（`dirt/ets2/cs2/next/prev/0..2`，写入 NVS `gameSel`；非法值返回 `ERR:bad game`） |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态并显示到 PC 页；`cpu`/`mem` 必填（0–100），`gpu` 为 -1 或 0–100，温度 -999 或 -100–200，`up`/`down` 0–1000000，`clock` 0–10000（v4.0.0+） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..][;source=pc]` | 写入天气并显示到 WEATHER 页（来源标为 `pc`，覆盖在线天气）；`temp` 必填（-90–70），`hum` 为 -1 或 0–100，`code` 为 WMO 天气代码 0–99；v5.0.0 可选 `wind`（-1–300 km/h）、`aqi`（-1–500）、`pm25`（-1–2000），`city` 按 11 列、`desc` 按 15 列 UTF-8 截断（v4.0.0+） |
 | `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=0\|1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；可只传部分字段；`on`/`ssid`/`pass` 变化立即重连，`city`/`lat`/`lon`/`wx`/`wxinterval` 变化立即重新获取天气，`tz` 变化且已连接时重新校时；`refresh=1` 立即刷新天气）；字段别名与错误见 8.2（v5.0.0+） |
 | `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset` | 扫描附近网络（阻塞约 2–4 秒，返回 JSON，最多 24 个）/ 强制重连已保存网络（无 SSID 返回 `ERR:no ssid`）/ 立即刷新在线天气 / 清除已保存 SSID 与密码并关闭射频；均回复 `OK`（scan 为 JSON）（v5.0.0+，见 8.2） |
+| `ANIM preset=0..4\|next\|prev` | v5.3.0：选择内置动画预设（0 黑客代码雨 01 / 1 代码编译 02 / 2 霓虹波形 03 / 3 星际穿越 04 / 4 霓虹弹球 05），写入 NVS `animPreset`，同时清除自定义帧让所选内置动画立即显示；未知字段返回 `ERR:unknown field`，非法预设 `ERR:bad preset` |
 | `ANIMSTREAM` | 自动切到动画页并持久化；回复 `OK` 后进入二进制推帧模式（见 8.1；固件无屏幕 / 画布时返回 `ERR:no display` / `ERR:no anim buffer`）（v4.0.0+） |
-| `ANIMCLEAR` | 清除已收到的自定义动画帧，动画页回到内置动画（v4.0.0+） |
+| `ANIMCLEAR` | 清除已收到的自定义动画帧，动画页回到当前所选内置动画（v4.0.0+；v5.3 起为 `animPreset` 对应动画） |
 | `FACTORY` | 恢复出厂并重启（执行 `prefs.clear()` 清空全部配置：按键、映射、自定义、声音、`dispPage` / `dispAuto` / `dispBright` 以及 v5 的 WiFi / 在线天气 / 时区 / `ledOn` / `bootAnim`） |
 
 返回约定：
@@ -1073,8 +1152,9 @@ python pc-tool/pc-agent.py --yield-port
 - 事件：
   - `SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`（旧辅助程序使用的这几类输出保持原样）
   - `DISP:PAGE=n`：v4.0.0 在长按编码器切页时上报；v5.0.0 在屏幕系统菜单“显示页面”里短按确认时上报（`n` 为 0–4）；
-    **v5.1.0 起编码器双击切页也会上报**（菜单确认同样上报），普通模式 `n` 为 0–4，手柄模式可为 0–5（游戏页）
-    （`DISP` 命令、自动轮播与配置工具设置页面都不上报；配置工具通过 `DISP?` 刷新）
+    **v5.1.0 起编码器双击切页也会上报**（菜单确认同样上报），普通模式 `n` 为 0–4，手柄模式可为 0–5（游戏页）；
+    v5.3.0 游戏页长按退出回到最近普通页时也上报 `DISP:PAGE=n`（`DISP` 命令、自动轮播与配置工具设置页面都不上报；配置工具通过 `DISP?` 刷新）
+  - `GAME:SEL=n`：v5.3.0 游戏页内双击编码器切换游戏时上报（`0`=DiRT Rally 2.0，`1`=欧卡2，`2`=CS2）
 
 名称最长 63 字节（约 21 个汉字），名称里不要使用 `;` 和 `=`。
 
@@ -1097,6 +1177,12 @@ python pc-tool/pc-agent.py --yield-port
 > **v5.1.0 追加**：`protocol` 升为 `5`，`INFO?` 的 `display.pages` 改为 `6`，`caps` 追加 `game-mode` / `enc-dblclick`；
 > `DISP?` 的 `pages` 为 `6` 并新增 `game` 字段；`DISP:PAGE=n` / `DISP page=game` 支持游戏模式页（仅手柄模式）。
 > 自己写上位机时用 `caps` 含 `game-mode` 判断是否支持游戏模式页，用 `enc-dblclick` 判断是否有编码器双击切页。
+>
+> **v5.2.0 追加**：`protocol` 保持 `5`；`STATUS?` 追加 `pin8` / `pin9`（模式开关两脚原始电平）。
+>
+> **v5.3.0 追加**：`protocol` 升为 **`6`**；`INFO?` 的 `caps` 追加 `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`，新增 `games[]` / `animPresets[]`；
+> `DISP?` 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`；新增 `ANIM preset=...` 与 `DISP ...;game=...`；
+> 游戏页双击切游戏上报 `GAME:SEL=n`，长按退出回到最近普通页。设备新增 WiFi UDP **20779**（magic `MP`，type 1=ETS2 48 字节 / type 2=CS2 36 字节，小端），由 `pc-agent.py` v5.3.0 后台桥接发送。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 
@@ -1357,12 +1443,17 @@ A：先区分固件问题还是模式开关 / 接线问题。用串口（115200�
 - 如果 `pin9=0` 但模式 / 屏幕 / LED 没变：确认烧录的是 v5.2.0 固件（`INFO?` 的 `version` 为 5.2.0）；v5.2.0 的 `readModeFromPins()` 已改为每次连续读 3 次取多数（间隔 40µs），并对模式切换做 3 次稳定采样去抖。
 - 手柄模式会触发 `SOUND:GAMEPAD` 事件并自动把屏幕切到第 6 页「游戏模式」；宏 / 键盘映射只有 `SOUND:MACRO` / `SOUND:KEYBOARD`。
 
-**Q：游戏模式怎么用？为什么一直显示“等待游戏启动…”没有仪表？**
+**Q：游戏模式怎么用？欧卡2 / CS2 怎么切？为什么一直显示“等待…”没有仪表？**
 
-A：游戏模式页（第 6 页）**只在手柄（GAMEPAD）模式下存在**：把模式开关拨到手柄档位（GPIO9 接 GND），屏幕会自动切到游戏模式页；
-其他模式下菜单 / 双击 / `DISP page=game` 都无法选中或切到游戏页。手柄模式下仍可用编码器双击或系统菜单切到其他页面再切回。
+A：游戏中心页（第 6 页）**只在手柄（GAMEPAD）模式下存在**：把模式开关拨到手柄档位（GPIO9 接 GND），屏幕会自动切到游戏页；
+其他模式下菜单 / 双击 / `DISP page=game` 都无法选中或切到游戏页。
+**页内双击编码器**在 `DiRT Rally 2.0 → 欧卡2 → CS2` 间切换当前游戏（写入 `gameSel`，上报 `GAME:SEL=n`）；**页内长按编码器**退出游戏页并回到最近一次普通页（上报 `DISP:PAGE=n`）；普通页上的双击翻页 / 长按系统菜单保持不变。
 
-仪表需要设备收到 **DiRT Rally 2.0 UDP 遥测（UDP 端口 20778）**：
+三个游戏的数据来源与排查：
+
+- **欧卡2（ETS2）**：设备通过 UDP **20779** 接收 `pc-agent.py` v5.3.0 后台遥测桥转发的数据。确认电脑最新 `pc-agent.py` 正在运行（开机自启或手动运行；日志出现“游戏遥测桥已启动”“游戏遥测目标设备 IP: …”“CS2 GSI 监听…”）；确认 ETS2 目录 `bin\win_x64\plugins` 有 `ets2-telemetry-server.dll`（或 `SHETS2Telemetry_x64.dll`）；进入驾驶 / 载入存档后才有数据；`DISP?` 的 `gameEts2` 应为 `true`。若自动获取 IP 失败，用 `--game-udp-ip 设备IP`。
+- **CS2**：确认 `pc-agent.py` 日志显示已写入 `…\Counter-Strike Global Offensive\game\csgo\cfg\gamestate_integration_macropad.cfg`（会写入所有检测到的 Steam 库；端口默认 3052）；**重启 CS2** 让 cfg 生效；进入对局后 `DISP?` 的 `gameCs2` 为 `true`。若 3052 被占用，用 `--cs2-gsi-port 3053`（会同步改 cfg 里的 uri）并重启 CS2。
+- **DiRT Rally 2.0**：需要设备收到 UDP **20778** 遥测（直连或 SimHub 转发），见下。
 
 1. 确认设备 WiFi 已连接：`WIFI?` 的 `state` 为 `connected`，屏幕「网络信息」页能看到设备 IP（例如 `192.168.1.247`）；按键 / 手柄 / 配置功能不依赖 WiFi。
 2. 在运行《尘埃拉力 2.0》的电脑上把 **UDP 遥测目标设为「设备 IP:20778」**：
@@ -1376,12 +1467,16 @@ A：游戏模式页（第 6 页）**只在手柄（GAMEPAD）模式下存在**�
 4. 发 `DISP?` 看 `game` 字段：`true` 表示已收到遥测；`false` 表示等待中。仍收不到时优先检查**发送端目标 IP 是否仍是设备当前 IP**（特别是 SimHub 的 UDP Forward 目标；DHCP 重新分配会变，可看 `WIFI?` 的 `ip` 或 SimHub 日志里的 `Setting UDP forwarding port to ...`）、端口是否 20778、设备是否仍连在同一个 WiFi。
 5. 游戏页刷新约 30 fps（33ms，v5.2 起）；停留在游戏页时会跳过在线天气刷新以免卡顿，切到其他页后天气照常刷新。
 
-**Q：如何播放其他动画？**
+**Q：如何切换内置动画 / 播放自己的 GIF 或图片？为什么之前图片颜色很怪？**
 
-A：动画页（第 4 页，`4/6`）未收到自定义帧时循环播放内置“黑客代码雨 01”动画。要播放自己的 GIF / 图片有两种方式：
+A：动画页（第 4 页，`4/6`）未收到自定义帧时循环播放所选内置动画（v5.3.0 共 5 个：黑客代码雨 01、代码编译 02、霓虹波形 03、星际穿越 04、霓虹弹球 05）；系统菜单“内置动画”短按循环切换，配置工具“应用内置动画”或 `ANIM preset=0..4` 也可切换（写入 NVS `animPreset`）。
 
-**方式一（v5.2.0 推荐，无需代码 / pc-agent.py）**：配置工具“设备 / 备份”页 →“动画页 · 本地 GIF / 图片推流”卡片 → 选择本地 GIF / PNG / JPG / WebP → 设置帧率（1–15）→ 点“开始推流到动画页”。
-浏览器会解析 GIF 帧、缩放居中到 160×128 并直接通过 USB 推给设备；推流期间保持该标签页在前台，点“停止推流”或“断开设备”结束并保持最后一帧。详见 5.6。
+v5.2 固件推送自定义帧时误用了 `tft.setSwapBytes(true)`，把已经是 ST7735S 大端格式的 RGB565 又交换了一次字节，导致图片 / GIF 颜色错乱、花屏；**v5.3.0 已改为原样推送修复**（升级固件 + `Ctrl+F5` 刷新配置工具）。同时 v5.3 增加文件限制：静态图片 ≤ 1MB、≤ 1000×1000 像素；GIF ≤ 4MB、≤ 1000×1000、≤ 160 帧；单张静态图片只发 1 帧并直接保持显示，不再循环推流。
+
+要播放自己的 GIF / 图片有两种方式：
+
+**方式一（v5.2/v5.3 推荐，无需代码 / pc-agent.py）**：配置工具“设备 / 备份”页 →“动画页 · 内置动画 / 本地 GIF / 图片推流”卡片 → 选择本地 GIF / PNG / JPG / WebP →（GIF）设置帧率 1–15 → 点“显示图片到动画页”/“开始推流到动画页”。
+浏览器会解析帧、缩放居中到 160×128 并直接通过 USB 推给设备；GIF 推流期间保持该标签页在前台，点“停止推流”或“断开设备”结束并保持最后一帧。详见 5.6。
 
 **方式二（命令行 / 可长期循环播放）**：
 
@@ -1399,22 +1494,26 @@ python pc-tool/pc-agent.py --gif 你的图片.png --no-stats      # 只推静态
 - **v5.2.0 起也可以不用 `pc-agent.py`**：直接在配置工具“动画页 · 本地 GIF / 图片推流”卡片选择本地 GIF / 图片推流，详见 5.6。
 - 想让设备离线保存多套动画（不接电脑播放）目前还未实现（Phase 2 规划：LittleFS 本地存储 + 配置工具上传）。
 
-### 5.6 在线工具直接推本地 GIF / 图片（v5.2.0）
+### 5.6 在线工具：内置动画 + 本地 GIF / 图片（v5.2.0 / v5.3.0）
 
-配置工具“设备 / 备份”页新增 **“动画页 · 本地 GIF / 图片推流”** 卡片，直接读取电脑本地文件并推送到设备动画页，**不需要运行 pc-agent.py**：
+配置工具“设备 / 备份”页的 **“动画页 · 内置动画 / 本地 GIF / 图片推流”** 卡片可直接切换内置动画、读取本地文件并推送到设备动画页，**不需要运行 pc-agent.py**：
 
 1. 用 Chrome / Edge 打开配置工具并连接设备（`INFO?` 含 `display` + `anim-stream`，即 v4.0.0+ 固件）。
-2. 在卡片里选择本地 **GIF / PNG / JPG / WebP** 文件，设置推流帧率（1–15，默认 10）。
-3. 浏览器用 WebCodecs `ImageDecoder` 在页面内解析 GIF 各帧（最多取前 160 帧，超出会提示截断），等比缩放居中、黑边填充到 160×128，转换为 RGB565 大端像素（每帧 40960 字节）。
-4. 点击 **“开始推流到动画页”**：固件收到 `ANIMSTREAM` 自动切到动画页并进入二进制推帧模式，卡片按帧率循环发送 `[A5 5A 01] + 帧数据`；状态行显示当前帧 / 总帧数。
-5. 点击 **“停止推流”** 或 **“断开设备”**：工具发送结束帧 `[A5 5A 00]` 并等待设备回 `OK`，屏幕保持最后一帧（系统菜单“清除自定义动画”可恢复代码雨内置动画）。
+2. **内置动画**（v5.3.0，需固件 `anim-presets` 能力位）：在“内置动画”下拉框选择 5 个预设之一，点“应用内置动画”（发送 `ANIM preset=N`）。选择内置动画会清掉设备上的自定义帧并立即显示所选动画；该选择保存在 NVS `animPreset`，重启后仍生效。
+3. **本地文件**：选择本地 **GIF / PNG / JPG / WebP**，GIF 可设置推流帧率（1–15，默认 10）。
+   - **v5.3 文件限制**：静态图片（PNG / JPG / WebP / 单帧 GIF）最大 **1 MB**、尺寸最大 **1000×1000**（单边 ≤ 1000 且总面积 ≤ 1,000,000）；GIF 最大 **4 MB**、≤ 1000×1000、最多 **160 帧**。超出限制会在解析前直接提示并拒绝。
+   - 浏览器用 WebCodecs `ImageDecoder` 在页面内解析帧，等比缩放居中、黑边填充到 160×128，转换为 RGB565 大端像素（每帧 40960 字节）。
+4. **单张静态图片**（v5.3）：按钮文字为 **“显示图片到动画页”**；点击后只发送 **1 帧**，随后自动发送结束帧并等待设备 `OK`，屏幕直接显示并保持这张图片，**不再循环推流**（160×128 原尺寸图片 1:1 显示，不重采样）。
+5. **GIF**：点击 **“开始推流到动画页”**：固件收到 `ANIMSTREAM` 自动切到动画页并进入二进制推帧模式，卡片按帧率循环发送 `[A5 5A 01] + 帧数据`；点 **“停止推流”** / **“断开设备”** 发送结束帧 `[A5 5A 00]` 并等待设备回 `OK`，屏幕保持最后一帧。
+6. **色彩修复（v5.3）**：v5.2 固件在 `displayPushAnimFrame()` 里误用 `setSwapBytes(true)` 对已经是 ST7735S 大端字节序的 RGB565 再交换一次高低字节，导致图片 / GIF 颜色错乱；v5.3 固件改为 `setSwapBytes(false)` 原样推送。**升级固件后请同时 `Ctrl+F5` 刷新在线工具到 v5.3.0。**
 
 注意：
 
 - 推流期间串口由配置工具本页独占：其他轮询与文本命令会暂停（`send()` 会拒绝），请保持该标签页在前台，避免浏览器后台节流导致超过 3 秒无字节（设备会报 `ERR:anim timeout` 并退出推流）。
-- 若启用了共享串口自启的 `pc-agent.py`，无需停止它（它会自动等待）；配置工具本身在推流时占用串口。
-- 演示模式（`?demo=1`）同样可以解析本地 GIF 并模拟推流用于预览（不会真正发送到设备，可在无设备时验证文件解析）。
-- 自定义帧只保存在设备内存，重启后回到代码雨内置动画；想要常驻播放请继续用 `pc-agent.py --gif ...` 或等后续离线存储。
+- 若启用了共享串口自启的 `pc-agent.py`，无需停止它（它会自动等待；游戏遥测桥仍通过 WiFi 继续工作）。
+- 演示模式（`?demo=1`）同样可以解析本地 GIF / 图片、校验限制、切换内置动画并模拟推流用于预览。
+- 自定义帧只保存在设备内存，重启后回到所选内置动画；系统菜单“内置动画”可切换预设，“清除自定义动画”会回到当前内置动画。
+- `pc-agent.py --gif` 使用相同的文件限制（静态图片 ≤1MB、≤1000×1000；GIF ≤4MB、≤1000×1000、最多 160 帧）；单帧图片在 `--gif` 模式会按电脑状态刷新周期重推同一帧。
 
 **Q：为什么 CPU 温度 / GPU 温度显示 `--`？**
 

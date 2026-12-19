@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.2.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.3.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -9,6 +9,11 @@ ESP32-S3 MacroPad v5.2.0 电脑端伴侣程序（pc-agent.py）
     - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询；
             含风速与空气质量（欧洲 AQI + PM2.5，获取失败不影响天气主体）
     - 动画：把 GIF / 图片缩放到 160x128 后以 RGB565 二进制帧推流到「动画」页
+  同时后台运行“游戏遥测桥”（v5.3.0，默认开启，--no-game-bridge 可关闭）：
+    - 欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存 Local\\Ets2TelemetryServer
+    - CS2：本机 HTTP 接收游戏 GSI（自动写入 gamestate_integration_macropad.cfg，端口 3052）
+    - 两类遥测都打包成紧凑 UDP 包，按设备当前 IP 发到 UDP 20779（WiFi），
+      设备在“游戏模式”页双击编码器即可在 DiRT / 欧卡2 / CS2 之间切换
 
 设计：
   - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
@@ -46,13 +51,19 @@ ESP32-S3 MacroPad v5.2.0 电脑端伴侣程序（pc-agent.py）
 from __future__ import annotations
 
 import argparse
+import ctypes
+import http.server
 import json
+import math
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import traceback
 import unicodedata
@@ -60,8 +71,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "5.2.0"
+AGENT_VERSION = "5.3.0"
 BAUDRATE = 115200
+
+# v5.3 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
+IMG_MAX_STATIC_BYTES = 1024 * 1024          # 静态图片最大 1 MB
+GIF_MAX_FILE_BYTES = 4 * 1024 * 1024        # GIF 最大 4 MB（另有 160 帧上限）
+IMG_MAX_DIM = 1000                          # 单边最大 1000px
+IMG_MAX_AREA = 1000 * 1000                  # 像素面积最大 1,000,000
 
 # 推帧协议常量（必须与固件一致）
 GIF_W = 160
@@ -70,9 +87,10 @@ FRAME_BYTES = GIF_W * GIF_H * 2            # 40960
 ANIM_SYNC_FRAME = b"\xA5\x5A\x01"
 ANIM_END = b"\xA5\x5A\x00"
 FPS_MAX = 15
+GIF_MAX_FRAMES = 160
 
 # 设备主动上报的事件行（等待命令回复时要跳过）
-EVENT_PREFIXES = ("BTN_ACTION", "SOUND:", "BRIGHTNESS:", "WHEEL:", "DISP:")
+EVENT_PREFIXES = ("BTN_ACTION", "SOUND:", "BRIGHTNESS:", "WHEEL:", "DISP:", "GAME:")
 
 
 # ---------------------------------------------------------------------------
@@ -785,7 +803,7 @@ class Weather:
 # GIF / 图片 -> 160x128 RGB565 大端帧
 # ---------------------------------------------------------------------------
 def rgb_to_rgb565be(raw_rgb):
-    """RGB888 字节流 -> RGB565 大端字节流（与固件 tft.setSwapBytes(true) 对应）。"""
+    """RGB888 字节流 -> RGB565 大端字节流（固件以 swapBytes=false 原样推给 ST7735S）。"""
     r = raw_rgb[0::3]
     g = raw_rgb[1::3]
     b = raw_rgb[2::3]
@@ -798,11 +816,18 @@ def rgb_to_rgb565be(raw_rgb):
 
 
 def load_gif_frames(path):
-    """读取 GIF / 图片，等比缩放并居中贴到黑色 160x128 画布，返回 RGB565 大端帧列表。"""
+    """读取 GIF / 图片，等比缩放并居中贴到黑色 160x128 画布，返回 RGB565 大端帧列表。
+    v5.3：静态图片最大 1MB / 1000x1000 像素面积；GIF 最大 4MB / 1000x1000 像素面积 / 160 帧。"""
     try:
         from PIL import Image
     except ImportError:
         die_missing("Pillow", "Pillow", "        只有 --gif 需要 Pillow；不用 --gif 可以不装。")
+    try:
+        file_size = os.path.getsize(path)
+    except OSError as exc:
+        raise GifError(f"无法读取文件信息: {path} ({exc})")
+    if file_size > GIF_MAX_FILE_BYTES:
+        raise GifError(f"文件过大（{file_size / 1048576.0:.2f} MB），最大允许 4 MB: {path}")
     try:
         im = Image.open(path)
     except Exception as exc:
@@ -812,6 +837,13 @@ def load_gif_frames(path):
     except Exception:
         n_frames = 1
     n_frames = max(1, n_frames)
+    if n_frames == 1 and file_size > IMG_MAX_STATIC_BYTES:
+        raise GifError(f"静态图片过大（{file_size / 1048576.0:.2f} MB），最大允许 1 MB: {path}")
+    w, h = im.size
+    if w > IMG_MAX_DIM or h > IMG_MAX_DIM or w * h > IMG_MAX_AREA:
+        raise GifError(f"图片尺寸过大（{w}x{h}），最大 1000x1000 像素（总面积 ≤ 1,000,000）: {path}")
+    if n_frames > GIF_MAX_FRAMES:
+        n_frames = GIF_MAX_FRAMES
     resample = getattr(Image, "Resampling", Image).LANCZOS
     frames = []
     for i in range(n_frames):
@@ -835,6 +867,825 @@ def load_gif_frames(path):
     if not frames:
         raise GifError(f"图片里没有可用帧: {path}")
     return frames
+
+
+# ---------------------------------------------------------------------------
+# v5.3 游戏遥测桥：ETS2（共享内存） + CS2（GSI HTTP）→ 设备 UDP 20779
+# ---------------------------------------------------------------------------
+PCGAME_UDP_PORT = 20779
+PCGAME_MAGIC0, PCGAME_MAGIC1, PCGAME_VERSION = 0x4D, 0x50, 1
+PCGAME_TYPE_ETS2, PCGAME_TYPE_CS2 = 1, 2
+PCGAME_ETS2_SIZE, PCGAME_CS2_SIZE = 48, 36
+PCGAME_ETS2_RATE = 10.0
+PCGAME_CS2_RATE = 3.0
+CS2_GSI_DEFAULT_PORT = 3052
+CS2_GSI_TOKEN = "MACROPAD_GSI"
+CS2_GSI_CONFIG_NAME = "gamestate_integration_macropad.cfg"
+CS2_GSI_EXPIRE_SEC = 8.0
+
+_IP_LOCK = threading.Lock()
+_DEVICE_IP = None
+_LAST_IP_QUERY = 0.0
+
+
+def _valid_ipv4(s):
+    parts = (s or "").strip().split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        return all(0 <= int(p) <= 255 for p in parts)
+    except ValueError:
+        return False
+
+
+def _ip_cache_path():
+    base = os.environ.get("LOCALAPPDATA") or ""
+    if not base:
+        return None
+    return os.path.join(base, "ESP32-S3-MacroPad", "device_ip.txt")
+
+
+def _load_cached_device_ip():
+    p = _ip_cache_path()
+    if not p:
+        return None
+    try:
+        if os.path.isfile(p):
+            ip = open(p, encoding="utf-8", errors="ignore").read().strip()
+            return ip if _valid_ipv4(ip) else None
+    except Exception:
+        pass
+    return None
+
+
+def _save_cached_device_ip(ip):
+    p = _ip_cache_path()
+    if not p:
+        return
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(ip + "\n")
+    except Exception:
+        pass
+
+
+def set_device_ip(ip):
+    global _DEVICE_IP
+    ip = (ip or "").strip()
+    if not _valid_ipv4(ip):
+        return None
+    with _IP_LOCK:
+        old = _DEVICE_IP
+        _DEVICE_IP = ip
+    if old != ip:
+        log(f"游戏遥测目标设备 IP: {ip}（UDP {PCGAME_UDP_PORT}）")
+        _save_cached_device_ip(ip)
+    return ip
+
+
+def get_device_ip():
+    with _IP_LOCK:
+        return _DEVICE_IP
+
+
+def refresh_device_ip_from_link(link, min_interval=15.0):
+    """串口连上设备时顺手刷新设备 WiFi IP（用于向 UDP 20779 发送 ETS2 / CS2 遥测）。"""
+    global _LAST_IP_QUERY
+    now = time.monotonic()
+    with _IP_LOCK:
+        if now - _LAST_IP_QUERY < min_interval:
+            return _DEVICE_IP
+        _LAST_IP_QUERY = now
+    try:
+        resp = link.command("WIFI?", timeout=1.5)
+        if resp and resp.startswith("JSON:"):
+            d = json.loads(resp[5:])
+            ip = d.get("ip") if isinstance(d, dict) else ""
+            if ip:
+                return set_device_ip(str(ip))
+    except Exception:
+        pass
+    return None
+
+
+def _finite(v, default=0.0):
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_num(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+def pack_ets2(fields, active=True):
+    """ETS2 遥测 → 48 字节 UDP 包（必须与固件 PcGameEts2Packet 布局一致）。"""
+    if not active or not fields:
+        return struct.pack(
+            "<4BBb2B9fhH",
+            PCGAME_MAGIC0, PCGAME_MAGIC1, PCGAME_VERSION, PCGAME_TYPE_ETS2,
+            0, 0, 0, 0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0,
+        )
+    flags = 1
+    if fields.get("paused"):
+        flags |= 2
+    if fields.get("cruise_on"):
+        flags |= 4
+    if fields.get("engine_on"):
+        flags |= 8
+    gear = int(_clamp_num(int(_finite(fields.get("gear"), 0)), -128, 127))
+    rest = int(_clamp_num(int(_finite(fields.get("rest_minutes"), 0)), 0, 32767))
+    vals = [
+        _clamp_num(_finite(fields.get("speed_kmh"), 0.0), -999.0, 999.0),
+        _clamp_num(_finite(fields.get("rpm"), 0.0), 0.0, 20000.0),
+        _clamp_num(_finite(fields.get("rpm_max"), 0.0), 0.0, 20000.0),
+        _clamp_num(_finite(fields.get("fuel"), 0.0), 0.0, 100000.0),
+        _clamp_num(_finite(fields.get("fuel_capacity"), 0.0), 0.0, 100000.0),
+        _clamp_num(_finite(fields.get("nav_distance"), 0.0), 0.0, 1.0e9),
+        _clamp_num(_finite(fields.get("nav_time"), 0.0), 0.0, 1.0e7),
+        _clamp_num(_finite(fields.get("nav_speed_limit"), 0.0), 0.0, 999.0),
+        _clamp_num(_finite(fields.get("cruise_speed"), 0.0), 0.0, 999.0),
+    ]
+    return struct.pack(
+        "<4BBb2B9fhH",
+        PCGAME_MAGIC0, PCGAME_MAGIC1, PCGAME_VERSION, PCGAME_TYPE_ETS2,
+        flags, gear, 0, 0, *vals, rest, 0,
+    )
+
+
+class Ets2Reader:
+    """读取 ETS2 遥测插件共享内存 Local\\Ets2TelemetryServer（Funbit Ets2TelemetryStructure v4）。"""
+    MAP_NAME = r"Local\Ets2TelemetryServer"
+    MAP_SIZE = 1012
+    OFF_SPEED = 24
+    OFF_GEAR = 64
+    OFF_RPM = 80
+    OFF_RPM_MAX = 84
+    OFF_FUEL = 88
+    OFF_FUEL_CAP = 92
+    OFF_PAUSED = 4
+    OFF_TIME_ABS = 160
+    OFF_CRUISE_ON = 580
+    OFF_ENGINE_ON = 585
+    OFF_CRUISE_SPEED = 684
+    OFF_NEXT_REST = 968
+    OFF_DISPLAYED_GEAR = 996
+    OFF_NAV_DIST = 1000
+    OFF_NAV_TIME = 1004
+    OFF_NAV_LIMIT = 1008
+
+    def __init__(self):
+        self._handle = None
+        self._view = None
+        self._last_proc_check = 0.0
+        self._proc_running = False
+        self._k32 = None
+        if os.name == "nt":
+            try:
+                from ctypes import wintypes
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.OpenFileMappingW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+                k32.OpenFileMappingW.restype = wintypes.HANDLE
+                k32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                              wintypes.DWORD, ctypes.c_size_t]
+                k32.MapViewOfFile.restype = ctypes.c_void_p
+                k32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+                k32.UnmapViewOfFile.restype = wintypes.BOOL
+                k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                k32.CloseHandle.restype = wintypes.BOOL
+                self._k32 = k32
+            except Exception:
+                self._k32 = None
+
+    def _game_running(self):
+        now = time.monotonic()
+        if now - self._last_proc_check < 1.0:
+            return self._proc_running
+        self._last_proc_check = now
+        running = False
+        try:
+            for p in psutil.process_iter(["name"]):
+                nm = (p.info.get("name") or "").lower()
+                if nm in ("eurotrucks2.exe", "eurotrucks2"):
+                    running = True
+                    break
+        except Exception:
+            running = False
+        self._proc_running = running
+        return running
+
+    def close(self):
+        if self._k32 is not None:
+            try:
+                if self._view:
+                    self._k32.UnmapViewOfFile(self._view)
+            except Exception:
+                pass
+            try:
+                if self._handle:
+                    self._k32.CloseHandle(self._handle)
+            except Exception:
+                pass
+        self._view = None
+        self._handle = None
+
+    def _open(self):
+        if self._view:
+            return True
+        if self._k32 is None:
+            return False
+        try:
+            handle = self._k32.OpenFileMappingW(0x0004, False, self.MAP_NAME)   # FILE_MAP_READ
+            if not handle:
+                return False
+            view = self._k32.MapViewOfFile(handle, 0x0004, 0, 0, self.MAP_SIZE)
+            if not view:
+                self._k32.CloseHandle(handle)
+                return False
+            self._handle = handle
+            self._view = view
+            return True
+        except Exception:
+            self.close()
+            return False
+
+    def poll(self):
+        """返回 (active, fields)。ETS2 未运行 / 共享内存不可用时 active=False。"""
+        if os.name != "nt" or self._k32 is None:
+            return False, None
+        if not self._game_running():
+            self.close()
+            return False, None
+        if not self._open():
+            return False, None
+        try:
+            raw = ctypes.string_at(self._view, self.MAP_SIZE)
+        except Exception:
+            self.close()
+            return False, None
+        return parse_ets2_raw(raw)
+
+
+def parse_ets2_raw(raw):
+    """解析 1012 字节 Ets2TelemetryStructure 共享内存快照，返回 (active, fields)。"""
+    if raw is None or len(raw) < Ets2Reader.MAP_SIZE:
+        return False, None
+    try:
+        rev = struct.unpack_from("<I", raw, 8)[0]
+        time_abs = struct.unpack_from("<i", raw, Ets2Reader.OFF_TIME_ABS)[0]
+        if rev == 0 or time_abs == 0:
+            return False, None
+        f32 = lambda off: struct.unpack_from("<f", raw, off)[0]
+        i32 = lambda off: struct.unpack_from("<i", raw, off)[0]
+        gear = i32(Ets2Reader.OFF_GEAR)
+        disp_gear = i32(Ets2Reader.OFF_DISPLAYED_GEAR)
+        shown_gear = disp_gear if (disp_gear != 0 or gear == 0) else gear
+        next_rest = i32(Ets2Reader.OFF_NEXT_REST)
+        rest_min = max(0, next_rest - time_abs)
+        return True, {
+            "paused": struct.unpack_from("<I", raw, Ets2Reader.OFF_PAUSED)[0] != 0,
+            "cruise_on": raw[Ets2Reader.OFF_CRUISE_ON] != 0,
+            "engine_on": raw[Ets2Reader.OFF_ENGINE_ON] != 0,
+            "gear": shown_gear,
+            "speed_kmh": f32(Ets2Reader.OFF_SPEED) * 3.6,
+            "rpm": f32(Ets2Reader.OFF_RPM),
+            "rpm_max": f32(Ets2Reader.OFF_RPM_MAX),
+            "fuel": f32(Ets2Reader.OFF_FUEL),
+            "fuel_capacity": f32(Ets2Reader.OFF_FUEL_CAP),
+            "nav_distance": f32(Ets2Reader.OFF_NAV_DIST),
+            "nav_time": f32(Ets2Reader.OFF_NAV_TIME),
+            "nav_speed_limit": f32(Ets2Reader.OFF_NAV_LIMIT) * 3.6,
+            "cruise_speed": f32(Ets2Reader.OFF_CRUISE_SPEED) * 3.6,
+            "rest_minutes": rest_min,
+        }
+    except Exception:
+        return False, None
+
+
+WEAPON_DISPLAY_NAMES = {
+    "ak47": "AK-47", "m4a1": "M4A4", "m4a1_silencer": "M4A1-S", "awp": "AWP",
+    "deagle": "Deagle", "usp_silencer": "USP-S", "glock": "Glock", "hkp2000": "P2000",
+    "p250": "P250", "fiveseven": "Five-SeveN", "tec9": "Tec-9", "cz75a": "CZ75",
+    "elite": "Dual Berettas", "galilar": "Galil", "famas": "FAMAS", "sg556": "SG 553",
+    "aug": "AUG", "ssg08": "SSG 08", "scar20": "SCAR-20", "g3sg1": "G3SG1",
+    "mac10": "MAC-10", "mp9": "MP9", "mp7": "MP7", "mp5sd": "MP5-SD", "ump45": "UMP-45",
+    "p90": "P90", "bizon": "PP-Bizon", "nova": "Nova", "xm1014": "XM1014", "mag7": "MAG-7",
+    "sawedoff": "Sawed-Off", "m249": "M249", "negev": "Negev", "knife": "Knife",
+    "knife_t": "Knife", "taser": "Zeus", "c4": "C4",
+}
+
+
+def _gsi_num(d, key, default=0.0):
+    if not isinstance(d, dict):
+        return float(default)
+    v = d.get(key, default)
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    return _finite(v, float(default))
+
+
+def _gsi_truthy(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v != 0
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
+def _parse_gsi_seconds(v):
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return max(0, int(round(float(v))))
+    s = str(v).strip()
+    if not s:
+        return None
+    try:
+        return max(0, int(round(float(s))))
+    except ValueError:
+        pass
+    if ":" in s:
+        try:
+            total = 0.0
+            for part in s.split(":"):
+                total = total * 60.0 + float(part)
+            return max(0, int(round(total)))
+        except ValueError:
+            return None
+    return None
+
+
+def _cs2_round_phase(raw):
+    p = (raw or "").strip().lower()
+    if p == "freezetime":
+        return 1
+    if p == "live":
+        return 2
+    if p in ("over", "gameover", "intermission", "ended"):
+        return 3
+    if p == "warmup":
+        return 4
+    return 0
+
+
+def parse_cs2_gsi(payload):
+    """解析 CS2 GSI JSON，返回字段 dict（含 active）。不在对局中时 active=False。"""
+    if not isinstance(payload, dict):
+        return None
+    mapd = payload.get("map") if isinstance(payload.get("map"), dict) else {}
+    roundd = payload.get("round") if isinstance(payload.get("round"), dict) else {}
+    player = payload.get("player") if isinstance(payload.get("player"), dict) else None
+    state = player.get("state") if isinstance(player, dict) and isinstance(player.get("state"), dict) else None
+    stats = player.get("match_stats") if isinstance(player, dict) and isinstance(player.get("match_stats"), dict) else {}
+    active = bool(player is not None and state is not None)
+
+    team = str(player.get("team", "")).upper() if player else ""
+    team_t = team in ("T", "TERRORIST", "TERRORISTS")
+    health = int(_clamp_num(_gsi_num(state, "health", 0), 0, 100)) if state else 0
+    armor = int(_clamp_num(_gsi_num(state, "armor", 0), 0, 100)) if state else 0
+    helmet = bool(state and _gsi_truthy(state.get("helmet")))
+    defuse_kit = bool(state and _gsi_truthy(state.get("defusekit")))
+    money = int(_clamp_num(_gsi_num(state, "money", 0), 0, 65535)) if state else 0
+    kills = int(_clamp_num(_gsi_num(stats, "kills", 0), 0, 255))
+    deaths = int(_clamp_num(_gsi_num(stats, "deaths", 0), 0, 255))
+    assists = int(_clamp_num(_gsi_num(stats, "assists", 0), 0, 255))
+
+    weapons = player.get("weapons") if player and isinstance(player.get("weapons"), dict) else {}
+    best = None
+    best_rank = 99
+    for w in weapons.values():
+        if not isinstance(w, dict):
+            continue
+        wname = str(w.get("name", "")).strip().lower()
+        wstate = str(w.get("state", "")).strip().lower()
+        if wstate == "active":
+            rank = 0
+        elif wstate == "holstered":
+            rank = 2
+        else:
+            rank = 1
+        if wname in ("weapon_c4", "weapon_incgrenade", "weapon_molotov", "weapon_hegrenade",
+                     "weapon_flashbang", "weapon_smokegrenade", "weapon_decoy"):
+            if rank != 0:
+                continue
+        if rank < best_rank:
+            best_rank = rank
+            best = w
+        if rank == 0:
+            break
+    weapon_name = ""
+    ammo_clip = 0
+    ammo_reserve = 0
+    if best is not None:
+        raw_name = str(best.get("name", "")).strip()
+        short = raw_name[7:] if raw_name.lower().startswith("weapon_") else raw_name
+        weapon_name = WEAPON_DISPLAY_NAMES.get(short.lower(), short.upper() if short.isascii() else short)
+        ammo_clip = int(_clamp_num(_gsi_num(best, "ammo_clip", 0), 0, 255))
+        ammo_reserve = int(_clamp_num(_gsi_num(best, "ammo_reserve", 0), 0, 255))
+    # 武器名最多 15 个 ASCII 字符
+    weapon_name = weapon_name.encode("ascii", "ignore").decode("ascii")[:15]
+
+    team_ct = mapd.get("team_ct") if isinstance(mapd.get("team_ct"), dict) else {}
+    team_t_d = mapd.get("team_t") if isinstance(mapd.get("team_t"), dict) else {}
+    score_ct = int(_clamp_num(_gsi_num(team_ct, "score", 0), 0, 255))
+    score_t = int(_clamp_num(_gsi_num(team_t_d, "score", 0), 0, 255))
+
+    pc = payload.get("phase_countdowns") if isinstance(payload.get("phase_countdowns"), dict) else {}
+    bomb = payload.get("bomb") if isinstance(payload.get("bomb"), dict) else {}
+    bomb_state = str(bomb.get("state", "")).strip().lower()
+    bomb_planted = bomb_state in ("planted", "defusing")
+    bomb_defusing = bomb_state == "defusing"
+    phase_raw = pc.get("phase") or roundd.get("phase") or mapd.get("phase") or ""
+    phase = _cs2_round_phase(str(phase_raw))
+    time_sec = _parse_gsi_seconds(pc.get("phase_ends_in"))
+    if time_sec is None:
+        time_sec = _parse_gsi_seconds(roundd.get("phase_ends_in"))
+    if bomb_planted:
+        bomb_t = _parse_gsi_seconds(bomb.get("countdown"))
+        if bomb_t is not None:
+            time_sec = bomb_t
+    if phase == 3 and not bomb_planted:
+        time_sec = 0
+    if time_sec is None:
+        time_sec = 0xFFFF
+    time_sec = int(_clamp_num(time_sec, 0, 65535))
+
+    flags = 0
+    if active:
+        flags |= 0x01
+    if active and health > 0:
+        flags |= 0x02
+    if active and helmet:
+        flags |= 0x04
+    if active and defuse_kit:
+        flags |= 0x08
+    if active and bomb_planted:
+        flags |= 0x10
+    if active and bomb_defusing:
+        flags |= 0x20
+    if active and team_t:
+        flags |= 0x40
+    return {
+        "active": active,
+        "flags": flags,
+        "health": health if active else 0,
+        "armor": armor if active else 0,
+        "ammo_clip": ammo_clip if active else 0,
+        "ammo_reserve": ammo_reserve if active else 0,
+        "kills": kills if active else 0,
+        "deaths": deaths if active else 0,
+        "assists": assists if active else 0,
+        "score_ct": score_ct,
+        "score_t": score_t,
+        "round_phase": phase,
+        "round_time_sec": time_sec,
+        "money": money if active else 0,
+        "weapon": weapon_name if active else "",
+        "map": str(mapd.get("name", "")) if isinstance(mapd, dict) else "",
+    }
+
+
+def _pack_cs2_raw(fields):
+    weapon = str((fields or {}).get("weapon", ""))[:15].encode("ascii", "ignore")
+    weapon = weapon + b"\x00" * (16 - len(weapon))
+    f = fields or {}
+    return struct.pack(
+        "<4B12BHH16s",
+        PCGAME_MAGIC0, PCGAME_MAGIC1, PCGAME_VERSION, PCGAME_TYPE_CS2,
+        int(f.get("flags", 0)), int(f.get("health", 0)), int(f.get("armor", 0)),
+        int(f.get("ammo_clip", 0)), int(f.get("ammo_reserve", 0)),
+        int(f.get("kills", 0)), int(f.get("deaths", 0)), int(f.get("assists", 0)),
+        int(f.get("score_ct", 0)), int(f.get("score_t", 0)),
+        int(f.get("round_phase", 0)), 0,
+        int(f.get("round_time_sec", 0xFFFF)), int(f.get("money", 0)),
+        weapon,
+    )
+
+
+def cs2_inactive_packet():
+    return _pack_cs2_raw({"round_time_sec": 0xFFFF})
+
+
+def pack_cs2(fields):
+    """CS2 GSI 解析结果 → 36 字节 UDP 包（必须与固件 PcGameCs2Packet 布局一致）。"""
+    if not fields or not fields.get("active"):
+        return cs2_inactive_packet()
+    return _pack_cs2_raw(fields)
+
+
+def cs2_gsi_cfg_text(port):
+    return (
+        '"MacroPad GSI v1.0"\n'
+        '{\n'
+        f'\t"uri" "http://127.0.0.1:{int(port)}"\n'
+        '\t"timeout" "5.0"\n'
+        '\t"buffer"  "0.1"\n'
+        '\t"throttle" "0.1"\n'
+        '\t"heartbeat" "5.0"\n'
+        '\t"auth"\n'
+        '\t{\n'
+        f'\t\t"token" "{CS2_GSI_TOKEN}"\n'
+        '\t}\n'
+        '\t"data"\n'
+        '\t{\n'
+        '\t\t"provider"            "1"\n'
+        '\t\t"map"                 "1"\n'
+        '\t\t"round"               "1"\n'
+        '\t\t"player_id"           "1"\n'
+        '\t\t"player_state"        "1"\n'
+        '\t\t"player_weapons"      "1"\n'
+        '\t\t"player_match_stats"  "1"\n'
+        '\t\t"phase_countdowns"    "1"\n'
+        '\t\t"bomb"                "1"\n'
+        '\t}\n'
+        '}\n'
+    )
+
+
+def _steam_library_roots():
+    roots = set()
+    try:
+        import winreg
+        for hive, sub, name in (
+            (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+        ):
+            try:
+                v = winreg.QueryValueEx(winreg.OpenKey(hive, sub), name)[0]
+                if v:
+                    roots.add(os.path.normpath(v))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    vdf_roots = list(roots) + [r"D:\applications\steam", r"C:\Program Files (x86)\Steam",
+                               r"C:\Program Files\Steam", r"G:\Steam"]
+    for sr in vdf_roots:
+        vf = os.path.join(sr, "steamapps", "libraryfolders.vdf")
+        if os.path.isfile(vf):
+            try:
+                txt = open(vf, encoding="utf-8", errors="ignore").read()
+                for m in re.finditer(r'"path"\s+"([^"]+)"', txt):
+                    roots.add(os.path.normpath(m.group(1).replace("\\\\", "\\")))
+            except Exception:
+                pass
+    for drv in ("C", "D", "E", "F", "G", "H"):
+        for sub in ("SteamLibrary", "Steam", r"Games\SteamLibrary"):
+            p = f"{drv}:\\{sub}"
+            if os.path.isdir(p):
+                roots.add(p)
+    return roots
+
+
+def find_cs2_cfg_dirs():
+    """返回所有存在的 CS2 game/csgo/cfg 目录（本机可能有多份旧/新安装，全部写入确保当前库生效）。"""
+    env = (os.environ.get("MACROPAD_CS2_CFG_DIR") or "").strip()
+    cands = []
+    if env:
+        cands.append(env)
+    for root in sorted(_steam_library_roots()):
+        cands.append(os.path.join(root, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg"))
+        cands.append(os.path.join(root, "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg"))
+    try:
+        for p in psutil.process_iter(["name", "exe"]):
+            nm = (p.info.get("name") or "").lower()
+            exe = p.info.get("exe")
+            if nm in ("cs2.exe", "csgo.exe") and exe:
+                game_dir = os.path.dirname(os.path.dirname(os.path.dirname(exe)))
+                cands.append(os.path.join(game_dir, "csgo", "cfg"))
+    except Exception:
+        pass
+    out = []
+    seen = set()
+    for c in cands:
+        if not c:
+            continue
+        c = os.path.normpath(c)
+        key = c.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if os.path.isdir(c):
+            out.append(c)
+    return out
+
+
+def find_cs2_cfg_dir():
+    dirs = find_cs2_cfg_dirs()
+    return dirs[0] if dirs else None
+
+
+def install_cs2_gsi_cfg(port, quiet=False):
+    dirs = find_cs2_cfg_dirs()
+    if not dirs:
+        if not quiet:
+            warn("未找到 CS2 的 game/csgo/cfg 目录（CS2 未安装或路径特殊）；可设置 MACROPAD_CS2_CFG_DIR 环境变量")
+        return None
+    content = cs2_gsi_cfg_text(port)
+    last_ok = None
+    for cfg_dir in dirs:
+        path = os.path.join(cfg_dir, CS2_GSI_CONFIG_NAME)
+        try:
+            old = None
+            if os.path.isfile(path):
+                old = open(path, encoding="utf-8", errors="ignore").read()
+            if old != content:
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(content)
+                log(f"已写入 CS2 GSI 配置: {path}（下一次启动 CS2 生效）")
+            elif not quiet:
+                log(f"CS2 GSI 配置已是最新: {path}")
+            last_ok = path
+        except Exception as exc:
+            warn(f"写入 CS2 GSI 配置失败: {path} ({exc})")
+    return last_ok
+
+
+class GameBridge:
+    """后台线程：轮询 ETS2 共享内存 + 接收 CS2 GSI HTTP，把遥测通过 UDP 发到设备。"""
+
+    def __init__(self, args):
+        self.args = args
+        self.port = int(getattr(args, "cs2_gsi_port", CS2_GSI_DEFAULT_PORT) or CS2_GSI_DEFAULT_PORT)
+        self.ets2 = Ets2Reader()
+        self.cs2_lock = threading.Lock()
+        self.cs2_packet = cs2_inactive_packet()
+        self.cs2_last_gsi = 0.0
+        self.cs2_active = False
+        self.cs2_reported = False
+        self.ets2_active = False
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.server = None
+        self.udp = None
+        self._throttle = {}
+
+    def _warn_every(self, key, msg, interval=30.0):
+        now = time.monotonic()
+        if now - self._throttle.get(key, 0.0) >= interval:
+            self._throttle[key] = now
+            warn(msg)
+
+    def _make_server(self):
+        bridge = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *a):
+                pass
+
+            def do_POST(self):
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if n < 0 or n > 512 * 1024:
+                        self.send_response(413)
+                        self.end_headers()
+                        return
+                    body = self.rfile.read(n) if n else b""
+                    payload = json.loads(body.decode("utf-8", "replace"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("bad payload")
+                    auth = payload.get("auth")
+                    token = auth.get("token") if isinstance(auth, dict) else None
+                    if token != CS2_GSI_TOKEN:
+                        self.send_response(403)
+                        self.end_headers()
+                        self.wfile.write(b"forbidden")
+                        return
+                    bridge.update_cs2(payload)
+                    data = b"OK"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except Exception:
+                    try:
+                        self.send_response(400)
+                        self.end_headers()
+                    except Exception:
+                        pass
+
+            def do_GET(self):
+                data = b"MacroPad CS2 GSI bridge"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        return Server(("127.0.0.1", self.port), Handler)
+
+    def start(self):
+        install_cs2_gsi_cfg(self.port)
+        try:
+            self.server = self._make_server()
+            threading.Thread(target=self.server.serve_forever, name="cs2-gsi", daemon=True).start()
+            log(f"CS2 GSI 监听: http://127.0.0.1:{self.port}（游戏内 cfg: {CS2_GSI_CONFIG_NAME}）")
+        except Exception as exc:
+            self.server = None
+            warn(f"CS2 GSI 端口 {self.port} 启动失败（可能被占用）: {exc}；ETS2 桥仍可用")
+        self.thread = threading.Thread(target=self._run, name="game-bridge", daemon=True)
+        self.thread.start()
+        log(f"游戏遥测桥已启动：ETS2 共享内存 + CS2 GSI → UDP {PCGAME_UDP_PORT}（设备 WiFi）")
+
+    def update_cs2(self, payload):
+        fields = parse_cs2_gsi(payload)
+        if fields is None:
+            return
+        pkt = pack_cs2(fields)
+        with self.cs2_lock:
+            self.cs2_packet = pkt
+            self.cs2_last_gsi = time.monotonic()
+            self.cs2_active = bool(fields.get("active"))
+        if fields.get("active") and not self.cs2_reported:
+            self.cs2_reported = True
+            m = fields.get("map") or "?"
+            log(f"CS2 GSI 已连接（地图 {m}）")
+
+    def _send(self, pkt):
+        ip = get_device_ip()
+        if not ip:
+            self._warn_every("noip", "等待设备 IP 以发送游戏遥测：串口连上设备后自动获取，或用 --game-udp-ip 指定", 60.0)
+            return
+        try:
+            if self.udp is None:
+                self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                self.udp.setblocking(False)
+            self.udp.sendto(pkt, (ip, PCGAME_UDP_PORT))
+        except OSError as exc:
+            self._warn_every("udp", f"发送游戏遥测 UDP 失败（{ip}:{PCGAME_UDP_PORT}）: {exc}", 10.0)
+
+    def _run(self):
+        next_ets2 = 0.0
+        next_cs2 = 0.0
+        while not self.stop_event.is_set():
+            now = time.monotonic()
+            if now >= next_ets2:
+                next_ets2 = now + 1.0 / PCGAME_ETS2_RATE
+                active, fields = self.ets2.poll()
+                self._send(pack_ets2(fields, active))
+                if active != self.ets2_active:
+                    self.ets2_active = active
+                    if active:
+                        log(f"ETS2 遥测已连接（{_finite((fields or {}).get('speed_kmh'), 0.0):.0f} km/h）")
+                    else:
+                        log("ETS2 遥测等待中（打开欧卡2并进入驾驶后自动显示）")
+            if now >= next_cs2:
+                next_cs2 = now + 1.0 / PCGAME_CS2_RATE
+                with self.cs2_lock:
+                    fresh = self.cs2_active and (now - self.cs2_last_gsi) <= CS2_GSI_EXPIRE_SEC
+                    pkt = self.cs2_packet if fresh else cs2_inactive_packet()
+                    timed_out = self.cs2_active and not fresh
+                    if timed_out:
+                        self.cs2_active = False
+                        self.cs2_reported = False
+                if timed_out:
+                    log("CS2 GSI 超时（游戏退出或回到主菜单）")
+                self._send(pkt)
+            wake = min(next_ets2, next_cs2) - time.monotonic()
+            self.stop_event.wait(max(0.005, min(0.05, wake)))
+
+    def stop(self):
+        self.stop_event.set()
+        if self.server is not None:
+            try:
+                self.server.shutdown()
+                self.server.server_close()
+            except Exception:
+                pass
+            self.server = None
+        self.ets2.close()
+        try:
+            if self.udp is not None:
+                self.udp.close()
+        except Exception:
+            pass
+        self.udp = None
+
+
+def start_game_bridge(args):
+    ip = (getattr(args, "game_udp_ip", None) or os.environ.get("MACROPAD_IP") or "").strip()
+    if ip:
+        set_device_ip(ip)
+    else:
+        cached = _load_cached_device_ip()
+        if cached:
+            set_device_ip(cached)
+    bridge = GameBridge(args)
+    bridge.start()
+    return bridge
 
 
 # ---------------------------------------------------------------------------
@@ -1061,7 +1912,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.2.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画（v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.3.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画，并后台桥接欧卡2/CS2 遥测到设备游戏页（v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -1077,6 +1928,16 @@ def parse_args(argv=None):
 
             环境变量:
               MACROPAD_PORT    等同于 --port（--port 优先）
+              MACROPAD_IP      等同于 --game-udp-ip（设备当前 WiFi IP，可省略自动从串口获取）
+              MACROPAD_CS2_CFG_DIR  CS2 的 game/csgo/cfg 目录（通常自动探测，无需设置）
+
+            v5.3.0 游戏遥测桥（默认后台开启，--no-game-bridge 关闭）:
+              欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存（Local\\Ets2TelemetryServer），
+                            在游戏里进入驾驶后每 0.1s 通过 UDP 20779 发给设备；
+              CS2：启动本机 HTTP 接收 GSI（默认 127.0.0.1:3052），并自动写入
+                   game/csgo/cfg/gamestate_integration_macropad.cfg（重启 CS2 生效）。
+              设备端“游戏模式”页：手柄模式自动进入，双击编码器在 DiRT / 欧卡2 / CS2 间切换，
+              长按编码器退出游戏页回到最近普通页。
 
             依赖:
               pip install pyserial psutil                 # 必需
@@ -1111,11 +1972,19 @@ def parse_args(argv=None):
     p.add_argument("--yield-port", action="store_true",
                    help="共享串口模式：每次推送后关闭串口并休眠到下次推送，方便配置工具随时连接（不能与 --gif 同时使用）")
     p.add_argument("--log-file", metavar="PATH", help="把运行日志追加写入文件（开机自启 / pythonw 隐藏运行时使用）")
+    p.add_argument("--no-game-bridge", action="store_true",
+                   help="关闭后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779）")
+    p.add_argument("--game-udp-ip", metavar="IP",
+                   help="设备当前 WiFi IP（默认从串口 WIFI? 自动获取；也可用环境变量 MACROPAD_IP）")
+    p.add_argument("--cs2-gsi-port", type=int, default=CS2_GSI_DEFAULT_PORT,
+                   help=f"CS2 GSI 本机 HTTP 监听端口（默认 {CS2_GSI_DEFAULT_PORT}；SimHub 使用 3051）")
     p.add_argument("--version", action="version", version=f"%(prog)s {AGENT_VERSION}")
 
     args = p.parse_args(argv)
     if args.list_ports:
         return args
+    if args.cs2_gsi_port < 1 or args.cs2_gsi_port > 65535:
+        p.error("--cs2-gsi-port 必须在 1..65535 之间")
     if args.yield_port and args.gif:
         p.error("--yield-port 不能与 --gif 同时使用（GIF 推流需要持续占用串口；推 GIF 时请先关闭配置工具）")
     if args.city is not None:
@@ -1211,6 +2080,10 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
             time.sleep(retry_delay)
             continue
 
+        try:
+            refresh_device_ip_from_link(link)
+        except Exception:
+            pass
         if (not first_logged) or port != last_port:
             log(_firmware_banner(link, port, shared=True))
             first_logged = True
@@ -1241,6 +2114,14 @@ def main(argv=None):
         return cmd_list_ports()
     if args.log_file:
         open_log_file(args.log_file)
+
+    # v5.3：后台游戏遥测桥（ETS2 共享内存 + CS2 GSI → 设备 UDP 20779），独立于串口会话
+    bridge = None
+    if not args.no_game_bridge and not args.once:
+        try:
+            bridge = start_game_bridge(args)
+        except Exception as exc:
+            warn(f"启动游戏遥测桥失败: {exc}")
 
     frames = None
     if args.gif:
@@ -1298,6 +2179,10 @@ def main(argv=None):
                 continue
 
             log(_firmware_banner(link, port))
+            try:
+                refresh_device_ip_from_link(link, min_interval=0.0)
+            except Exception:
+                pass
 
             try:
                 if args.once:

@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.2.0"`，`FW_PROTOCOL 5`）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.3.0"`，`FW_PROTOCOL 6`）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -11,10 +11,10 @@
 > - v4.0.0 / v5.x 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
 >   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128，6 页中文界面（v5.1：设备状态 / 电脑状态 / 天气 / 动画 / 网络信息 / 仅手柄模式的游戏模式）。
 > - v5.0.0+ 的 **WiFi 使用 ESP32-S3 模组内置天线（2.4GHz）**，**不需要额外接线，也不占用任何 GPIO**；不配置 WiFi 也能离线使用
->   （v5.1.0 的游戏模式仪表复用同一 WiFi 接收 DiRT Rally 2.0 UDP 遥测，同样不需要接线）。
+>   （v5.1.0 的 DiRT Rally 2.0 游戏仪表用 UDP 20778；v5.3.0 的欧卡2 / CS2 遥测用 UDP 20779，均由同一 WiFi 接收，不需要额外接线）。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
 >   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 / v5 的 TFT 引脚已避开）。
-> - v5.2.0 固件约 1.38MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）。
+> - v5.3.0 固件约 1.39MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）。
 
 ---
 
@@ -145,14 +145,16 @@ gamepadOn = digitalRead(GPIO9)  == LOW;
 - 编码器每转一格（一个 detent）固件按 **4 次电平跳变**计算。
 - 如果旋转方向相反，把 A/B 两根线对调，或对调固件里的
   `ENC_CLK_PIN` / `ENC_DT_PIN`。
-- 编码器中间按键（v5.1.0）：
-  - **双击**（两次短按间隔 ≤ 0.32s）：切换到下一个可用显示页面（普通模式 5 页；**手柄模式 6 页，含「游戏模式」**），写入 NVS 并上报 `DISP:PAGE=n`；
+- 编码器中间按键（v5.1.0；v5.3.0 游戏页专用手势）：
+  - 普通页 **双击**（两次短按间隔 ≤ 0.32s）：切换到下一个可用显示页面（普通模式 5 页；**手柄模式 6 页，含「游戏模式」**），写入 NVS 并上报 `DISP:PAGE=n`；
+  - **游戏页（手柄模式）双击**：切换当前游戏 `DiRT Rally 2.0 → 欧卡2 → CS2`，写入 NVS `gameSel` 并上报 `GAME:SEL=n`；
   - **单击**：执行配置的动作，但要等约 0.32s 双击判定结束才触发（长按会取消挂起的单击）；
-  - **长按约 0.65 秒（≥650ms）**：打开 TFT 屏幕的**中文系统菜单**（v5.0.0 起；v4.0.0 为长按直接切页），松手后不会再触发短按动作。
-    菜单内：**旋转**移动光标 / 调值，**短按**确认（立即响应），**长按**返回 / 取消 / 退出；菜单里选“显示页面”切换可用页面（手柄模式额外有「游戏模式」）。
-    菜单打开期间自动轮播暂停、编码器不输出 HID（详见 `usage.zh-CN.md` 5.3）。
+  - 普通页 **长按约 0.65 秒（≥650ms）**：打开 TFT 屏幕的**中文系统菜单**（v5.0.0 起；v4.0.0 为长按直接切页），松手后不会再触发短按动作。
+    **游戏页长按**：退出游戏页并自动回到最近一次普通页（`DISP:PAGE=n`），不打开系统菜单。
+    菜单内：**旋转**移动光标 / 调值，**短按**确认（立即响应），**长按**返回 / 取消 / 退出；菜单里选“显示页面”切换可用页面（手柄模式额外有「游戏模式」），
+    选“内置动画”循环切换 5 个内置动画（v5.3.0）。菜单打开期间自动轮播暂停、编码器不输出 HID（详见 `usage.zh-CN.md` 5.3）。
 - **手柄模式自动显示游戏模式页**：模式开关拨到 GAMEPAD（GPIO9 低）时屏幕自动切到第 6 页「游戏模式」，其他模式不可见 / 不可切换；
-  手柄模式下仍可用编码器双击 / 菜单切到其他页面。游戏页等待 / 仪表数据来自 WiFi UDP 20778（DiRT Rally 2.0 遥测），不占额外引脚。
+  手柄模式下仍可用编码器双击 / 菜单切到其他页面。游戏中心数据来自 WiFi：DiRT Rally 2.0 UDP 20778，欧卡2 / CS2 由 `pc-agent.py` 桥接后发到 UDP 20779，不占额外引脚。
 
 ### 5.2 KY-040 模块（带板上电阻）
 
@@ -376,10 +378,10 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
    `DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；再次确认 `VCC` 没有接到 5V。
 8. 用万用表检查 **3V3 与 GND 之间没有短路**，并检查 TFT 的 `VCC`/`GND` 没有接反。
 9. 插 USB，确认电脑识别到 HID 键盘/手柄和 `COMx`。
-10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `INFO?` 应看到 `"protocol":5`、`"wifi":true`、`"pages":6`、`caps` 含 `game-mode` / `enc-dblclick`；发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 6。
+10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `INFO?` 应看到 `"version":"5.3.0"`、`"protocol":6`、`"wifi":true`、`"pages":6`、`caps` 含 `game-mode` / `enc-dblclick` / `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`；发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 6。
 11. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应；若接了 TFT，确认中文启动画面、约 5 秒开机动画（LED + 蜂鸣器 + 进度条）与各页面正常显示，
     编码器双击能切到下一页并上报 `DISP:PAGE=n`，长按 ≥0.65 秒能打开系统菜单（旋转选择 / 短按确认 / 长按返回）。
-    把模式开关拨到手柄档位，屏幕应自动显示「游戏模式」（等待游戏启动动画；收到 UDP 20778 遥测后切为仪表盘）。
+    把模式开关拨到手柄档位，屏幕应自动显示「游戏模式」（等待动画；收到 UDP 20778 / 20779 遥测后切为仪表盘）；页内双击编码器应依次切换 DiRT / 欧卡2 / CS2，长按应回到最近普通页。
 12. （可选）在配置工具“设备 / 备份”页“WiFi 与在线数据”卡片填写 WiFi 与城市并点“保存并应用 WiFi”，发 `WIFI?` 确认 `state` 变为 `connected`；
     NET 页应显示 IP、NTP 时间与天气来源。WiFi 走模组内置天线，不需要接线。
 
@@ -457,7 +459,10 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 时间显示 `--` / 时间不对 | NTP 未同步，或 `tz` 不是合法 POSIX 规则 | 连上 WiFi 后等几秒；`WIFI?` 看 `timeSynced`；`tz` 用 `CST-8` 这类 POSIX 写法（不是 `UTC+8`） |
 | 从键盘映射拨到手柄档位不切换（屏幕 / LED 仍键盘映射） | 模式开关公共端 / GPIO9 接线不通，GPIO9 未拉低；或旧固件偶发误判 | 发 `STATUS?` 看 `pin8`/`pin9`（v5.2.0+）：手柄档应为 `pin8=1,pin9=0`；若 `pin9` 恒为 `1` 请检查开关公共端 GND、GPIO9 导线 / 焊点 / 开关触点；v5.2.0 已把模式采样改为 3 次多数表决 |
 | 看不到“游戏模式”页 | 当前不是手柄（GAMEPAD）模式 | 把模式开关拨到手柄档位（GPIO9 接 GND）；进入手柄模式自动显示游戏页，其他模式下列表 / 双击 / `DISP` 都会跳过并拒绝 |
-| 游戏模式一直“等待游戏启动…” / 没有仪表 | 没收到 DiRT Rally 2.0 UDP 遥测（端口 20778） | 确认 `WIFI?` 为 `connected` 且 NET 页有 IP；遥测发送端目标设为「设备 IP:20778」；同一局域网、关闭 AP 隔离、防火墙放行；`DISP?` 的 `game` 应为 `true`（详见 `usage.zh-CN.md` 5.4） |
+| 游戏页一直“等待游戏启动…”（DiRT） | 没收到 DiRT Rally 2.0 UDP 遥测（端口 20778） | 确认 `WIFI?` 为 `connected` 且 NET 页有 IP；遥测发送端目标设为「设备 IP:20778」（或 SimHub UDP Forward 目标为设备当前 IP:20778）；同一局域网、关闭 AP 隔离、防火墙放行；`DISP?` 的 `gameDirt` 应为 `true`（详见 `usage.zh-CN.md` 5.4） |
+| 欧卡2 一直“等待欧卡2数据…” | 没收到 UDP 20779 或 `pc-agent.py` 未运行 / 插件缺失 | 确认 `WIFI?` 的 `ip` 已自动填入 `pc-agent.py` 日志“游戏遥测目标设备 IP”；ETS2 目录 `bin\win_x64\plugins` 有遥测 DLL；进入驾驶后 `DISP?` 的 `gameEts2` 应为 `true`（详见 `usage.zh-CN.md` 5.4） |
+| CS2 一直“等待 CS2 数据…” | GSI 未生效或 `pc-agent.py` 未运行 | 确认 `pc-agent.py` 日志“CS2 GSI 监听: http://127.0.0.1:3052”并写入了 `game\csgo\cfg\gamestate_integration_macropad.cfg`；**重启 CS2** 后进入对局；`DISP?` 的 `gameCs2` 应为 `true`（详见 `usage.zh-CN.md` 5.4） |
+| 自定义图片 / GIF 颜色错乱 | v5.2 固件推帧字节序写反 | 升级到 v5.3.0 固件（`displayPushAnimFrame` 改为 `swapBytes=false`）；在线工具 `Ctrl+F5` 刷新到 v5.3.0 |
 
 ---
 
@@ -474,14 +479,16 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
   初始化与设置：`displayInit()` / `displayLoadSettings()` / `displaySaveSettings()` / `displayApplyBrightness()`；
   页面管理与切页：`pageAllowedForCurrentMode()` / `nextAllowedPage()` / `displaySetPage()` / `cycleDisplayPage()`；
   页面绘制：`drawCurrentPage()`、`drawStatusPage()`、`drawPcPage()`、`drawWeatherPage()`、`drawAnimPage()`、`drawBuiltinAnim()`、`drawNetPage()`，
-  以及游戏模式 `drawGamePage()` / `drawGameWaiting()` / `drawGameDashboard()` / `gameDrawCarRear()`；
+  以及游戏中心 `drawGamePage()`（分发 DiRT / 欧卡2 / CS2）、DiRT `drawGameWaiting()` / `drawGameDashboard()` / `gameDrawCarRear()`、`drawEts2Waiting()` / `drawEts2Dashboard()`、`drawCs2Waiting()` / `drawCs2Dashboard()`；内置动画 `drawAnimRain()` / `drawAnimCompile()` / `drawAnimWave()` / `drawAnimStars()` / `drawAnimBounce()`；
   刷新与启动画面：`displayTick()` / `drawSplashFrame()` / `displaySplashProgress()`；
   中文绘制与截断：`cnFont()`（`lgfx::fonts::efontCN_12`）/ `fitUtf8()`。
 - 系统菜单：`menuOpen()` / `menuRotate()` / `menuShortPress()` / `menuLongPress()` / `menuActivate()` / `drawMenuScreen()`
   （UI 状态 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_EDIT / UI_CONFIRM`；页面选择子页面 `drawMenuPageSelect()` 只列出当前模式可用页）。
 - 开机动画：`bootAnimation()`（`BOOT_ANIM_TOTAL_MS = 5000`，LED 节奏 + 18 音蜂鸣器旋律 + 中文进度条，受 `bootAnimEnabled` 控制）。
-- 游戏模式遥测：`gameTick()`（WiFi 已连接时监听 UDP `GAME_UDP_PORT = 20778`，结构 `DiRTRally2UDP`，≥60 字节包）、`gameTelemetryFresh()`（超时 `GAME_TELEMETRY_TIMEOUT_MS = 2500`）、
-  `gameUdpStart()` / `gameUdpStop()`；数据刷新在 `loop()` 中 `wifiTick()` 之后、`weatherTick()` / `displayTick()` 之前。
+- 游戏中心遥测：`gameTick()`（WiFi 已连接时监听 UDP `GAME_UDP_PORT = 20778` DiRT 原始包与 `PCGAME_UDP_PORT = 20779` pc-agent 的 ETS2/CS2 紧凑包 `PcGameEts2Packet` 48B / `PcGameCs2Packet` 36B）、
+  `gameTelemetryFresh()` / `ets2TelemetryFresh()` / `cs2TelemetryFresh()` / `gameSelTelemetryFresh()`、`gameUdpStart()` / `gameUdpStop()`、`gameSelectSet()` / `gameCycleSel()` / `gameExitToNormalPage()`；
+  数据刷新在 `loop()` 中 `wifiTick()` 之后、`weatherTick()` / `displayTick()` 之前。
+- 内置动画预设：`animPreset`（NVS `animPreset`，0–4）、`drawBuiltinAnim()` 分发、`animPresetNameCn()` / `animPresetShortCn()` / `animPresetAccent()`；`cmdAnim()` 处理 `ANIM preset=...`。
 - WiFi / 在线数据：`wifiTick()`（非阻塞状态机：25 秒连接超时 / 15 秒重试 / 2 秒掉线重连）、`startNtpSync()`、`weatherTick()`、
   `fetchWifiWeather()` / `fetchAirQuality()` / `resolveLocation()`、`loadSystemSettings()` / `saveNetSettings()`；
   串口命令：`cmdWifiQuery()` / `cmdWifi()` / `cmdWifiScan()` / `cmdWifiConnect()` / `cmdWifiReset()` / `cmdWifiRefresh()`，
