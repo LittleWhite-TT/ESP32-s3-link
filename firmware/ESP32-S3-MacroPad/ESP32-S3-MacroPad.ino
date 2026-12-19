@@ -2843,6 +2843,8 @@ static void drawBar(int x, int y, int w, int h, int pct, uint16_t col, uint16_t 
 static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_BG,
                    lgfx::textdatum_t datum = lgfx::textdatum_t::top_left) {
   ui->setFont(cnFont());
+  // v5.4：中文字体固定 1 倍字号，避免调用方先前 setTextSize(2.0/3.0) 后 drawCn 沿用放大字号（如开机动画阶段文字溢出）
+  ui->setTextSize(1.0f);
   ui->setTextDatum(datum);
   ui->setTextColor(fg, bg);
   ui->drawString(text, x, y);
@@ -7428,6 +7430,7 @@ static void bootDrawFrame(uint32_t t) {
   else if (t >= 2000) stage = 2;
   else if (t >= 950) stage = 1;
   const int pct = (t >= 4600) ? 100 : (int)((t * 100UL) / 4600UL);
+  ui->setTextSize(1.0f);
   drawCn(10, 98, stages[stage], stage == 4 ? C_GREEN : C_TEXT, C_BG);
   char pb[8];
   snprintf(pb, sizeof(pb), "%d%%", pct);
