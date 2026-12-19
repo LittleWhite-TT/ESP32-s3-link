@@ -1315,6 +1315,7 @@ async function releaseSerial() {
     const m = String((e && (e.message || e.name)) || e || '').toLowerCase();
     // 端口本来就没开、或设备已经拔掉，都视为已释放
     const alreadyGone = m.includes('not open') || m.includes('notopenerror') ||
+      m.includes('closed') || m.includes('invalidstate') ||
       m.includes('device lost') || m.includes('no device') || m.includes('disconnected');
     if (!alreadyGone) {
       // 关不掉就把句柄留着，下次连接前再试，避免“假释放”后一直提示占用
@@ -1387,7 +1388,20 @@ async function connect() {
 
     // 先记下句柄，open 失败时也能在收尾阶段正确释放
     serial.port = port;
-    await openPort(port);
+    // v5.2 共享串口模式：pc-agent --yield-port 每秒会短暂占用串口后立刻释放。
+    // 如果点“连接设备”的瞬间刚好撞上它推送，这里自动重试约 3 秒，等它释放后立即接管串口。
+    let portOpened = false;
+    let openErr = null;
+    for (let attempt = 0; attempt < 14 && !portOpened; attempt++) {
+      try {
+        await openPort(port);
+        portOpened = true;
+      } catch (e) {
+        openErr = e;
+        await delay(240);
+      }
+    }
+    if (!portOpened) throw openErr || new Error('Failed to open serial port');
     bindPortEvents(port);
 
     // 某些 ESP32-S3 原生 USB CDC 需要 DTR=1 才会开始收发数据
