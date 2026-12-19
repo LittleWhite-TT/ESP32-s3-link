@@ -678,9 +678,16 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
 #### 数据来源：DiRT Rally 2.0 UDP 遥测
 
 - 设备 WiFi 已连接时，固件在后台监听 **UDP 端口 `20778`**（`gameTick()` 非阻塞接收，与你的桌面项目「尘埃拉力显示档位和速度」使用相同的 DiRT Rally 2.0 UDP 遥测端口和结构；包长 ≥ 60 字节，取结构前 38 个 float 字段）。
-- 在运行游戏的电脑上（或 SimHub / 遥测转发工具里）把 **UDP 遥测目标地址设为「设备 IP:20778」**：
-  - 设备 IP 在屏幕「网络信息」页或 `WIFI?` 的 `ip` 字段里（例如 `192.168.1.247`）；
-  - **用 SimHub 转发时**：游戏保持默认 `hardware_settings_config.xml`（`ip="127.0.0.1" port="20777"`）供 SimHub 读取，在 SimHub 的 DiRT Rally 2.0 游戏设置里启用 **UDP Forward（UDP 转发）**，目标 IP 填设备**当前** IP、端口 `20778`；改完可看 `Demos/…SimHub\Logs\SimHub.txt` 里的 `Setting UDP forwarding port to <IP>:<port>` 确认。若直接在 `GameSettings.json` 修改，需重启 SimHub 生效。**设备 IP 因 DHCP 重新分配变化后，SimHub 里的转发目标 IP 也要同步修改**（建议在路由器给设备 MAC 绑定固定 IP），否则设备一直停在“等待游戏启动…”。判断方法：转发目标不是设备当前 IP 时，设备完全收不到包，`DISP?` 的 `game` 一直是 `false`；
+- 在运行游戏的电脑上把 **UDP 遥测目标地址设为「设备 IP:20778」**，有两种方式：
+  - **方式 A：完全不用 SimHub / 任何电脑端程序（推荐）**：关闭游戏后编辑
+    `Documents\My Games\DiRT Rally 2.0\hardwaresettings\hardware_settings_config.xml`，把
+    `<udp enabled="true" extradata="3" ip="127.0.0.1" port="20777" delay="1" />` 改为
+    `<udp enabled="true" extradata="3" ip="设备当前IP" port="20778" delay="1" />`（例如 `ip="192.168.1.247"`），
+    再正常从 Steam 启动游戏。游戏会直接把 264 字节遥测包发到设备的 20778 端口，不需要 SimHub、也不需要 `pc-agent.py`。
+    注意不要用 SimHub 的“启动游戏”，也不要再打开 SimHub 的自动配置（它可能把 XML 改回 `127.0.0.1:20777`）；
+    设备 IP 变化后同步改这里的 `ip`。
+  - **方式 B：用 SimHub 转发**：游戏保持默认 `hardware_settings_config.xml`（`ip="127.0.0.1" port="20777"`）供 SimHub 读取，在 SimHub 的 DiRT Rally 2.0 游戏设置里启用 **UDP Forward（UDP 转发）**，目标 IP 填设备**当前** IP、端口 `20778`；改完可看 `SimHub\Logs\SimHub.txt` 里的 `Setting UDP forwarding port to <IP>:<port>` 确认。若直接在 `GameSettings.json` 修改，需重启 SimHub 生效。**设备 IP 因 DHCP 重新分配变化后，SimHub 里的转发目标 IP 也要同步修改**（建议在路由器给设备 MAC 绑定固定 IP），否则设备一直停在“等待游戏启动…”。判断方法：转发目标不是设备当前 IP 时，设备完全收不到包，`DISP?` 的 `game` 一直是 `false`。
+  - 设备 IP 在屏幕「网络信息」页或 `WIFI?` 的 `ip` 字段里（例如 `192.168.1.247`）。
   - 电脑与设备必须在同一局域网，关闭路由器的 AP 隔离 / 客户端隔离，Windows 防火墙放行对应 UDP。
   - 设备 WiFi 未连接时游戏页显示“WiFi 未连接 / 无法接收游戏数据”，连接后即使没开游戏也会播放等待动画。
 - 只需要 WiFi 连接；不需要 `pc-agent.py`，也不需要额外接线（复用模组内置天线与现有 ST7735S）。
@@ -1358,8 +1365,10 @@ A：游戏模式页（第 6 页）**只在手柄（GAMEPAD）模式下存在**�
 仪表需要设备收到 **DiRT Rally 2.0 UDP 遥测（UDP 端口 20778）**：
 
 1. 确认设备 WiFi 已连接：`WIFI?` 的 `state` 为 `connected`，屏幕「网络信息」页能看到设备 IP（例如 `192.168.1.247`）；按键 / 手柄 / 配置功能不依赖 WiFi。
-2. 在运行《尘埃拉力 2.0》的电脑上（游戏内遥测设置或 SimHub / 遥测转发工具里）把 **UDP 遥测目标设为「设备 IP:20778」**；
-   用 SimHub 时：DiRT Rally 2.0 游戏设置 → 启用 **UDP Forward** → 目标 IP 填设备当前 IP、端口 `20778`（游戏本身保持 `127.0.0.1:20777` 给 SimHub 用）。
+2. 在运行《尘埃拉力 2.0》的电脑上把 **UDP 遥测目标设为「设备 IP:20778」**：
+   - **不用 SimHub（最简单）**：关闭游戏后把 `Documents\My Games\DiRT Rally 2.0\hardwaresettings\hardware_settings_config.xml` 里的
+     `<udp ... ip="127.0.0.1" port="20777" ... />` 改成 `ip="设备当前IP" port="20778"`（`extradata="3"` 不变），保存后重新启动游戏即可（从 Steam 直接启动，别用 SimHub 启动）；
+   - **用 SimHub 时**：DiRT Rally 2.0 游戏设置 → 启用 **UDP Forward** → 目标 IP 填设备当前 IP、端口 `20778`（游戏本身保持 `127.0.0.1:20777` 给 SimHub 用）。
    **设备 IP 变了（DHCP 重新分配）就要同步改 SimHub 的转发目标 IP**——这是“一直停在等待游戏启动”最常见的原因；建议在路由器把设备 MAC 固定分配为当前 IP。
    电脑与设备必须同一局域网，关闭路由器 AP 隔离 / 客户端隔离，Windows 防火墙放行对应 UDP。
 3. 没开游戏或超过 2.5 秒没收到包时显示 2.5D 透视公路 + 车尾的「等待游戏启动…」动画（WiFi 未连接时显示“WiFi 未连接 / 无法接收游戏数据”）。
