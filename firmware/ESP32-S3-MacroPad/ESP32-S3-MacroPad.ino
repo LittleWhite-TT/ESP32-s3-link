@@ -59,6 +59,9 @@
  *   - 修复动画推帧字节序：自定义图片 / GIF 按大端 RGB565 原样写入屏幕，不再偏色 / 花屏
  *   - 内置动画扩展为 5 个：黑客代码雨 01 / 代码编译 02 / 霓虹波形 03 / 星际穿越 04 / 霓虹弹球 05（菜单与 ANIM preset= 切换）
  *   - 串口协议升级到 protocol 6：新增 ANIM preset=...、DISP game=...，INFO? / DISP? 增加多游戏与内置动画信息
+ *
+ * v5.3.1 修复：
+ *   - TFT_RGB_ORDER 0 -> 1：修正 ST7735S 模块红蓝通道互换（上传图片 / GIF 与界面主题色均恢复正确 RGB）
  */
 
 #include <Preferences.h>
@@ -76,7 +79,7 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.3.0"
+#define FW_VERSION "5.3.1"
 #define FW_BUILD   "2026-12-19"
 #define FW_PROTOCOL 6
 
@@ -107,7 +110,7 @@ const int TFT_RST_PIN  = 47;
 const int TFT_BL_PIN   = 1;    // -1 = 背光不占用 GPIO
 #define TFT_ROTATION     1    // 1 = 横屏 160x128；若画面上下颠倒改成 3
 #define TFT_INVERT_COLOR 0    // 颜色反相（黑底变白底）时改为 1
-#define TFT_RGB_ORDER    0    // 红蓝互换时改为 1
+#define TFT_RGB_ORDER    1    // 1 = MADCTL RGB（本批 ST7735S 模块需要 1；红蓝互换时在 0/1 间切换）
 #define TFT_OFFSET_X     0    // 边缘有花屏/错位时微调（常见 0 或 2）
 #define TFT_OFFSET_Y     0    // 常见 0 或 1
 const int TFT_WIDTH  = 160;    // 横屏分辨率

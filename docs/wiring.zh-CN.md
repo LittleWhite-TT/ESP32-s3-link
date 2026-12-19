@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.3.0"`，`FW_PROTOCOL 6`）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.3.1"`，`FW_PROTOCOL 6`；`TFT_RGB_ORDER 1` 修正红蓝通道）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -449,7 +449,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 画面上下颠倒或竖屏 | `TFT_ROTATION` 不匹配 | 改 `TFT_ROTATION`（默认 `1`，颠倒试 `3`）后重新编译 |
 | 出现花屏 / 颜色错乱（换线后） | v5.2.0 默认 SPI 40MHz 对超长杜邦线偏快 | 把固件开头 `TFT_SPI_WRITE_HZ` 改回 `27000000` 后重新编译，并缩短排线 |
 | 颜色反相（底片色） | 模块 LCD 反相设置不同 | 改 `TFT_INVERT_COLOR 1` |
-| 红色和蓝色互换 | 模块 RGB/BGR 顺序不同 | 改 `TFT_RGB_ORDER 1` |
+| 红色和蓝色互换（红显示成蓝、黄显示成青） | 模块 RGB/BGR 顺序不同（v5.3.0 默认 0 时本批模块会出现；v5.3.1 已改为 1） | 在固件开头把 `TFT_RGB_ORDER` 在 `0` / `1` 之间切换（当前 v5.3.1 默认 `1`） |
 | 屏幕边缘有花屏 / 画面偏移 | 模块显存偏移不同 | 微调 `TFT_OFFSET_X`（常见 0 或 2）、`TFT_OFFSET_Y`（常见 0 或 1） |
 | 背光不能调 / 亮度 0 后全黑 | PWM 背光或亮度设为 0 | 用配置工具或 `DISP bright=80` 恢复；不用调光时 BLK 接 3V3 并设 `TFT_BL_PIN -1` |
 | 电脑状态 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 5.5）；想与配置工具共存用 `--yield-port` |

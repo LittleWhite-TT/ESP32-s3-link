@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.3.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.3.1 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -71,7 +71,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "5.3.0"
+AGENT_VERSION = "5.3.1"
 BAUDRATE = 115200
 
 # v5.3 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -1912,7 +1912,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.3.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画，并后台桥接欧卡2/CS2 遥测到设备游戏页（v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.3.1 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画，并后台桥接欧卡2/CS2 遥测到设备游戏页（v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -1931,7 +1931,7 @@ def parse_args(argv=None):
               MACROPAD_IP      等同于 --game-udp-ip（设备当前 WiFi IP，可省略自动从串口获取）
               MACROPAD_CS2_CFG_DIR  CS2 的 game/csgo/cfg 目录（通常自动探测，无需设置）
 
-            v5.3.0 游戏遥测桥（默认后台开启，--no-game-bridge 关闭）:
+            v5.3.1 游戏遥测桥（默认后台开启，--no-game-bridge 关闭）:
               欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存（Local\\Ets2TelemetryServer），
                             在游戏里进入驾驶后每 0.1s 通过 UDP 20779 发给设备；
               CS2：启动本机 HTTP 接收 GSI（默认 127.0.0.1:3052），并自动写入

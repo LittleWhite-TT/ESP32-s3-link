@@ -4,6 +4,8 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.3.1 修复**：修正 ST7735S 模块红蓝通道互换（`TFT_RGB_ORDER 0 → 1`），上传图片 / GIF 与界面主题色均恢复正确 RGB。
+
 **v5.3.0 更新**：游戏模式升级为 **游戏中心（DiRT Rally 2.0 / 欧卡2 ETS2 / CS2）**：
 手柄模式自动进入游戏页，**页内双击编码器切换游戏**，**长按编码器退出游戏页并回到最近普通页**；
 `pc-agent.py` 新增后台游戏遥测桥（ETS2 共享内存 + CS2 GSI → 设备 UDP 20779），无需 SimHub。
@@ -16,10 +18,10 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.3.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.3.1-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v5.3.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.3.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
