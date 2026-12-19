@@ -54,6 +54,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import traceback
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -458,7 +459,7 @@ def connect_explicit(port):
         return try_port(port), port
     except OldFirmwareError:
         raise
-    except (PortOpenError, HandshakeError, DeviceError) as exc:
+    except (PortOpenError, HandshakeError, DeviceError, serial.SerialException, OSError) as exc:
         raise NoDeviceError(str(exc))
 
 
@@ -472,7 +473,7 @@ def connect_auto():
             return try_port(p.device), p.device
         except OldFirmwareError as exc:
             raise OldFirmwareError(f"{p.device}: {exc}")
-        except (PortOpenError, HandshakeError, DeviceError) as exc:
+        except (PortOpenError, HandshakeError, DeviceError, serial.SerialException, OSError) as exc:
             errors.append(f"{p.device}: {exc}")
     raise NoDeviceError("没有探测到 v4.0.0 及以上 MacroPad（" + "；".join(errors) + "）")
 
@@ -1200,6 +1201,15 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
                 wait_logged_at = now
             time.sleep(retry_delay)
             continue
+        except Exception as exc:
+            # 串口正被配置工具释放 / 重新枚举的瞬间可能抛出 pyserial 底层异常；
+            # 共享模式绝不能因此退出（开机自启后没有人工重启）。
+            now = time.monotonic()
+            if now - wait_logged_at >= 10.0:
+                warn(f"串口临时异常，稍后重试: {type(exc).__name__}: {exc}")
+                wait_logged_at = now
+            time.sleep(retry_delay)
+            continue
 
         if (not first_logged) or port != last_port:
             log(_firmware_banner(link, port, shared=True))
@@ -1324,4 +1334,19 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        sys.exit(0)
+    except Exception:
+        # pythonw（开机自启隐藏运行）没有控制台，未捕获异常会静默丢失；至少写进 --log-file
+        tb = traceback.format_exc()
+        if sys.stderr:
+            try:
+                sys.stderr.write(tb)
+            except Exception:
+                pass
+        _file_log(time.strftime("[%H:%M:%S] ") + "未捕获异常，进程退出:\n" + tb)
+        sys.exit(1)

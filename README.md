@@ -611,7 +611,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 长按编码器没打开系统菜单 | 按住时间不足 0.65 秒 / 编码器按键没接 | 持续按住 ≥ 0.65 秒；检查按键接 GPIO14 与 GND；菜单里短按确认、长按返回 |
 | 双击编码器没切页 / 短按动作慢半拍 | 两次短按间隔超过 0.32 秒，或单按动作在等双击判定 | 两次短按间隔在 0.32 秒内；单按配置动作会延后约 0.32 秒执行（双击切页、长按菜单优先） |
 | 游戏模式页看不到 / 无法切换 | 当前模式不是手柄（GAMEPAD） | 把模式开关拨到手柄档位（GPIO9 接 GND）；进入手柄模式时自动显示游戏模式页，其他模式不会出现且 `DISP page=game` 返回 `ERR:game only in gamepad` |
-| 游戏模式一直“等待游戏启动…” / 没有仪表 | 没收到 DiRT Rally 2.0 UDP 遥测（端口 20778） | 确认设备 WiFi 已连接（NET 页有 IP，`WIFI?` 为 `connected`）；在游戏遥测工具里把 UDP 目标设为「设备 IP:20778」；确认电脑与设备同一局域网、防火墙放行；收到包后 `DISP?` 的 `game` 为 `true` |
+| 游戏模式一直“等待游戏启动…” / 没有仪表 | 没收到 DiRT Rally 2.0 UDP 遥测（端口 20778），常见原因是 **SimHub UDP 转发的目标 IP 还是设备旧 IP**（DHCP 变了） | 确认设备 WiFi 已连接（NET 页或 `WIFI?` 的 `ip` 是当前 IP）；在 SimHub 的 DiRT Rally 2.0 设置里启用 **UDP Forward**，目标 IP 填**设备当前 IP**、端口 `20778`（游戏保持 `127.0.0.1:20777`），看 SimHub 日志 `Setting UDP forwarding port to <IP>:20778`；建议路由器给设备 MAC 绑定固定 IP；收到包后 `DISP?` 的 `game` 为 `true` |
 | 配置工具总连不上 / 串口被 pc-agent 占用 | pc-agent 常规模式独占串口 | 使用 `pc-agent.py --yield-port`（每次推送后释放串口），或运行 `install-autostart.ps1` 安装默认共享串口的开机自启；用配置工具前不要用 `--gif` 独占推流 |
 | pc-agent 开机没有自动运行 | 未安装自启 / 依赖缺失 / 日志有报错 | 运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`，查看 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`；`-Remove` 可卸载 |
 | 屏幕不显示 WiFi / 天气 / 时间 | 还没在配置工具填写 WiFi，或连接失败 | “设备 / 备份”页“WiFi 与在线数据”卡片填 SSID / 密码并“保存并应用 WiFi”；看 `WIFI?` 状态与 `err` 字段 |
