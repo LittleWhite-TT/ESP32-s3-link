@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.4.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.5.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -9,13 +9,14 @@ ESP32-S3 MacroPad v5.4.0 电脑端伴侣程序（pc-agent.py）
     - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询；
             含风速与空气质量（欧洲 AQI + PM2.5，获取失败不影响天气主体）
     - 动画：把 GIF / 图片缩放到 160x128 后以 RGB565 二进制帧推流到「动画」页
-  同时后台运行“游戏/音乐遥测桥”（v5.4.0，默认开启，--no-game-bridge 可关闭）：
+  同时后台运行“游戏/音乐遥测桥”（v5.5.0，默认开启，--no-game-bridge 可关闭）：
     - 欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存 Local\\Ets2TelemetryServer
     - CS2：本机 HTTP 接收游戏 GSI（自动写入 gamestate_integration_macropad.cfg，端口 3052）
     - 两类游戏遥测都打包成紧凑 UDP 包，按设备当前 IP 发到 UDP 20779（WiFi），
       设备在“游戏模式”页双击编码器即可在 DiRT / 欧卡2 / CS2 之间切换
-    - 音乐模式（v5.4.0）：通过 Windows SMTC（winsdk）读取正在播放的歌名 / 歌手 / 进度 / 播放状态，
-      按歌名 + 歌手从网易云音乐拉取 LRC 同步歌词（缓存），2Hz 发到设备 UDP 20780
+    - 音乐模式（v5.4.0 / v5.5.0）：通过 Windows SMTC（winsdk）读取正在播放的歌名 / 歌手 / 进度 / 播放状态，
+      按歌名 + 歌手从网易云音乐拉取 LRC 同步歌词（缓存），2Hz 发到设备 UDP 20780；
+      v5.5.0 起酷狗音乐（20.1.x，SMTC 时间轴恒为 0）额外通过只读内存时间轴读取播放位置 / 总时长
 
 设计：
   - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
@@ -75,7 +76,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "5.4.0"
+try:
+    import ctypes.wintypes as _wt
+except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
+    _wt = None
+
+AGENT_VERSION = "5.5.0"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -937,6 +943,60 @@ def _save_cached_device_ip(ip):
         pass
 
 
+# DiRT Rally 2.0 的遥测目标 IP 写死在游戏硬件配置里；设备 WiFi IP 变化（DHCP）后
+# 旧 IP 会收不到数据。pc-agent 拿到设备当前 IP 后顺手同步该配置（只改 <udp ... port="20778"> 的 ip / enabled）。
+_DIRT_UDP_TAG_RE = re.compile(r'<udp\b[^>]*\bport="20778"[^>]*>', re.I)
+
+
+def find_dirt_cfg_files():
+    env = (os.environ.get("MACROPAD_DIRT_CFG") or "").strip()
+    if env:
+        return [env] if os.path.isfile(env) else []
+    home = os.path.expanduser("~")
+    userprof = os.environ.get("USERPROFILE") or home
+    cands = [
+        os.path.join(userprof, "Documents", "My Games", "DiRT Rally 2.0", "hardwaresettings", "hardware_settings_config.xml"),
+        os.path.join(home, "OneDrive", "Documents", "My Games", "DiRT Rally 2.0", "hardwaresettings", "hardware_settings_config.xml"),
+        os.path.join(home, "OneDrive", "文档", "My Games", "DiRT Rally 2.0", "hardwaresettings", "hardware_settings_config.xml"),
+    ]
+    out, seen = [], set()
+    for c in cands:
+        c = os.path.normpath(c)
+        if c.lower() not in seen and os.path.isfile(c):
+            seen.add(c.lower())
+            out.append(c)
+    return out
+
+
+def update_dirt_udp_config(ip):
+    ip = (ip or "").strip()
+    if not _valid_ipv4(ip) or ip.startswith("127."):
+        return 0   # 回环地址仅用于本地测试，不写入真实游戏配置
+    updated = 0
+    for path in find_dirt_cfg_files():
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+            if not _DIRT_UDP_TAG_RE.search(txt):
+                continue
+
+            def _fix(m):
+                tag = m.group(0)
+                tag = re.sub(r'\bip="[^"]*"', f'ip="{ip}"', tag)
+                tag = re.sub(r'\benabled="[^"]*"', 'enabled="true"', tag)
+                return tag
+
+            new_txt = _DIRT_UDP_TAG_RE.sub(_fix, txt)
+            if new_txt != txt:
+                with open(path, "w", encoding="utf-8", newline="") as f:
+                    f.write(new_txt)
+                updated += 1
+                log(f"已更新 DiRT Rally 2.0 遥测配置: {path} → udp ip={ip} port=20778")
+        except Exception as exc:
+            warn(f"更新 DiRT Rally 2.0 遥测配置失败（{path}）: {exc}")
+    return updated
+
+
 def set_device_ip(ip):
     global _DEVICE_IP
     ip = (ip or "").strip()
@@ -946,8 +1006,13 @@ def set_device_ip(ip):
         old = _DEVICE_IP
         _DEVICE_IP = ip
     if old != ip:
-        log(f"游戏遥测目标设备 IP: {ip}（UDP {PCGAME_UDP_PORT}）")
+        log(f"游戏遥测目标设备 IP: {ip}（ETS2/CS2 UDP {PCGAME_UDP_PORT} · DiRT UDP 20778）")
         _save_cached_device_ip(ip)
+    # 即使 IP 未变也周期性重新核对 DiRT 配置（游戏退出 / 改画面设置时可能把 XML 写回旧 IP）
+    try:
+        update_dirt_udp_config(ip)
+    except Exception as exc:
+        warn(f"同步 DiRT Rally 2.0 遥测配置失败: {exc}")
     return ip
 
 
@@ -1656,6 +1721,353 @@ def fetch_lyrics(title, artist):
     return []
 
 
+class KuGouTimelineReader:
+    """酷狗音乐 20.1.x 只读进度读取（v5.5）。
+
+    酷狗会通过 SMTC 上报歌名 / 歌手 / 播放状态，但时间轴（播放位置 / 总时长）恒为 0。
+    这里参考 taskbar-lyrics-displayer 的公开方案（kugou-timeline）：按需只读打开真正的
+    播放器进程（同时加载 kgplayer.dll + kugou.dll），在 kugou.dll 的 .text 段匹配播放器
+    对象构造函数特征码定位虚表，再在私有可读写内存中找到以该虚表开头的播放器对象，读取
+    +0x40 播放位置 / +0xF8 总时长（单位 100ns）。不修改酷狗内存、不注入、不写任何数据。
+    版本不兼容或权限不足时返回 None，pc-agent 继续使用 SMTC（仅进度为 0）。
+    """
+
+    _PROCESS_QUERY_INFORMATION = 0x0400
+    _PROCESS_VM_READ = 0x0010
+    _PROCESS_SYNCHRONIZE = 0x00100000
+    _TH32CS_SNAPPROCESS = 0x2
+    _TH32CS_SNAPMODULE = 0x8
+    _TH32CS_SNAPMODULE32 = 0x10
+    _MEM_COMMIT = 0x1000
+    _MEM_PRIVATE = 0x20000
+    _PAGE_READWRITE = 0x04
+    _PAGE_GUARD = 0x100
+    _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    _POSITION_OFFSET = 0x40
+    _DURATION_OFFSET = 0xF8
+    _OBJECT_READ_BYTES = 0x100
+    _TICKS_PER_MS = 10000
+    _MAX_TRACK_TICKS = 4 * 3600 * 1000 * _TICKS_PER_MS
+    _PATTERN = [
+        0x48, 0x8D, 0x05, -1, -1, -1, -1, 0x48, 0x89, 0x01,
+        0x48, 0x8D, 0x05, -1, -1, -1, -1, 0x48, 0x89, 0x41, 0x08,
+        0x48, 0x8D, 0x05, -1, -1, -1, -1, 0x48, 0x89, 0x41, 0x10,
+        0x48, 0x8D, 0x05, -1, -1, -1, -1, 0x48, 0x89, 0x41, 0x18,
+        0x44, 0x89, 0x71, 0x20, 0x4C, 0x89, 0x71, 0x28, 0x4C, 0x89, 0x71, 0x30,
+        0xC7, 0x41, 0x38, 0x64, 0x00, 0x00, 0x00,
+    ]
+
+    def __init__(self):
+        self._ready = False
+        self._k32 = None
+        self._handle = None
+        self._pid = 0
+        self._base = 0
+        self._size = 0
+        self._vtable = 0
+        self._object = 0
+        self._next_scan = 0.0
+        self._excluded_pids = set()
+        if os.name != "nt" or _wt is None:
+            return
+        try:
+            self._setup_api()
+            self._ready = True
+        except Exception:
+            self._ready = False
+
+    def _setup_api(self):
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [("dwSize", _wt.DWORD), ("cntUsage", _wt.DWORD), ("th32ProcessID", _wt.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", _wt.DWORD),
+                        ("cntThreads", _wt.DWORD), ("th32ParentProcessID", _wt.DWORD),
+                        ("pcPriClassBase", _wt.LONG), ("dwFlags", _wt.DWORD), ("szExeFile", _wt.WCHAR * 260)]
+
+        class MODULEENTRY32W(ctypes.Structure):
+            _fields_ = [("dwSize", _wt.DWORD), ("th32ModuleID", _wt.DWORD), ("th32ProcessID", _wt.DWORD),
+                        ("GlblcntUsage", _wt.DWORD), ("ProccntUsage", _wt.DWORD),
+                        ("modBaseAddr", ctypes.c_void_p), ("modBaseSize", _wt.DWORD),
+                        ("hModule", ctypes.c_void_p), ("szModule", _wt.WCHAR * 256), ("szExePath", _wt.WCHAR * 260)]
+
+        class MEMORY_BASIC_INFORMATION64(ctypes.Structure):
+            _fields_ = [("BaseAddress", ctypes.c_ulonglong), ("AllocationBase", ctypes.c_ulonglong),
+                        ("AllocationProtect", _wt.DWORD), ("__alignment1", _wt.DWORD),
+                        ("RegionSize", ctypes.c_ulonglong), ("State", _wt.DWORD),
+                        ("Protect", _wt.DWORD), ("Type", _wt.DWORD), ("__alignment2", _wt.DWORD)]
+
+        k32.OpenProcess.argtypes = [_wt.DWORD, _wt.BOOL, _wt.DWORD]
+        k32.OpenProcess.restype = _wt.HANDLE
+        k32.CloseHandle.argtypes = [_wt.HANDLE]
+        k32.CloseHandle.restype = _wt.BOOL
+        k32.CreateToolhelp32Snapshot.argtypes = [_wt.DWORD, _wt.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = _wt.HANDLE
+        k32.Process32FirstW.argtypes = [_wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        k32.Process32FirstW.restype = _wt.BOOL
+        k32.Process32NextW.argtypes = [_wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        k32.Process32NextW.restype = _wt.BOOL
+        k32.Module32FirstW.argtypes = [_wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
+        k32.Module32FirstW.restype = _wt.BOOL
+        k32.Module32NextW.argtypes = [_wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
+        k32.Module32NextW.restype = _wt.BOOL
+        k32.ReadProcessMemory.argtypes = [_wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+        k32.ReadProcessMemory.restype = _wt.BOOL
+        k32.VirtualQueryEx.argtypes = [_wt.HANDLE, ctypes.c_void_p, ctypes.POINTER(MEMORY_BASIC_INFORMATION64),
+                                       ctypes.c_size_t]
+        k32.VirtualQueryEx.restype = ctypes.c_size_t
+        k32.WaitForSingleObject.argtypes = [_wt.HANDLE, _wt.DWORD]
+        k32.WaitForSingleObject.restype = _wt.DWORD
+        self._k32 = k32
+        self._PE = PROCESSENTRY32W
+        self._ME = MODULEENTRY32W
+        self._MBI = MEMORY_BASIC_INFORMATION64
+
+    def _read_mem(self, addr, size):
+        if addr <= 0 or size <= 0 or size > 256 * 1024 * 1024:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        got = ctypes.c_size_t(0)
+        ok = self._k32.ReadProcessMemory(self._handle, ctypes.c_void_p(addr), buf, size, ctypes.byref(got))
+        if not ok or got.value != size:
+            return None
+        return buf.raw
+
+    def _close_target(self):
+        if self._handle:
+            try:
+                self._k32.CloseHandle(self._handle)
+            except Exception:
+                pass
+        self._handle = None
+        self._pid = 0
+        self._base = 0
+        self._size = 0
+        self._vtable = 0
+        self._object = 0
+
+    def _find_player_process(self):
+        k32 = self._k32
+        snap = k32.CreateToolhelp32Snapshot(self._TH32CS_SNAPPROCESS, 0)
+        if snap == self._INVALID_HANDLE_VALUE:
+            return None
+        pe = self._PE()
+        pe.dwSize = ctypes.sizeof(pe)
+        try:
+            if not k32.Process32FirstW(snap, ctypes.byref(pe)):
+                return None
+            while True:
+                if pe.szExeFile.lower() == "kugou.exe" and pe.th32ProcessID not in self._excluded_pids:
+                    pid = int(pe.th32ProcessID)
+                    msnap = k32.CreateToolhelp32Snapshot(self._TH32CS_SNAPMODULE | self._TH32CS_SNAPMODULE32, pid)
+                    if msnap != self._INVALID_HANDLE_VALUE:
+                        me = self._ME()
+                        me.dwSize = ctypes.sizeof(me)
+                        has_player = has_kugou = False
+                        base = size = 0
+                        try:
+                            if k32.Module32FirstW(msnap, ctypes.byref(me)):
+                                while True:
+                                    name = me.szModule.lower()
+                                    if name == "kgplayer.dll":
+                                        has_player = True
+                                    elif name == "kugou.dll":
+                                        has_kugou = True
+                                        base = int(me.modBaseAddr or 0)
+                                        size = int(me.modBaseSize or 0)
+                                    if not k32.Module32NextW(msnap, ctypes.byref(me)):
+                                        break
+                        finally:
+                            k32.CloseHandle(msnap)
+                        if has_player and has_kugou and base and size:
+                            handle = k32.OpenProcess(
+                                self._PROCESS_QUERY_INFORMATION | self._PROCESS_VM_READ | self._PROCESS_SYNCHRONIZE,
+                                False, pid)
+                            if handle:
+                                return pid, handle, base, size
+                            # 权限不足（例如酷狗以管理员运行）：记住该进程，避免反复尝试
+                            self._excluded_pids.add(pid)
+                if not k32.Process32NextW(snap, ctypes.byref(pe)):
+                    break
+        finally:
+            k32.CloseHandle(snap)
+        return None
+
+    def _locate_vtable(self):
+        hdr = self._read_mem(self._base, 0x1000)
+        if not hdr:
+            return None
+        pe_off = struct.unpack_from("<I", hdr, 0x3C)[0]
+        if pe_off > len(hdr) - 24 or hdr[pe_off:pe_off + 4] != b"PE\x00\x00":
+            return None
+        nsec, = struct.unpack_from("<H", hdr, pe_off + 6)
+        opt_sz, = struct.unpack_from("<H", hdr, pe_off + 20)
+        st = pe_off + 24 + opt_sz
+        pat = self._PATTERN
+        mask = [1 if b >= 0 else 0 for b in pat]
+        fixed = [b if b >= 0 else 0 for b in pat]
+        for i in range(nsec):
+            e = st + i * 40
+            if e + 40 > len(hdr):
+                return None
+            if hdr[e:e + 8] != b".text\x00\x00\x00":
+                continue
+            vsize, rva = struct.unpack_from("<II", hdr, e + 8)
+            if vsize == 0 or vsize > 128 * 1024 * 1024 or rva + vsize > self._size:
+                return None
+            text = self._read_mem(self._base + rva, vsize)
+            if not text:
+                return None
+            vtables = set()
+            start = 0
+            while True:
+                i = text.find(b"\x48\x8d\x05", start)
+                if i < 0 or i + len(pat) > len(text):
+                    break
+                start = i + 1
+                seg = text[i:i + len(pat)]
+                ok = True
+                for k in range(len(pat)):
+                    if mask[k] and seg[k] != fixed[k]:
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                disp, = struct.unpack_from("<i", text, i + 3)
+                r = rva + i + 7 + disp
+                if 0 < r and r + 8 <= self._size:
+                    vtables.add(r)
+            if len(vtables) != 1:
+                return None
+            return self._base + next(iter(vtables))
+        return None
+
+    def _read_object(self, obj):
+        if obj < 0x10000:
+            return None
+        data = self._read_mem(obj, self._OBJECT_READ_BYTES)
+        if not data or len(data) < self._DURATION_OFFSET + 8:
+            return None
+        if struct.unpack_from("<Q", data, 0)[0] != self._vtable:
+            return None
+        pos = struct.unpack_from("<q", data, self._POSITION_OFFSET)[0]
+        dur = struct.unpack_from("<q", data, self._DURATION_OFFSET)[0]
+        if pos < 0 or pos > self._MAX_TRACK_TICKS or dur < 0 or dur > self._MAX_TRACK_TICKS:
+            return None
+        return pos, dur
+
+    def _find_object(self):
+        k32 = self._k32
+        mbi = self._MBI()
+        addr = 0
+        needle = struct.pack("<Q", self._vtable)
+        fallback = 0
+        while k32.VirtualQueryEx(self._handle, ctypes.c_void_p(addr), ctypes.byref(mbi),
+                                 ctypes.sizeof(mbi)) == ctypes.sizeof(mbi):
+            base = int(mbi.BaseAddress)
+            nxt = base + int(mbi.RegionSize)
+            if nxt <= addr:
+                break
+            if (mbi.State == self._MEM_COMMIT and mbi.Type == self._MEM_PRIVATE
+                    and (mbi.Protect & 0xFF) == self._PAGE_READWRITE
+                    and not (mbi.Protect & self._PAGE_GUARD)
+                    and mbi.RegionSize <= 256 * 1024 * 1024):
+                off = 0
+                while off < int(mbi.RegionSize):
+                    sz = min(4 * 1024 * 1024, int(mbi.RegionSize) - off)
+                    chunk = self._read_mem(base + off, sz)
+                    if chunk:
+                        start = 0
+                        while True:
+                            i = chunk.find(needle, start)
+                            if i < 0:
+                                break
+                            if i % 8 == 0:
+                                obj = base + off + i
+                                sample = self._read_object(obj)
+                                if sample:
+                                    if sample[1] > 0:
+                                        return obj
+                                    if not fallback:
+                                        fallback = obj
+                            start = i + 1
+                    off += sz
+            addr = nxt
+        return fallback
+
+    def _attach(self, now):
+        target = self._find_player_process()
+        if not target:
+            self._next_scan = now + 5.0
+            return
+        self._close_target()
+        self._pid, self._handle, self._base, self._size = target
+        vt = self._locate_vtable()
+        if not vt:
+            self._close_target()
+            self._next_scan = now + 5.0
+            return
+        self._vtable = vt
+        obj = self._find_object()
+        if not obj:
+            self._close_target()
+            self._next_scan = now + 5.0
+            return
+        self._object = obj
+        self._next_scan = now + 5.0
+
+    def read(self):
+        """返回 (position_sec, duration_sec)；未连接 / 版本不兼容 / 无歌曲时返回 None。"""
+        if not self._ready:
+            return None
+        try:
+            now = time.monotonic()
+            if self._handle is not None:
+                if self._k32.WaitForSingleObject(self._handle, 0) == 0:
+                    self._close_target()
+                    self._next_scan = 0.0
+            if self._handle is None or not self._object:
+                if now < self._next_scan:
+                    return None
+                if self._handle is None:
+                    self._attach(now)
+                elif not self._vtable:
+                    self._close_target()
+                    self._attach(now)
+                else:
+                    obj = self._find_object()
+                    if obj:
+                        self._object = obj
+                    else:
+                        self._next_scan = now + 5.0
+                if self._handle is None or not self._object:
+                    return None
+            sample = self._read_object(self._object)
+            if not sample:
+                # 对象被释放（切歌 / 重启酷狗）：下次立即重新定位
+                self._object = 0
+                self._next_scan = 0.0
+                return None
+            pos_ticks, dur_ticks = sample
+            if dur_ticks <= 0:
+                return None
+            pos_s = pos_ticks / float(self._TICKS_PER_MS) / 1000.0
+            dur_s = dur_ticks / float(self._TICKS_PER_MS) / 1000.0
+            if pos_s < 0.0:
+                pos_s = 0.0
+            if pos_s > dur_s:
+                pos_s = dur_s
+            return pos_s, dur_s
+        except Exception:
+            try:
+                self._close_target()
+            except Exception:
+                pass
+            self._next_scan = time.monotonic() + 5.0
+            return None
+
+
 class MusicBridge:
     """读取 Windows SMTC 当前媒体会话（歌名 / 歌手 / 播放状态 / 进度），异步拉取歌词并缓存。"""
 
@@ -1668,6 +2080,8 @@ class MusicBridge:
         self._cache = {}
         self._pending = set()
         self._warn_at = 0.0
+        self._kugou = KuGouTimelineReader()
+        self._kugou_logged = False
         try:
             from winsdk.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Mgr
             self._mgr_cls = Mgr
@@ -1685,6 +2099,10 @@ class MusicBridge:
         artist = (getattr(props, "artist", "") or "").strip()
         if not title and not artist:
             return None
+        try:
+            source = str(getattr(sess, "source_app_user_model_id", "") or "")
+        except Exception:
+            source = ""
         try:
             status = int(sess.get_playback_info().playback_status)
         except Exception:
@@ -1708,7 +2126,7 @@ class MusicBridge:
                 progress = min(progress, duration)
         except Exception:
             pass
-        return {"active": True, "playing": playing, "title": title, "artist": artist,
+        return {"active": True, "playing": playing, "source": source, "title": title, "artist": artist,
                 "progress": progress, "duration": duration}
 
     def _fetch_worker(self, key, title, artist):
@@ -1758,6 +2176,16 @@ class MusicBridge:
             return None
         if not info:
             return None
+        # 酷狗音乐：SMTC 时间轴恒为 0 → 用只读内存时间轴补齐播放位置 / 总时长，歌词才能随进度滚动
+        if "kugou" in str(info.get("source", "")).lower():
+            kg = self._kugou.read()
+            if kg:
+                pos_s, dur_s = kg
+                info["progress"] = max(0.0, min(pos_s, dur_s)) if dur_s > 0 else max(0.0, pos_s)
+                info["duration"] = max(0.0, dur_s)
+                if not self._kugou_logged:
+                    self._kugou_logged = True
+                    log("酷狗时间轴：已通过只读内存读取播放进度 / 总时长（SMTC 时间轴为 0）")
         prev, cur, nxt = self._get_lyrics(info["title"], info["artist"], info["progress"])
         info["lyric_prev"] = prev
         info["lyric_cur"] = cur
@@ -1894,8 +2322,17 @@ class GameBridge:
         next_ets2 = 0.0
         next_cs2 = 0.0
         next_music = 0.0
+        next_dirt_sync = 0.0
         while not self.stop_event.is_set():
             now = time.monotonic()
+            if now >= next_dirt_sync:
+                next_dirt_sync = now + 20.0
+                ip = get_device_ip()
+                if ip:
+                    try:
+                        update_dirt_udp_config(ip)   # 游戏退出可能写回旧配置：每 20 秒核对一次
+                    except Exception:
+                        pass
             if now >= next_ets2:
                 next_ets2 = now + 1.0 / PCGAME_ETS2_RATE
                 active, fields = self.ets2.poll()
@@ -2189,7 +2626,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.4.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词到 UDP 20780（v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.5.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词到 UDP 20780（酷狗 20.1 额外支持只读内存时间轴，v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -2208,8 +2645,9 @@ def parse_args(argv=None):
               MACROPAD_IP      等同于 --game-udp-ip（设备当前 WiFi IP，可省略自动从串口获取）
               MACROPAD_CS2_CFG_DIR  CS2 的 game/csgo/cfg 目录（通常自动探测，无需设置）
 
-            v5.4.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
-              音乐模式：Windows SMTC 读取当前媒体会话 + 网易云 LRC 同步歌词 → UDP 20780（需 pip install winsdk）。
+            v5.5.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
+              音乐模式：Windows SMTC 读取当前媒体会话 + 网易云 LRC 同步歌词 → UDP 20780（需 pip install winsdk）；
+              酷狗音乐 20.1.x 的 SMTC 时间轴恒为 0，额外使用只读内存时间轴获取播放位置 / 总时长。
               欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存（Local\\Ets2TelemetryServer），
                             在游戏里进入驾驶后每 0.1s 通过 UDP 20779 发给设备；
               CS2：启动本机 HTTP 接收 GSI（默认 127.0.0.1:3052），并自动写入
