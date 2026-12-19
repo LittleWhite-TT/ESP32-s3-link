@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.0.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.1.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -748,6 +748,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="2">2 · 天气（Weather）</option>
             <option value="3">3 · 动画（Anim）</option>
             <option value="4">4 · 网络信息（WiFi / NTP / 在线天气）</option>
+            <option value="5">5 · 游戏模式（仅手柄模式 DiRT Rally 2.0 仪表）</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -757,13 +758,15 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <label class="switch" style="margin-top:14px">
         <input type="checkbox" id="dispAuto">
-        每 8 秒自动轮播 5 个页面（正在推流动画或屏幕菜单打开时暂停）
+        每 8 秒自动轮播可用页面（正在推流动画或屏幕菜单打开时暂停）
       </label>
       <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
       <div class="note">
-        编码器中间按键：<b>短按</b>执行原配置动作；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）。
+        编码器中间按键（v5.1.0）：<b>双击</b>切换下一个显示页面；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）；
+        <b>短按</b>执行原配置动作（会延后约 0.3 秒等待双击判定）。
         菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消；可切换显示页面、自动轮播、背光亮度、WiFi 开关、
-        在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置。菜单打开时不输出 HID、不自动轮播。
+        在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置。菜单打开时编码器只操作菜单、不自动轮播。
+        <b>游戏模式（第 6 页）</b>只在手柄（GAMEPAD）模式下可用，切入手柄模式时屏幕自动显示该页，其他模式下不会出现 / 无法切换。
         电脑状态 / GIF 动画由电脑运行 <code>pc-tool/pc-agent.py</code> 经 USB 串口推送；天气可由设备端 WiFi 直接在线获取，也可由电脑推送。
       </div>
       <div class="btnrow">
@@ -992,9 +995,9 @@ const state = {
   // 屏幕显示状态（v4.0.0+ 有 display 能力位；v5.0.0+ 多网络页 / WiFi / 菜单字段；旧固件下卡片隐藏）
   display: {
     present: false, page: 0, pageName: 'status', auto: false, bright: 80,
-    width: 160, height: 128, pages: 5, sprite: false, psram: false,
+    width: 160, height: 128, pages: 6, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
-    wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
+    game: false, wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
   },
   // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
   wifi: {
@@ -1039,9 +1042,9 @@ const demo = { active: false, lock: false, startedAt: 0, changes: 0, pc: null, w
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.0.0';
+const TOOL_VERSION = '5.1.0';
 const UI_VERSIONS = [
-  { id: 'v5.0.0', label: 'v5.0.0 · 最新固件（WiFi + 中文菜单）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.1.0', label: 'v5.1.0 · 最新固件（WiFi + 游戏模式 + 中文菜单）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1506,11 +1509,12 @@ function handleLine(line) {
     if (m) pulseKey(Number(m[1]) - 1);
     return;
   }
-  // v5.0.0：长按编码器打开系统菜单 / 菜单内切页后固件主动上报 DISP:PAGE=n（0..4）
+  // v5.0.0+：系统菜单确认切页 / v5.1.0 编码器双击切页时固件主动上报 DISP:PAGE=n（0..4；手柄模式含游戏页 5）
   if (line.startsWith('DISP:PAGE=')) {
     const n = Number(line.slice(10));
-    if (Number.isFinite(n) && n >= 0 && n <= 4) {
+    if (Number.isFinite(n) && n >= 0 && n <= 5) {
       state.display.page = n;
+      state.display.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game'][n] || 'status';
       renderDisplay();
     }
     return;
@@ -1654,9 +1658,9 @@ function demoSeed() {
   state.pressed = Array(10).fill(0);
   state.display = {
     present: true, page: 0, pageName: 'status', auto: false, bright: 80,
-    width: 160, height: 128, pages: 5, sprite: true, psram: true,
+    width: 160, height: 128, pages: 6, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
-    wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
+    game: false, wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
   };
   state.wifi = {
     enabled: true, configured: true, state: 'connected', ssid: 'MacroPad-Demo', pass: 'demo1234',
@@ -1683,13 +1687,13 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.0.0-demo', build: 'demo', protocol: 4,
+      version: '5.1.0-demo', build: 'demo', protocol: 5,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
-      display: { driver: 'ST7735S', width: 160, height: 128, pages: 5 },
+      display: { driver: 'ST7735S', width: 160, height: 128, pages: 6 },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
-             'screen-menu', 'utf8'],
+             'screen-menu', 'utf8', 'game-mode', 'enc-dblclick'],
       encActions: 10
     };
   }
@@ -1697,7 +1701,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.0.0-demo',
+      version: '5.1.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       lock: demo.lock,
@@ -1732,13 +1736,14 @@ async function demoCommand(cmd) {
   if (cmd === 'LOCK?') return { lock: demo.lock };
   if (cmd === 'DISP?') {
     const d = state.display;
-    const names = ['status', 'pc', 'weather', 'anim', 'net'];
+    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game'];
     return {
       present: !!d.present, page: d.page, pageName: names[d.page] || 'status',
-      auto: !!d.auto, bright: d.bright, width: 160, height: 128, pages: 5,
+      auto: !!d.auto, bright: d.bright, width: 160, height: 128, pages: 6,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
       stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0,
+      game: !!d.game,
       wifi: (state.wifi || {}).state || 'off', wx: !!(state.wifi && state.wifi.wx),
       menu: false, tz: (state.wifi || {}).tz || 'CST-8',
       time: (state.wifi && state.wifi.timeSynced) ? (state.wifi.time || '') : ''
@@ -1889,10 +1894,27 @@ async function demoCommand(cmd) {
     const d = state.display;
     if (k.page !== undefined) {
       const p = String(k.page).trim().toLowerCase();
-      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, next: (d.page + 1) % 5, prev: (d.page + 4) % 5 };
+      const cur = Number.isInteger(d.page) ? Math.max(0, Math.min(5, d.page)) : 0;
+      const gameOk = demoModeKey() === 'gamepad';
+      const stepPage = (dir) => {
+        for (let i = 1; i <= 6; i++) {
+          const q = (cur + dir * i + 12) % 6;
+          if (q !== 5 || gameOk) return q;
+        }
+        return cur;
+      };
+      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, next: stepPage(1), prev: stepPage(-1) };
       const n = Object.prototype.hasOwnProperty.call(named, p) ? named[p] : Number(p);
-      if (!Number.isInteger(n) || n < 0 || n > 4) throw new Error('bad page');
+      if (!Number.isInteger(n) || n < 0 || n > 5) throw new Error('bad page');
+      if (n === 5 && !gameOk) {
+        // 演示模式：选择游戏页时模拟把模式开关拨到手柄档位（真实固件只允许手柄模式下显示游戏页，其他模式返回 ERR:game only in gamepad）
+        state.mode = 'gamepad';
+        demo.changes++;
+        applyMode('gamepad');
+      }
+      if (n === 5) d.game = true;
       d.page = n;
+      d.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game'][n] || 'status';
     }
     if (k.auto !== undefined) {
       const a = String(k.auto).trim().toLowerCase();
@@ -2067,8 +2089,8 @@ async function demoConnect() {
 
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
-                'screen-menu', 'utf8'];
-  state.version = '5.0.0-demo';
+                'screen-menu', 'utf8', 'game-mode', 'enc-dblclick'];
+  state.version = '5.1.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -2601,8 +2623,8 @@ function formatUptime(sec) {
   return (h ? h + 'h ' : '') + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
 }
 
-// ===================== v4.0.0 屏幕显示（ST7735S 160x128；v5.0.0 起 5 页中文界面） =====================
-const DISP_PAGE_NAMES = ['设备状态', '电脑状态', '天气', '动画', '网络信息'];
+// ===================== v4.0.0 屏幕显示（ST7735S 160x128；v5.0.0 起 5 页中文界面；v5.1.0 新增第 6 页游戏模式） =====================
+const DISP_PAGE_NAMES = ['设备状态', '电脑状态', '天气', '动画', '网络信息', '游戏模式'];
 
 function renderDisplay() {
   const card = $('displayCard');
@@ -2613,8 +2635,15 @@ function renderDisplay() {
 
   const sel = $('dispPage');
   if (sel) {
-    const cur = Math.max(0, Math.min(4, d.page | 0));
+    const cur = Math.max(0, Math.min(5, d.page | 0));
     if (document.activeElement !== sel || !sel.options.length) sel.value = String(cur);
+    const gameOpt = sel.querySelector('option[value="5"]');
+    if (gameOpt) {
+      gameOpt.disabled = (state.caps.length > 0 && !state.caps.includes('game-mode'));
+      gameOpt.textContent = gameOpt.disabled
+        ? '5 · 游戏模式（需 v5.1.0+ 固件）'
+        : '5 · 游戏模式（仅手柄模式 DiRT Rally 2.0 仪表）';
+    }
   }
   const br = $('dispBright');
   if (br) br.value = String(d.bright == null ? 80 : d.bright);
@@ -2633,7 +2662,7 @@ function renderDisplay() {
     st.textContent = '未检测到屏幕：固件未完成 ST7735S 初始化，请检查 TFT 接线与 3.3V 供电后重启设备。';
   } else {
     const parts = [
-      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + ' 横屏（' + (d.pages || 5) + ' 页）',
+      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + ' 横屏（' + (d.pages || 6) + ' 页）',
       '当前第 ' + ((d.page | 0) + 1) + ' 页：' + (DISP_PAGE_NAMES[d.page | 0] || '未知'),
       '离屏画布：' + (d.sprite ? '已启用' : '直接绘制'),
       '电脑状态：' + (d.pc ? '已收到' : '未收到'),
@@ -2641,6 +2670,7 @@ function renderDisplay() {
       '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置动画）'),
       '已收动画帧：' + (d.frames || 0)
     ];
+    if (d.game !== undefined) parts.push('游戏遥测：' + (d.game ? '已收到（DiRT Rally 2.0 仪表）' : '未收到（等待游戏启动动画）'));
     if (d.wifi !== undefined) parts.push('WiFi：' + (WIFI_STATE_LABEL[d.wifi] || d.wifi));
     if (d.wx !== undefined) parts.push('在线天气：' + (d.wx ? '开启' : '关闭'));
     if (d.menu) parts.push('屏幕系统菜单已打开');
@@ -2666,7 +2696,7 @@ async function refreshDisplay() {
         bright: Number.isFinite(Number(r.bright)) ? Number(r.bright) : 80,
         width: Number(r.width) || 160,
         height: Number(r.height) || 128,
-        pages: Number(r.pages) || 5,
+        pages: Number(r.pages) || 6,
         sprite: !!r.sprite,
         psram: !!r.psram,
         pc: !!r.pc,
@@ -2675,6 +2705,7 @@ async function refreshDisplay() {
         stream: !!r.stream,
         frames: Number(r.frames) || 0,
         dropped: Number(r.dropped) || 0,
+        game: !!r.game,
         wifi: r.wifi || state.display.wifi || 'off',
         wx: r.wx !== undefined ? !!r.wx : state.display.wx,
         menu: !!r.menu,
@@ -2693,11 +2724,22 @@ async function applyDisplay() {
     return;
   }
   const page = Number($('dispPage').value) || 0;
+  if (page === 5) {
+    if (state.caps.length > 0 && !state.caps.includes('game-mode')) {
+      toast('游戏模式页面需要 v5.1.0 及以上固件', true);
+      return;
+    }
+    if (!demo.active && state.mode !== 'gamepad') {
+      toast('游戏模式仅在手柄（GAMEPAD）模式下可用：请先把模式开关拨到手柄档位（切入手柄模式时屏幕会自动显示游戏模式）', true);
+      return;
+    }
+  }
   const bright = Math.max(0, Math.min(100, Math.round(Number($('dispBright').value) || 0)));
   const auto = $('dispAuto').checked ? 1 : 0;
   const cmd = 'DISP page=' + page + ';auto=' + auto + ';bright=' + bright;
   if (await runCmd(cmd, '屏幕设置已应用')) {
     state.display.page = page;
+    state.display.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game'][page] || 'status';
     state.display.bright = bright;
     state.display.auto = !!auto;
     renderDisplay();

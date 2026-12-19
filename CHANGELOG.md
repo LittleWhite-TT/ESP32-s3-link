@@ -234,3 +234,60 @@
 - 串口独占：`pc-agent.py` 与配置工具 / Arduino 串口监视器不能同时打开同一个 COM 口。
 - 亮度调到 0 时背光 PWM 占空比为 0，屏幕可能完全不可见（可将 `TFT_BL_PIN` 改为 `-1` 并把 BLK 直接接 3V3 固定最亮）。
 - 界面目前只有简体中文。
+
+---
+
+## v5.1.0 — 2026-12-19（编码器双击切页 + 手柄模式游戏仪表 + pc-agent 共享串口 / 开机自启）
+
+> 同大版本内的功能更新：固件、配置工具与 `pc-agent.py` 一起升级到 v5.1.0。
+> 旧版 v4.0.0 / v3.0.0 / v2.0-usb 归档保持不变，v5.0.0 由 git tag `v5.0.0` 保留；`CONFIG_VERSION` 仍为 5，不新增 NVS 键，升级不清空配置。
+> 编译仍要求 LovyanGFX + `PSRAM=opi` + `PartitionScheme=huge_app`。
+
+### 新增
+
+- **编码器双击切换显示页面（常态）**
+  - 两次短按间隔 ≤ 0.32 秒（`ENC_SW_DOUBLE_CLICK_MS = 320`）判定为双击：切到下一个可用页面，写入 NVS 并主动上报事件 `DISP:PAGE=n`（手柄模式 n 可为 0–5，其他模式 0–4）；双击带 1900Hz / 30ms 提示音。
+  - 长按 ≥ 0.65 秒仍打开屏幕系统菜单（优先于单击 / 双击）；单击执行原配置动作改为在双击窗口（约 0.32 秒）结束后执行；菜单内短按 / 长按立即响应，不做双击判定。
+- **第 6 页「游戏模式」（仅手柄模式，DiRT Rally 2.0 UDP 遥测仪表）**
+  - 模式开关拨到 GAMEPAD 时屏幕自动显示游戏模式页（不写入 NVS）；离开手柄模式时回到上次普通页；其他模式下菜单“显示页面”/ `DISP page=next|prev` / 自动轮播都会跳过游戏页，`DISP page=game`（或 `page=5`）返回 `ERR:game only in gamepad`。
+  - 手柄模式下仍可用编码器双击 / 系统菜单切换到其他页面并切回游戏模式。
+  - 监听 **DiRT Rally 2.0 UDP 遥测**（端口 `20778`，WiFi 已连接时由 `gameTick()` 非阻塞接收，数据结构与桌面项目「尘埃拉力显示档位和速度」一致，包长 ≥ 60 字节）：
+    - **等待游戏启动动画**：2.5D 透视公路（星空、滚动车道虚线、红白护栏）+ 固定在屏幕下方的宽体赛车车尾（带引擎震动）+ “等待游戏启动…” / `UDP 20778`；WiFi 未连接时显示“WiFi 未连接 / 无法接收游戏数据”。
+    - **仪表盘**：顶部 RPM 条（`rpm * 10` 映射 0–8000，绿 / 黄 >5500 / 红 >7000）、大字档位（`<0` 显示 `R`，`0` 显示 `N`，正数直出）、大字时速（`speed * 3.6` km/h，上限 999）、底部刹车（红）与油门（绿）条。
+    - **切换 / 换档效果**：超过 2.5 秒没有遥测包自动回到等待动画；数据恢复时以 420ms 黑色幕布从左到右擦除 + 青色扫描线划入仪表盘（期间 RPM 条从 0 扫到当前值）；档位变化时档位文字短暂变黄约 160ms。
+    - 停留在游戏模式页时跳过会阻塞主循环的在线天气 HTTP 刷新，保证游戏仪表刷新流畅（约 25 fps 重绘）。
+  - 无需额外接线：复用设备端 WiFi（2.4GHz）与现有 TFT；在游戏侧把 UDP 遥测目标设为「设备 IP:20778」。
+- **`pc-agent.py` v5.1.0：共享串口与日志**
+  - `--yield-port`：每次推送后关闭串口并休眠到下次推送，配置工具可以随时连接设备；配置工具占用串口期间本脚本自动等待（提示每 10 秒最多一次），断开后自动恢复推送。不能与 `--gif` 同时使用（推流需持续占用串口）。
+  - `--log-file PATH`：日志追加写入 UTF-8 文件（启动时超过 2MB 自动轮换为 `.old`），适配 `pythonw.exe` 无控制台隐藏运行。
+  - 修复：ESP32-S3 原生 USB（TinyUSB CDC）只有主机 DTR=1 时固件才会发送串口回复；`open_serial()` 仅对原生 USB（VID `0x303A`）置 `DTR=True`，CH340 / CP2102 等 UART 桥仍保持 `DTR/RTS=False` 避免自动复位。
+- **开机自启脚本 `pc-tool/install-autostart.ps1`**
+  - 一键把 `pc-agent.py` 复制到 `%LOCALAPPDATA%\ESP32-S3-MacroPad\`，在“启动”文件夹生成 `MacroPadPC-Agent.vbs`（`pythonw.exe` 隐藏运行，默认 `--yield-port --log-file pc-agent.log`），并立即启动。
+  - 参数：`-Exclusive`（不加 `--yield-port`，独占串口）、`-Remove`（停止并移除自启）、`-Interval 1.0`、`-NoStart`。日志位于 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`。
+- **串口协议（protocol 5）**
+  - `INFO?`：`protocol` 升为 `5`，`display.pages` 改为 `6`，`caps` 追加 `game-mode` / `enc-dblclick`。
+  - `DISP?`：`pages` 为 `6`，`pageName` 新增 `game`，新增 `game` 字段（当前是否收到游戏遥测）。
+  - `DISP page=0..5|status|pc|weather|anim|net|game|next|prev;auto=0|1;bright=0..100`：`game` / `5` 仅手柄模式可用（其他模式 `ERR:game only in gamepad`）；`next`/`prev` 自动跳过不可用页；`game` 页不写入 NVS `dispPage`。
+  - `DISP:PAGE=n` 在编码器双击切页时也会上报（手柄模式 `n` 可为 5）。
+- **配置工具 v5.1.0（`pc-tool/config-tool.html`）**
+  - 工具版本 / 默认界面版本升为 `v5.1.0`（`界面版本` 下拉：`v5.1.0` 默认 / `v4.0.0` / `v3.0.0` / `v2.0-usb`）；演示模式升级为 `5.1.0-demo`（`protocol 5`、6 页、新 caps；在演示中选择游戏页会模拟进入手柄模式）。
+  - “屏幕显示”卡片新增第 5 页「游戏模式」选项：旧固件（无 `game-mode`）自动置灰；真实设备当前不是手柄模式时拒绝应用并提示；状态行显示“游戏遥测：已收到 / 等待游戏启动动画”；监听 `DISP:PAGE=0..5`。
+  - 编码器说明更新为：双击切页、长按菜单、短按执行原动作（延后约 0.3 秒）。
+
+### 变更
+
+- 固件 `FW_VERSION "5.1.0"`、`FW_BUILD "2026-12-19"`、`FW_PROTOCOL 5`；编译体积约 1,375,475 字节（43%）+ 92,796 字节全局变量（28%）（Huge APP 3MB 分区）。
+- `DISP?` 的 `pages` 在非手柄模式仍返回 6（总页数），普通页面页码显示为 `n/6`。
+- `pageTitleCn()` 新增 `游戏模式`；状态页 / 网络信息页底部提示改为“双击切页 长按菜单”；内置动画页页码改为动态 `4/6`。
+- 修复 v5.0.0 的 `pc-agent.py` 在 ESP32-S3 原生 USB（TinyUSB CDC）上因 DTR=0 导致设备收不到回复 / 连接超时的问题（`open_serial()` 对 VID `0x303A` 置 `DTR=True`）。
+- 文档（README、`docs/usage.zh-CN.md`、`docs/wiring.zh-CN.md`、`docs/VERSIONS.md`）更新到 v5.1.0。
+
+### 已知限制
+
+- 游戏模式目前只适配 **DiRT Rally 2.0 UDP 遥测（端口 20778，原始结构）**，仅使用其中的速度 / 档位 / RPM / 油门 / 刹车字段；不解析其他游戏或其它遥测格式。
+- 设备与运行遥测发送端的电脑必须在同一局域网且设备 WiFi 已连接；跨网段 / 客户端隔离（AP Isolation）会收不到 UDP 包。
+- 编码器单击配置动作因双击判定会延后约 0.32 秒执行；两次短按间隔超过 0.32 秒会被当作两次独立单击。
+- 游戏模式页只在手柄模式下存在；自动轮播开启时在手柄模式也会轮播到其他页面（可用菜单“自动轮播”关闭）。
+- `pc-agent.py --yield-port` 每次推送需要重新连接 / 握手，不能与 `--gif` 推流同时使用；配置工具占用串口期间 PC 状态页停止更新（配置工具断开后自动恢复）。
+- 开机自启脚本为当前用户级（启动文件夹 + VBS 隐藏运行），依赖安装时找到的 `pythonw.exe` 与 `pyserial` / `psutil`；移动 Python 或重装依赖后需重新运行脚本。
+- 其余继承 v5.0.0：WiFi 仅 2.4GHz、在线天气明文 HTTP、自定义 GIF 不持久化、除 `--yield-port` 共享模式外串口同一时间只允许一个独占程序、Windows psutil CPU 温度限制等。

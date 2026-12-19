@@ -4,9 +4,10 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
-**v5.0.0 大版本更新**：在 v4 的 1.8 寸 ST7735S 彩色屏幕（160×128 横屏，4 页）基础上，
-新增**设备端 WiFi + 在线天气 / 空气质量 / NTP 校时**、**第 5 页“网络信息”**、**全中文 12px 界面**、
-**约 5 秒的开机动画**（LED + 蜂鸣器 + 进度条同步），以及**编码器驱动的屏幕系统菜单**。
+**v5.1.0 更新**：在 v5.0.0（设备端 WiFi + 在线天气 / 空气质量 / NTP、第 5 页「网络信息」、全中文 12px 界面、约 5 秒开机动画、屏幕系统菜单）基础上，
+新增 **编码器双击切换显示页面**（长按仍打开系统菜单）、**第 6 页「游戏模式」**（仅手柄模式，DiRT Rally 2.0 UDP 遥测仪表：
+等待游戏启动动画 + 档位 / 时速 / RPM / 刹车 / 油门 + 划入切换与换档闪烁），以及
+`pc-agent.py` 的 **`--yield-port` 共享串口** 与 **开机自启脚本**（推送后释放串口，配置工具可随时连接）。
 WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重连；不配置 WiFi 时设备仍可完全离线作为键盘 / 手柄使用。
 
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
@@ -14,20 +15,20 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.0.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.1.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v5.0.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.1.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
 > v5 固件需要先安装 **LovyanGFX** 库，在 Arduino IDE 里选择 **PSRAM = OPI PSRAM**（N16R8 / N8R8 模组）
-> 和 **Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)**（固件约 1.3MB，默认 1.25MB 分区放不下）。
+> 和 **Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)**（固件约 1.38MB，默认 1.25MB 分区放不下）。
 > 详见下方“环境准备”和“烧录固件”。
 
 > 这是“增高架按键项目”的 USB 配置版本：
 > 保留原来的 3 模式、10 键、旋转编码器、蜂鸣器、双击/长按和自定义宏，
-> 所有配置继续走同一根 USB 串口（不再使用原 WiFi 版的 HTTP 服务器）；WiFi 只用于设备端在线天气 / 空气质量 / NTP。
+> 所有配置继续走同一根 USB 串口（不再使用原 WiFi 版的 HTTP 服务器）；WiFi 只用于设备端在线天气 / 空气质量 / NTP 与游戏模式 UDP 遥测。
 
 > **在线使用（GitHub Pages）：**
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
@@ -38,7 +39,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.0.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.1.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -87,20 +88,26 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **改键时自动锁定**：网页连接设备后按键不会发到电脑，可以放心按。
 - **布局总览**：网页里一眼看到当前模式下每个键、编码器的作用，按实体键会实时高亮。
 - **预设模板**：办公 / 媒体 / 游戏三套布局一键应用，也可导出 JSON 分享给别人。
-- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 5 页屏幕状态）。
+- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 6 页屏幕状态与游戏模式页面）。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
-- **1.8 寸彩色中文屏幕**：ST7735S 160×128 横屏，5 页切换——设备状态 / 电脑状态 / 天气 / 动画 / 网络信息；
+- **1.8 寸彩色中文屏幕**：ST7735S 160×128 横屏，6 页可选——设备状态 / 电脑状态 / 天气 / 动画 / 网络信息 / 游戏模式（仅手柄模式）；
   12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断；未收到自定义帧时动画页播放内置动画。
+- **游戏模式（v5.1.0）**：模式开关拨到**手柄（GAMEPAD）**时屏幕自动显示「游戏模式」页，其他模式下不会出现、也无法切换；
+  手柄模式下仍可用编码器双击 / 菜单切换其他页面。监听 **DiRT Rally 2.0 UDP 遥测**（端口 `20778`）：
+  无数据时播放 2.5D 透视公路等待游戏启动动画（车尾 + 星空 + 滚动车道 / 护栏）；收到数据后划入切换为仪表盘
+  ——大字档位（R / N / 1–9）、时速 km/h、RPM 条（绿 / 黄 / 红）、刹车 / 油门条，换档时档位闪烁。
 - **约 5 秒开机动画（v5.0.0）**：两颗 LED 节奏 + 蜂鸣器旋律 + 中文启动进度条同步，可在系统菜单关闭。
 - **屏幕系统菜单（v5.0.0）**：长按编码器约 0.65 秒打开，中文界面；旋转选择 / 调值、短按确认、长按返回；
-  可切换显示页面、自动轮播、背光亮度、WiFi 开关、在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯，
-  以及清除自定义动画、恢复出厂设置。菜单打开时暂停自动轮播、不产生 HID 输出。
-- **编码器日常操作**：短按执行原配置动作；长按 0.65 秒打开系统菜单（页面切换在菜单内完成）。
-  8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
-- **电脑端伴侣 `pc-agent.py`（v5.0.0）**：仍可通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、
-  带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（1–15 fps）；不运行它时设备端 WiFi 天气与内置动画照常工作。
+  可切换显示页面（手柄模式含游戏模式）、自动轮播、背光亮度、WiFi 开关、在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯，
+  以及清除自定义动画、恢复出厂设置。菜单打开时暂停自动轮播、编码器不输出 HID。
+- **编码器日常操作（v5.1.0）**：**双击**切换下一个可用显示页面（写入 NVS 并上报 `DISP:PAGE`）；**长按 0.65 秒**打开系统菜单；
+  **短按**执行原配置动作（会延后约 0.3 秒等待双击判定）。8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
+- **电脑端伴侣 `pc-agent.py`（v5.1.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气
+  以及缩放居中后的 GIF 帧（1–15 fps）；新增 **`--yield-port` 共享串口**（每次推送后释放串口，配置工具可随时连接，配置工具占用期间自动等待）
+  与 `--log-file`；附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行）。
+  不运行它时设备端 WiFi 天气、游戏仪表与内置动画照常工作。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空；WiFi / 在线天气 / 屏幕 / 系统开关也保存在 NVS。
-- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5 含 5 页“屏幕显示”与“WiFi 与在线数据”卡片。
+- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5.1 含 6 页“屏幕显示”与“WiFi 与在线数据”卡片。
 - **开源**：MIT 许可证，欢迎修改和二次开发。
 
 ---
@@ -125,14 +132,15 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
-│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.0.0 固件（Arduino IDE 打开这个）
+│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.1.0 固件（Arduino IDE 打开这个）
 │   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
 │       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       ├── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       └── v4.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   ├── config-tool.html            # 当前 v5.0.0 配置工具（Chrome / Edge）
-│   ├── pc-agent.py                 # v5.0.0 电脑端伴侣：推电脑状态 / 天气(含风速/AQI/PM2.5) / GIF（Python 3）
+│   ├── config-tool.html            # 当前 v5.1.0 配置工具（Chrome / Edge）
+│   ├── pc-agent.py                 # v5.1.0 电脑端伴侣：推电脑状态 / 天气(含风速/AQI/PM2.5) / GIF，支持 --yield-port / --log-file（Python 3）
+│   ├── install-autostart.ps1       # v5.1.0：一键安装 / 卸载 pc-agent 开机自启（默认共享串口、隐藏运行，-Remove 卸载）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html
 │       ├── v3.0.0/config-tool.html
@@ -193,7 +201,7 @@ ESP32-s3-link/
 
 ### 2.1 安装 LovyanGFX 图形库（v4 / v5 必需）
 
-v4.0.0 起的 ST7735S 屏幕驱动与 v5.0.0 的中文字库（`efontCN_12`）都基于 **LovyanGFX**（本项目在 **v1.2.28** 上构建）；不安装会报 `LovyanGFX.hpp: No such file or directory`。
+v4.0.0 起的 ST7735S 屏幕驱动与 v5.x 的中文字库（`efontCN_12`）都基于 **LovyanGFX**（本项目在 **v1.2.28** 上构建）；不安装会报 `LovyanGFX.hpp: No such file or directory`。
 
 - **Arduino IDE 2.x（推荐）**：左侧 **库管理器（Library Manager）** 搜索 `LovyanGFX`，安装 **LovyanGFX by lovyan03**。
 - **手动安装**：从 <https://github.com/lovyan03/LovyanGFX> 下载 ZIP，
@@ -265,7 +273,7 @@ v4.0.0 起的 ST7735S 屏幕驱动与 v5.0.0 的中文字库（`efontCN_12`）�
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
 - [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 Disabled）
-- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5 固件约 1.3MB，默认 1.25MB 分区会溢出）
+- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.1.0 固件约 1.38MB，默认 1.25MB 分区会溢出）
 - [ ] 上传成功
 - [ ] 串口监视器发 `PING` 能返回 `PONG`
 
@@ -323,10 +331,10 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 > 选错通常表现为不断重启或屏幕不亮。没有 PSRAM 的模组保持 `Disabled` 也能运行
 > （自动回退内部 RAM 或直接绘制到屏幕）。
 >
-> **分区选项（v5 必需）**：v5.0.0 固件含 LovyanGFX、12px 中文字库（`efontCN_12` 约 213KB）与
-> WiFi / HTTP / NTP 代码，编译后约 **1,363,879 字节**。默认分区程序区上限只有 1,310,720 字节（会报
-> `Sketch too big` 或 104% 溢出）；必须把 `Partition Scheme` 设为 **Huge APP (3MB No OTA/1MB SPIFFS)**，
-> 此时约占 43%（全局变量 91,660 字节 / 27%）。v4 固件约 502KB，也兼容该分区设置。
+> **分区选项（v5 必需）**：v5.1.0 固件含 LovyanGFX、12px 中文字库（`efontCN_12` 约 213KB）与
+> WiFi / HTTP / NTP / UDP 游戏遥测代码，编译后约 **1,375,475 字节**。默认分区程序区上限只有 1,310,720 字节（会报
+> `Sketch too big` 或 105% 溢出）；必须把 `Partition Scheme` 设为 **Huge APP (3MB No OTA/1MB SPIFFS)**，
+> 此时约占 43%（全局变量 92,796 字节 / 28%）。v4 固件约 502KB，也兼容该分区设置。
 >
 > 从命令行编译等价于：
 > `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
@@ -348,12 +356,13 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 3. 点击右上角 **“连接设备”**，选择带 USB 标识的 `COMx`（不要选 `COM1`）。
 4. 连接成功后即可改键、配置宏、备份/恢复、恢复出厂。
 5. 如果烧录的是旧固件（如 `v4.0.0`、`v3.0.0` 或 `v2.0-usb`），在标题下方 **“界面版本”** 切到对应版本即可使用旧界面；
-   用 `v5.0.0` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到对应界面”按钮。
-6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面（0–4，含网络信息页）、背光亮度（0–100）与 8 秒自动轮播，
-   并显示屏幕是否初始化成功、WiFi / NTP / 天气来源 / 菜单状态、是否已收到电脑状态 / 天气 / 自定义动画。
-7. 同一页的 **“WiFi 与在线数据”** 卡片（v5.0.0）可扫描/填写 SSID 与密码、城市 / 经纬度、天气刷新间隔（5–120 分钟）、时区（默认 `CST-8`），
+   用 `v5.1.0` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到对应界面”按钮。
+6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面（0–4，以及仅手柄模式可用的第 5 页「游戏模式」）、背光亮度（0–100）与 8 秒自动轮播，
+   并显示屏幕是否初始化成功、WiFi / NTP / 天气来源 / 菜单状态、是否已收到电脑状态 / 天气 / 自定义动画 / 游戏遥测。
+7. 同一页的 **“WiFi 与在线数据”** 卡片（v5.0.0+）可扫描/填写 SSID 与密码、城市 / 经纬度、天气刷新间隔（5–120 分钟）、时区（默认 `CST-8`），
    应用后经 USB 写入设备 NVS；还可“重新连接”“立即刷新天气”“清除 WiFi 配置”，并实时查看连接 / IP / 信号 / NTP / 天气来源 / 错误。
    连接 v4 及更早固件时，“屏幕显示”的新字段不显示、“WiFi 与在线数据”卡片自动隐藏。
+   游戏模式页只在设备处于手柄模式时可应用（其他模式会提示并拒绝，固件也会返回 `ERR:game only in gamepad`）。
 
 > 首次使用 WiFi：在配置工具填写 WiFi 名称与密码（或点“扫描附近 WiFi”选择）→ 点“保存并应用 WiFi”。
 > 设备会立刻连接并保存到 NVS，之后每次上电自动重连，不需要重新配置。不填 WiFi 时设备照常作为离线键盘 / 手柄工作。
@@ -366,9 +375,15 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 ### 4. 运行电脑端伴侣 `pc-agent.py`（可选）
 
-屏幕的 **电脑状态 / GIF 动画** 仍由电脑上的 Python 脚本经 USB 串口推送；**天气**在 v5.0.0 中可由设备端 WiFi
-直接在线获取，也可以继续用 `--city/--lat/--lon` 由电脑推送（`pc-agent.py` v5.0.0 额外带上风速、AQI 与 PM2.5）。
-不运行它时，设备端 WiFi 天气（若已配置）、设备状态页、网络信息页与内置动画照常工作。
+屏幕的 **电脑状态 / GIF 动画** 仍由电脑上的 Python 脚本经 USB 串口推送；**天气**在 v5.0.0+ 中可由设备端 WiFi
+直接在线获取，也可以继续用 `--city/--lat/--lon` 由电脑推送（`pc-agent.py` v5.1.0 带上风速、AQI 与 PM2.5）。
+不运行它时，设备端 WiFi 天气（若已配置）、设备状态页、网络信息页、游戏仪表与内置动画照常工作。
+
+> **v5.1.0 共享串口与开机自启**：`pc-agent.py --yield-port` 在每次推送后释放串口，配置工具可**随时连接**；
+> 配置工具占用期间脚本自动等待，断开后自动恢复推送。`-yield-port` 不能与 `--gif`（持续推流）同时使用。
+> 运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1` 可一键安装开机自启（复制到
+> `%LOCALAPPDATA%\ESP32-S3-MacroPad\`，在启动文件夹生成隐藏窗口的 `MacroPadPC-Agent.vbs`，默认带 `--yield-port --log-file`）；
+> 加 `-Exclusive` 为独占串口模式，加 `-Remove` 停止并移除自启；日志在 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`。
 
 **依赖（Python 3.9+）：**
 
@@ -397,13 +412,22 @@ python pc-tool/pc-agent.py --port COM5 --gif cat.gif --once
 
 # 列出本机 USB 串口后退出
 python pc-tool/pc-agent.py --list-ports
+
+# 共享串口：推送后释放串口，配置工具可随时连接（不能与 --gif 同用）
+python pc-tool/pc-agent.py --yield-port
+
+# 共享串口 + 写日志文件（开机自启 / 隐藏运行的用法）
+python pc-tool/pc-agent.py --yield-port --log-file "%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log"
 ```
 
 - 也可以不填 `--port`，改用环境变量 `MACROPAD_PORT=COM5`。自动探测顺序：ESP32 原生 USB（VID `303A`）→ CH340 / CP210x → FTDI → 其他 USB 串口；会自动跳过 `COM1` 与蓝牙串口。
-- **串口是独占的**：运行 `pc-agent.py` 时请关闭配置工具网页和 Arduino 串口监视器；反之亦然。
-- 设备固件必须是 **v4.0.0+**（`INFO?` 含 `protocol>=3` 与 `display` 能力位；v5.0.0 为 `protocol=4`）；旧固件会明确提示需要升级并退出。
-- `pc-agent.py` v5.0.0 的 `WEA` 追加可选 `wind` / `aqi` / `pm25` 字段（Open-Meteo 空气质量接口失败时仅这两项为 `-1`，不影响天气主体）；连接 v4.0.0 固件时会自动省略这三个字段（v4 对未知字段返回 `ERR:unknown field`）；`--version` 显示 `pc-agent.py 5.0.0`。
-- `--once` 适合脚本/开机自启；常驻运行时若 USB 断开，脚本会自动重连；`Ctrl+C` 会先发结束帧并让屏幕停留在最后一帧。
+- **串口是独占的**：常规模式下运行 `pc-agent.py` 时请关闭配置工具网页和 Arduino 串口监视器；反之亦然。
+  v5.1.0 新增 **`--yield-port`**：每次推送后关闭串口休眠到下次推送，配置工具可随时连接，配置工具断开后脚本自动恢复；推 GIF（`--gif`）时不能用该选项。
+- **开机自启**：`powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`（默认 `--yield-port`、`--log-file`、隐藏窗口；`-Remove` 卸载；`-Exclusive` 独占串口）。
+- 设备固件必须是 **v4.0.0+**（`INFO?` 含 `protocol>=3` 与 `display` 能力位；v5.0.0 为 `protocol=4`，v5.1.0 为 `protocol=5`）；旧固件会明确提示需要升级并退出。
+  ESP32-S3 原生 USB（TinyUSB CDC）需要主机置 DTR=1 才会发送串口回复，脚本已自动处理（UART 桥保持 DTR/RTS 为低避免复位）。
+- `pc-agent.py` v5.1.0 的 `WEA` 追加可选 `wind` / `aqi` / `pm25` 字段（Open-Meteo 空气质量接口失败时仅这两项为 `-1`，不影响天气主体）；连接 v4.0.0 固件时会自动省略这三个字段（v4 对未知字段返回 `ERR:unknown field`）；`--version` 显示 `pc-agent.py 5.1.0`。
+- `--once` 适合脚本；常驻运行时若 USB 断开，脚本会自动重连；`Ctrl+C` 会先发结束帧并让屏幕停留在最后一帧。
 - 完整参数见 `python pc-tool/pc-agent.py --help` 和 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 5 节。
 
 > 在线版和本地版是同一个文件。如果浏览器提示不支持 Web Serial，
@@ -461,12 +485,12 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 （Chrome / Edge）
 
 > **版本切换（同一链接）**：在线工具只有一个固定链接，标题下方的 **“界面版本”** 下拉框用于选择与已烧录固件对应的界面：
-> - `v5.0.0`：当前最新固件（5.x，WiFi + 在线天气 + 中文菜单）的界面，默认
+> - `v5.1.0`：当前最新固件（5.x，WiFi + 在线天气 + 游戏模式 + 中文菜单）的界面，默认
 > - `v4.0.0`：旧固件（4.x，带屏幕、无 WiFi）的界面，iframe 载入冻结的 `pc-tool/archive/v4.0.0/config-tool.html`
 > - `v3.0.0`：旧固件（3.x，无屏幕）的界面，iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html`
 > - `v2.0-usb`：原始固件（2.x）的界面，iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html`
 >
-> 切换后地址栏会出现 `?ui=...`，刷新或收藏都仍然有效；切回 `v5.0.0` 会去掉该参数；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
+> 切换后地址栏会出现 `?ui=...`，刷新或收藏都仍然有效；切回 `v5.1.0` 会去掉该参数；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
 
 > **系统兼容**：Windows 10/11、macOS、Linux 上用 **Chrome / Edge** 都可以配置；macOS 的 Safari 不支持 Web Serial。
 > 固件是标准 USB HID，macOS 免驱识别键盘 / 手柄 / 媒体键；macOS 下 **Win 修饰键就是 Command ⌘**、**Alt 就是 Option ⌥**，
@@ -479,7 +503,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 自定义快捷键 | 新建最多 20 组“名称 + 组合键”，用可视化键盘或直接按真实组合键选择最后一个键，再分配给按键；动作列表显示为 `名称 (快捷键)` |
 | 高级触发 | 为每个按键配置双击、长按动作 |
 | 声音 | 开关蜂鸣器、测试提示音 |
-| 设备 / 备份 | 按键布局总览（可切换预览模式）、设备状态、**屏幕显示**（v5.0.0：5 页含网络信息 / 亮度 / 自动轮播 / 屏幕、WiFi、NTP、菜单状态）、**WiFi 与在线数据**（v5.0.0：SSID / 密码 / 扫描 / 城市 / 经纬度 / 刷新间隔 / 时区 / 立即刷新 / 清除，旧固件自动隐藏）、导出/导入 JSON、预设模板、恢复出厂 |
+| 设备 / 备份 | 按键布局总览（可切换预览模式）、设备状态、**屏幕显示**（v5.1.0：6 页含网络信息与仅手柄模式可用的游戏模式 / 亮度 / 自动轮播 / 屏幕、WiFi、NTP、菜单、游戏遥测状态）、**WiFi 与在线数据**（v5.0.0+：SSID / 密码 / 扫描 / 城市 / 经纬度 / 刷新间隔 / 时区 / 立即刷新 / 清除，旧固件自动隐藏）、导出/导入 JSON、预设模板、恢复出厂 |
 
 > **COM 口是独占的**：使用配置工具时，请关闭 Arduino 串口监视器、
 > `pc-agent.py`、串口调试助手以及其他配置工具标签页。
@@ -512,10 +536,10 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `SETGMAP idx=..;btn=..` / `RESETGMAP` | 设置 / 重置手柄按键映射（`btn=-1` 表示不发送） |
 | `CUSTOMSAVE ...` / `CUSTOMDEL ...` | 新建 / 删除自定义快捷键 |
 | `ADVSAVE ...` | 保存双击/长按 |
-| `DISP?` | 读取屏幕状态（是否初始化、当前页 0–4 / 页名、自动轮播、亮度、画布/PSRAM、电脑/天气/动画是否收到、收帧数、WiFi / 在线天气 / 菜单状态、时区与本地时间） |
+| `DISP?` | 读取屏幕状态（是否初始化、当前页 0–5 / 页名 `status\|pc\|weather\|anim\|net\|game`、自动轮播、亮度、画布/PSRAM、电脑/天气/动画/游戏遥测是否收到、收帧数、WiFi / 在线天气 / 菜单状态、时区与本地时间） |
 | `PC?` / `WEA?` | 读取最近一次电脑状态 / 天气数据（`WEA?` 含 `wind` / `aqi` / `pm25` / `source`） |
 | `WIFI?` | 读取 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）（v5.0.0+） |
-| `DISP page=0..4\|status\|pc\|weather\|anim\|net\|next\|prev;auto=0\|1;bright=0..100` | 设置屏幕当前页（0–4，含网络信息页）、8 秒自动轮播、背光亮度（写入 NVS） |
+| `DISP page=0..5\|status\|pc\|weather\|anim\|net\|game\|next\|prev;auto=0\|1;bright=0..100` | 设置屏幕当前页（0–5，含网络信息页与游戏模式页）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页 |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态（由 `pc-agent.py` 发送） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]` | 写入天气（由 `pc-agent.py` 发送，`source="pc"`） |
 | `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；`pass` 语义见下） |
@@ -528,7 +552,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 - 成功：`OK`
 - 失败：`ERR:原因`
 - 数据：`JSON:{...}`（单行）
-- 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`、`DISP:PAGE=n`（v5.0.0：在系统菜单里确认切换页面时主动上报，`n` 为 0–4）
+- 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`、`DISP:PAGE=n`（v5.0.0：在系统菜单里确认切换页面时主动上报；v5.1.0：编码器**双击**切页时也会上报，手柄模式下 `n` 可为 0–5，其他模式 0–4）
 
 > 从 **v3.0.0** 起，`INFO?` 会返回 `caps` 能力位，配置工具据此决定显示哪些功能，新旧固件搭配不会互相报错。
 >
@@ -536,6 +560,9 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 >
 > 从 **v5.0.0** 起，`INFO?` 的 `protocol` 升为 **`4`**，新增 `"wifi":true`，`display.pages` 改为 **`5`**，
 > `caps` 追加 `wifi` / `ntp` / `aqi` / `screen-menu` / `utf8`。
+>
+> 从 **v5.1.0** 起，`INFO?` 的 `protocol` 升为 **`5`**，`display.pages` 改为 **`6`**，`caps` 追加 `game-mode` / `enc-dblclick`；
+> `DISP?` 的 `pages` 为 `6` 并新增 `game`（当前是否收到 DiRT Rally 2.0 游戏遥测）；`DISP:PAGE` / `DISP page=` 支持 `game`（仅手柄模式）。
 >
 > **WiFi 密码语义**：`WIFI` 命令里只要出现 `pass` 键（即使为空 `pass=`）就更新密码，空密码 = 开放网络；
 > 省略 `pass` 键则保留设备上已保存的密码。配置工具会在“已保存过其他网络且 SSID 改变、未填密码、也未勾选清除密码”时拒绝提交，避免误把空密码发给新网络。
@@ -569,18 +596,23 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 某个按键乱跳 / 一直触发 | 按键接错或 GND 不良 | 万用表检查通断，确认接 GPIO 与 GND |
 | 编码器方向相反 | A/B 接反 | 对调 GPIO2 / GPIO3 两根线 |
 | 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库 | 按“环境准备 2.1”在库管理器安装 **LovyanGFX by lovyan03** |
-| 编译报 `Sketch too big` / 固件占 104% | 分区选成了默认 1.25MB 分区（v5 固件约 1.36MB） | `Tools → Partition Scheme` 选 **Huge APP (3MB No OTA/1MB SPIFFS)**（`PartitionScheme=huge_app`）后重新编译 |
+| 编译报 `Sketch too big` / 固件占 105% | 分区选成了默认 1.25MB 分区（v5.1 固件约 1.38MB） | `Tools → Partition Scheme` 选 **Huge APP (3MB No OTA/1MB SPIFFS)**（`PartitionScheme=huge_app`）后重新编译 |
 | 屏幕不亮 / 白屏 / 花屏 / 一直重启 | TFT 接线、供电或 PSRAM 选项不对 | 确认 VCC 接 **3.3V**、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1；`PSRAM = OPI PSRAM` |
 | 屏幕颜色反相 / 红蓝互换 / 画面颠倒或偏移 | 不同批次 ST7735S 模块的初始化差异 | 改固件开头 `TFT_INVERT_COLOR` / `TFT_RGB_ORDER` / `TFT_ROTATION` / `TFT_OFFSET_X` / `TFT_OFFSET_Y`，重新烧录 |
 | 长按编码器没打开系统菜单 | 按住时间不足 0.65 秒 / 编码器按键没接 | 持续按住 ≥ 0.65 秒；检查按键接 GPIO14 与 GND；菜单里短按确认、长按返回 |
+| 双击编码器没切页 / 短按动作慢半拍 | 两次短按间隔超过 0.32 秒，或单按动作在等双击判定 | 两次短按间隔在 0.32 秒内；单按配置动作会延后约 0.32 秒执行（双击切页、长按菜单优先） |
+| 游戏模式页看不到 / 无法切换 | 当前模式不是手柄（GAMEPAD） | 把模式开关拨到手柄档位（GPIO9 接 GND）；进入手柄模式时自动显示游戏模式页，其他模式不会出现且 `DISP page=game` 返回 `ERR:game only in gamepad` |
+| 游戏模式一直“等待游戏启动…” / 没有仪表 | 没收到 DiRT Rally 2.0 UDP 遥测（端口 20778） | 确认设备 WiFi 已连接（NET 页有 IP，`WIFI?` 为 `connected`）；在游戏遥测工具里把 UDP 目标设为「设备 IP:20778」；确认电脑与设备同一局域网、防火墙放行；收到包后 `DISP?` 的 `game` 为 `true` |
+| 配置工具总连不上 / 串口被 pc-agent 占用 | pc-agent 常规模式独占串口 | 使用 `pc-agent.py --yield-port`（每次推送后释放串口），或运行 `install-autostart.ps1` 安装默认共享串口的开机自启；用配置工具前不要用 `--gif` 独占推流 |
+| pc-agent 开机没有自动运行 | 未安装自启 / 依赖缺失 / 日志有报错 | 运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`，查看 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`；`-Remove` 可卸载 |
 | 屏幕不显示 WiFi / 天气 / 时间 | 还没在配置工具填写 WiFi，或连接失败 | “设备 / 备份”页“WiFi 与在线数据”卡片填 SSID / 密码并“保存并应用 WiFi”；看 `WIFI?` 状态与 `err` 字段 |
 | WiFi 保存后连接失败 | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 重新扫描选择网络并核对密码；“WiFi 与在线数据”卡片显示状态/失败次数/错误；25 秒超时后每 15 秒自动重试 |
 | 在线天气 / AQI 不更新 | WiFi 未连上、在线天气开关关闭，或正在推 GIF | 确认 WiFi 已连接且菜单“在线天气”为开；失败约 30 秒自动重试；推动画流期间暂停天气刷新 |
 | 开机动画想跳过 / 想关掉 | 默认约 5 秒（LED + 蜂鸣器 + 进度条） | 打开系统菜单把“开机动画”设为关；或把 `bootAnim` 设为 `false`（`FACTORY` 会恢复默认开启） |
 | 电脑状态 / 动画页不更新 | 没运行 `pc-agent.py`，或串口被其他程序占用 | 关闭配置工具/串口监视器后运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`） |
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
-| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.0.0）；`INFO?` 需包含 `protocol>=3` 与 `display` |
-| `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口 |
+| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.1.0）；`INFO?` 需包含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
 
 更多排障见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 10 节和
 **[docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)** 第 13 节。
@@ -590,7 +622,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 ## 文档
 
 - **在线配置工具**：<https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
-- **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：Arduino IDE 环境准备、烧录、连接、配置、屏幕 / WiFi / 菜单与 `pc-agent.py`、串口协议、完整 FAQ。
+- **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：Arduino IDE 环境准备、烧录、连接、配置、屏幕 / WiFi / 菜单 / 游戏模式 / 开机自启与 `pc-agent.py`、串口协议、完整 FAQ。
 - **[硬件接线 docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**：引脚表、按键/模式开关/编码器/LED/蜂鸣器/TFT 屏幕接法、BOM、装配顺序、GPIO 注意事项。
 - **[更新日志 CHANGELOG.md](CHANGELOG.md)** 与 **[版本策略 docs/VERSIONS.md](docs/VERSIONS.md)**：每个大版本的变化、归档位置与回滚方法。
 
@@ -599,14 +631,16 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 ## 开发说明
 
 - 固件基于 Arduino-ESP32 3.x（3.3.11 验证），使用 `Preferences`（NVS）保存配置；全部设置共用 `"macropad"` 命名空间：
-  - v4 屏幕键：`dispPage`（0–4）/ `dispAuto` / `dispBright`；
+  - v4 屏幕键：`dispPage`（0–4，**游戏页不写入 NVS**：进入手柄模式时自动显示、离开后回到上次普通页）/ `dispAuto` / `dispBright`；
   - v5 网络与系统键：`wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` / `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`。
   - `CONFIG_VERSION` 保持 5，NVS 仅追加键；`FACTORY` 执行 `prefs.clear()` 清除全部键并重启。
 - **编译要求**：ESP32-S3 3.3.x 开发板包、LovyanGFX、`USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app`；
-  `huge_app` 为 3MB 程序分区，v5 固件编译约 1,363,879 字节（43%）+ 91,660 字节全局变量（27%）。
+  `huge_app` 为 3MB 程序分区，v5.1.0 固件编译约 1,375,475 字节（43%）+ 92,796 字节全局变量（28%）。
 - HID 使用 TinyUSB：`USBHIDKeyboard`、`USBHIDConsumerControl`、`USBHIDGamepad`，鼠标滚轮使用同库的 `USBHIDMouse`。
-- 配置协议与旧 WiFi 版保持一致，仅把传输层从 HTTP 换成 USB 串口；v5.0.0 的 `INFO?` 返回 `protocol: 4`、`wifi: true`、`display.pages: 5` 与完整 `caps`。
+- 配置协议与旧 WiFi 版保持一致，仅把传输层从 HTTP 换成 USB 串口；v5.0.0 的 `INFO?` 返回 `protocol: 4`、`wifi: true`、`display.pages: 5`；v5.1.0 升为 `protocol: 5`、`display.pages: 6`，`caps` 追加 `game-mode` / `enc-dblclick`，`DISP?` 新增 `game` 字段。
 - **WiFi / NTP / 在线数据**：非阻塞 WiFi 状态机（`wifiTick`：连接超时 25 秒、失败 15 秒后重试、掉线 2 秒后重连）；连上后 `configTzTime` 用 `ntp.aliyun.com` / `ntp.tencent.com` / `pool.ntp.org` 校时，并按 `wxInterval` 用明文 HTTP 访问 Open-Meteo（`api.open-meteo.com` 天气 + `air-quality-api.open-meteo.com` 欧洲 AQI / PM2.5 + `geocoding-api.open-meteo.com` 城市解析，无需 TLS / API Key）；失败 30 秒后重试，二进制推流期间暂停刷新。固件不启动任何 HTTP 服务器。
+- **编码器双击 / 长按 / 单按**（v5.1.0）：常态下第一下短按松开后挂起 `ENC_SW_DOUBLE_CLICK_MS = 320ms`；窗口内第二下短按 = 双击切页（`cycleDisplayPage(1, true, true)`，写 NVS 并上报 `DISP:PAGE=n`，跳过非手柄模式的游戏页）；按住 ≥650ms = 打开菜单并取消挂起的单击；窗口过期且未按第二下才执行原配置动作。菜单内短按 / 长按立即响应，不做双击判定。
+- **游戏模式**（v5.1.0）：`DPAGE_GAME = 5` 仅 `MODE_GAMEPAD` 可用；`updateMode()` 切入手柄时 `displaySyncModeChange()` 自动显示游戏页（不写 NVS），离开时回到 `lastNormalPage`。`gameTick()` 在 WiFi 已连接时监听 UDP `20778`，按 DiRT Rally 2.0 遥测结构（与桌面项目相同的 38 个 float 前缀布局，包长 ≥60 字节）解析 `speed` / `gear` / `rpm` / `throttle` / `brake`；超过 2.5 秒无包回到 2.5D 公路等待动画，数据到达时 420ms 划入切换 + 换档闪烁；停在游戏页时跳过阻塞的在线天气刷新。
 - **中文界面与菜单**：LovyanGFX 内置 `efontCN_12`（约 213KB Flash，ASCII ~6px、汉字 12px），UTF-8 安全截断 `fitUtf8`；状态机 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_EDIT / UI_CONFIRM`，菜单打开时 `displayTick` 只画菜单、暂停自动轮播，编码器旋转 / 短按 / 长按走菜单逻辑且不产生 HID 输出。
 - **开机动画**：`bootAnimation()` 约 5000ms，LED 节奏 2 颗（遵守 `ledEnabled`）+ 18 音蜂鸣器旋律 + 屏幕进度条与 4 个中文阶段；受 `bootAnim` 开关控制（关闭时显示“跳过开机动画”）。
 - 屏幕驱动使用 **LovyanGFX**（`Panel_ST7735S` + `Bus_SPI` + `Light_PWM`，横屏 160×128），离屏画布 160×128 RGB565 优先放在 PSRAM；`pc-agent.py` 只通过现有 USB 串口发送文本命令与二进制 GIF 帧。

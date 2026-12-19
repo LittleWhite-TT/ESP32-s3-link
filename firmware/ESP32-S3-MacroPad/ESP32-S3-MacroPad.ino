@@ -38,10 +38,18 @@
  *     以及清除自定义动画、恢复出厂设置；菜单打开时暂停自动轮播，不产生 HID 输出
  *   - 开机动画加长到约 5 秒，两颗 LED、蜂鸣器旋律与屏幕进度条同步；可在系统菜单关闭
  *   - 串口协议升级到 protocol 4：新增 WIFI? / WIFI / WIFI scan / WIFI connect / WIFI reset / WIFI refresh
+ *
+ * v5.1.0 变更要点：
+ *   - 编码器双击（常态）：切换下一个可用显示页面（写入 NVS 并上报 DISP:PAGE）；长按 ≥650ms 仍打开系统菜单；单按动作延后一个双击窗口执行
+ *   - 新增第 6 页“游戏模式”（DPAGE_GAME，页名 game）：仅手柄（GAMEPAD）模式可用，切入手柄模式时自动显示；其他模式不可选/不可切到
+ *   - 游戏模式监听 DiRT Rally 2.0 UDP 遥测（端口 20778，结构与桌面项目一致）：无数据时播放 2.5D 等待游戏启动动画，
+ *     收到数据时显示档位 / 时速 / RPM / 刹车 / 油门仪表，带划入切换与换档闪烁效果；不需要游戏数据时照常可用其他页面
+ *   - 串口协议升级到 protocol 5：INFO? display.pages=6、caps 追加 game-mode / enc-dblclick；DISP? pages=6、新增 game 字段；DISP page=game
  */
 
 #include <Preferences.h>
 #include <WiFi.h>
+#include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <time.h>
 #include "USB.h"
@@ -54,9 +62,9 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.0.0"
+#define FW_VERSION "5.1.0"
 #define FW_BUILD   "2026-12-19"
-#define FW_PROTOCOL 4
+#define FW_PROTOCOL 5
 
 // ================= 引脚定义 =================
 const int MODE_MACRO_PIN   = 8;
@@ -310,14 +318,15 @@ bool configDirty = false;
 // 必须先让编译器知道 CoreState，否则 coreStateDefaults/coreStateApply 的原型会报错。
 struct CoreState;
 
-// ================= v4.0 屏幕显示状态（v5.0 新增网络页） =================
+// ================= v4.0 屏幕显示状态（v5.0 新增网络页；v5.1 新增游戏模式页） =================
 enum DisplayPage : uint8_t {
   DPAGE_STATUS  = 0,   // 设备状态：模式 / 10 键 / 编码器 / 运行时间
   DPAGE_PC      = 1,   // 电脑状态：CPU / 内存 / GPU / 温度 / 网络
   DPAGE_WEATHER = 2,   // 天气：温度 / 中文描述 / 湿度 / 风速 / 最高最低 / 空气质量
   DPAGE_ANIM    = 3,   // 动画：电脑推流 GIF；没有自定义帧时播放内置动画
   DPAGE_NET     = 4,   // 网络信息：WiFi 状态 / SSID / IP / 信号 / NTP 时间 / 天气来源
-  DPAGE_COUNT   = 5
+  DPAGE_GAME    = 5,   // 游戏模式（仅 MODE_GAMEPAD）：DiRT Rally 2.0 UDP 遥测仪表 / 等待启动动画
+  DPAGE_COUNT   = 6
 };
 
 struct PcStats {
@@ -360,8 +369,9 @@ struct DisplayState {
   bool canvasReady;     // 离屏画布分配成功（否则直接画到屏幕）
   uint32_t lastSwitch;  // 上次切页时间（自动轮播用）
   uint32_t lastDraw;    // 上次推屏时间
+  DisplayPage lastNormalPage;   // v5.1：上次普通页（0..4）；游戏页只读显示，不写入 NVS dispPage
 };
-DisplayState disp = {DPAGE_STATUS, false, 80, true, false, false, 0, 0};
+DisplayState disp = {DPAGE_STATUS, false, 80, true, false, false, 0, 0, DPAGE_STATUS};
 
 // 有离屏画布时画到 canvas 再一次性推屏，避免闪烁；分配失败则直接画到 tft
 lgfx::LovyanGFX* ui = &tft;
@@ -410,7 +420,7 @@ enum UiMode : uint8_t { UI_NORMAL = 0, UI_MENU, UI_PAGE_SELECT, UI_EDIT, UI_CONF
 UiMode   uiMode = UI_NORMAL;
 int8_t   menuIndex = 0;        // 主菜单当前选中项
 int8_t   menuTop = 0;          // 主菜单列表顶部项（滚动窗口）
-int8_t   menuPageIdx = 0;      // 子页面选择游标（0..4）
+int8_t   menuPageIdx = 0;      // 子页面选择游标（页面编号 0..5，v5.1 起游戏页仅手柄模式可选）
 int8_t   menuPageReturn = 0;   // 从子页面返回时恢复的主菜单游标
 int8_t   confirmIdx = 1;       // 恢复出厂确认框：0=确认 1=取消（默认取消）
 int8_t   editOldValue = 0;     // 进入编辑前的值（长按取消时恢复）
@@ -429,6 +439,16 @@ void wifiTick(uint32_t now);
 void applyModeLeds();
 void loadSystemSettings();
 void saveNetSettings();
+// v5.1：页面可用性（游戏页仅手柄模式）、切页与编码器双击 / 游戏 UDP
+bool pageAllowedForCurrentMode(int page);
+int  nextAllowedPage(int page, int delta);
+void displaySetPage(int page, bool persist, bool announce);
+void displaySyncModeChange(Mode oldMode, Mode newMode);
+void cycleDisplayPage(int delta, bool persist, bool announce);
+void gameUdpStart();
+void gameUdpStop();
+void gameTick(uint32_t now);
+void processEncoderSwitchPending(uint32_t now);
 
 // 二进制动画推帧协议：文本命令 ANIMSTREAM 收到 OK 后进入二进制模式，电脑发送
 //   [0xA5][0x5A][0x01][160*128*2 字节 RGB565 大端像素，逐行]   一帧
@@ -442,6 +462,44 @@ const uint32_t ANIM_STREAM_TIMEOUT_MS = 3000;   // 超过 3 秒没有新字节�
 const uint32_t DISPLAY_AUTO_ROTATE_MS = 8000;   // 自动轮播间隔
 const uint8_t  DISPLAY_ANIM_FPS = 15;           // 内置动画帧率
 const uint32_t ENC_SW_LONG_PRESS_MS = 650;      // 编码器按键长按阈值：常态打开系统菜单，菜单内返回/取消
+const uint32_t ENC_SW_DOUBLE_CLICK_MS = 320;    // v5.1：常态下两次短按的间隔窗口（窗口内第二下 = 双击切页；单按动作延后窗口执行）
+
+// ================= v5.1 游戏模式：DiRT Rally 2.0 UDP 遥测 + 等待启动动画 =================
+const uint16_t GAME_UDP_PORT = 20778;               // DiRT Rally 2.0 UDP 遥测端口（与桌面项目一致）
+const uint32_t GAME_TELEMETRY_TIMEOUT_MS = 2500;    // 超过该时间没有遥测包就回到“等待游戏启动”动画
+const uint32_t GAME_TRANSITION_MS = 420;            // 等待动画 / 仪表盘之间的划入切换时长
+
+// 与 DiRT Rally 2.0 UDP 遥测包前缀布局一致（同桌面项目「尘埃拉力显示档位和速度」的 DiRTRally2UDP 结构）
+struct DiRTRally2UDP {
+  float total_time;
+  float lap_time;
+  float lap_distance;
+  float total_distance;
+  float x, y, z;
+  float speed;
+  float xv, yv, zv;
+  float xr, yr, zr;
+  float roll, pitch, yaw;
+  float suspension_position[4];
+  float suspension_velocity[4];
+  float wheel_patch_speed[4];
+  float throttle;
+  float steer;
+  float brake;
+  float clutch;
+  float gear;
+  float gforce_lateral;
+  float gforce_longitudinal;
+  float current_lap;
+  float rpm;
+};
+WiFiUDP gameUdp;
+bool gameUdpRunning = false;
+DiRTRally2UDP gameTelemetry = {};
+byte gamePacketBuf[512];
+bool gameHasTelemetry = false;
+uint32_t gameLastPacketAt = 0;
+float gameRoadOffset = 16.0f;   // 等待动画的道路滚动偏移（0..20）
 
 enum AnimParseState : uint8_t {
   ANIM_WAIT_SYNC0 = 0,
@@ -459,10 +517,14 @@ uint32_t animLastByteAt = 0;
 uint32_t animFramesReceived = 0;
 uint32_t animFramesDropped = 0;
 
-// 编码器中间按键：短按执行配置动作 / 确认；长按进入屏幕系统菜单 / 菜单内返回取消
+// 编码器中间按键：短按执行配置动作 / 确认；长按进入屏幕系统菜单 / 菜单内返回取消；v5.1 双击切换显示页面
 bool encSwHeld = false;
 bool encSwLongFired = false;
 uint32_t encSwPressAt = 0;
+bool encSwSecondClick = false;       // 本次按下是双击的第二下
+bool encSwSinglePending = false;     // 第一下短按已松开，等待双击窗口结束再执行原配置动作
+uint32_t encSwSingleAt = 0;          // 第一下松开的时刻
+int8_t encSwSingleMode = -1;         // 第一下按下时所在的模式（执行动作时用）
 
 const int ACTION_NONE = BUILTIN_ACTION_COUNT - 1;
 
@@ -1356,6 +1418,7 @@ void updateMode(bool force) {
   syncEncoderState();
   modeChangeCount++;
   disp.dirty = true;   // 状态页顶栏 / 键位提示随模式变化立即重绘
+  displaySyncModeChange(oldMode, newMode);   // v5.1：进入手柄自动显示游戏页；离开手柄离开游戏页
 
   for (int i = 0; i < 10; i++) {
     bool held = btnStates[i].debouncedState;
@@ -1655,9 +1718,9 @@ void cmdInfo() {
   j += String(CUSTOM_MACRO_MAX);
   j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":true";
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
-  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":5}";
+  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":6}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\"]";
   j += ",\"encActions\":10}";
   txJson(j);
 }
@@ -2018,7 +2081,7 @@ void handleCommand(const String& raw) {
   if (line == "WEA?") { cmdWeatherQuery(); return; }
   if (line == "WIFI?") { cmdWifiQuery(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..4|status|pc|weather|anim|net|next|prev;auto=0|1;bright=0..100 | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIMSTREAM | ANIMCLEAR");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..5|status|pc|weather|anim|net|game|next|prev;auto=0|1;bright=0..100 | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIMSTREAM | ANIMCLEAR");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -2295,17 +2358,29 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
     if ((uint32_t)(now - state.candidateSince) >= RELEASE_REARM_MS) {
       state.armedForPress = true;
     }
-    // 松开：短按在常态下执行配置的动作，在菜单里是“确认”；
-    // 长按已经在按住期间处理过，松开时不再执行动作。
+    // 松开：
+    //   菜单内 → 立即“确认 / 执行”；
+    //   常态第一下短按 → 先挂起，等待双击窗口（窗口内没有第二下才执行原配置动作）；
+    //   常态第二下短按（窗口内）→ 双击：切换下一个可用显示页面（写入 NVS 并上报 DISP:PAGE）；
+    //   长按已在按住期间处理过，松开时不再执行任何动作。
     if (encSwHeld) {
-      const bool shortPress = !encSwLongFired;
+      const bool longFired = encSwLongFired;
+      const bool wasSecond = encSwSecondClick;
       encSwHeld = false;
       encSwLongFired = false;
-      if (shortPress) {
+      encSwSecondClick = false;
+      if (!longFired) {
         if (uiMode != UI_NORMAL) {
+          encSwSinglePending = false;
           menuShortPress();
+        } else if (wasSecond && encSwSinglePending) {
+          encSwSinglePending = false;
+          cycleDisplayPage(1, true, true);   // 双击：下一页（手柄模式含游戏页；其他模式跳过游戏页）
+          if (keySoundEnabled) tone(BUZZER_PIN, 1900, 30);
         } else if (mIdx >= 0 && mIdx < 3) {
-          executeAction(encSwActionMode[mIdx]);
+          encSwSinglePending = true;
+          encSwSingleAt = now;
+          encSwSingleMode = (int8_t)mIdx;
         }
       }
     }
@@ -2320,6 +2395,21 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
   encSwHeld = true;
   encSwLongFired = false;
   encSwPressAt = now;
+  // 常态下：若上一短按仍在双击窗口内按下第二下，标记为双击（菜单内不做双击）
+  encSwSecondClick = (uiMode == UI_NORMAL && encSwSinglePending &&
+                      (uint32_t)(now - encSwSingleAt) <= ENC_SW_DOUBLE_CLICK_MS);
+}
+
+// 常态第一下短按的延迟执行：等待双击窗口结束（期间若第二下按下则先不执行，等松开判定双击 / 长按）
+void processEncoderSwitchPending(uint32_t now) {
+  if (!encSwSinglePending) return;
+  if (uiMode != UI_NORMAL) { encSwSinglePending = false; return; }
+  if (encSwHeld) return;   // 第二下正按住：等松开（双击）或长按（长按会取消挂起的单击）
+  if ((uint32_t)(now - encSwSingleAt) < ENC_SW_DOUBLE_CLICK_MS) return;
+  encSwSinglePending = false;
+  const int8_t mIdx = encSwSingleMode;
+  encSwSingleMode = -1;
+  if (mIdx >= 0 && mIdx < 3) executeAction(encSwActionMode[mIdx]);
 }
 
 // 长按编码器中间按键（≥650ms，且物理按键仍按下）：
@@ -2331,6 +2421,8 @@ void processEncoderSwitchLong(uint32_t now) {
   if (digitalRead(ENC_SW_PIN) != LOW) return;
 
   encSwLongFired = true;
+  encSwSecondClick = false;
+  encSwSinglePending = false;   // 长按优先：取消挂起的单击动作
   if (uiMode == UI_NORMAL) {
     menuOpen();
   } else {
@@ -2477,7 +2569,7 @@ static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_
   ui->drawString(text, x, y);
 }
 
-// 普通页面顶栏：左标题（中文，自动截断），右页码 n/5
+// 普通页面顶栏：左标题（中文，自动截断），右页码 n/6
 static void drawHeader(const char* title, uint16_t barColor) {
   ui->fillRect(0, 0, TFT_WIDTH, 16, barColor);
   char tbuf[48];
@@ -2605,6 +2697,7 @@ static const char* pageTitleCn(int page) {
     case DPAGE_WEATHER: return "天气";
     case DPAGE_ANIM:    return "动画";
     case DPAGE_NET:     return "网络信息";
+    case DPAGE_GAME:    return "游戏模式";
     default:            return "设备状态";
   }
 }
@@ -2725,7 +2818,7 @@ void drawStatusPage(uint32_t now) {
   snprintf(buf, sizeof(buf), "内存 %luK", (unsigned long)(ESP.getFreeHeap() / 1024UL));
   drawCn(156, 97, buf, C_DIM, C_BG, lgfx::textdatum_t::top_right);
 
-  drawHint("长按编码器:菜单");
+  drawHint("双击切页 长按菜单");
 }
 
 // ---------- 第 2 页：电脑状态 ----------
@@ -2964,7 +3057,9 @@ void drawBuiltinAnim(uint32_t now) {
   ui->drawString("内置动画", TFT_WIDTH / 2, 8);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::top_right);
-  ui->drawString("4/5", TFT_WIDTH - 4, 3);
+  char pgbuf[10];
+  snprintf(pgbuf, sizeof(pgbuf), "%d/%d", (int)DPAGE_ANIM + 1, (int)DPAGE_COUNT);
+  ui->drawString(pgbuf, TFT_WIDTH - 4, 3);
 
   // 两条霓虹正弦波
   int prevY1 = 0, prevY2 = 0;
@@ -3080,7 +3175,238 @@ void drawNetPage(uint32_t now) {
     drawCn(38, 95, "--", C_DIM);
   }
 
-  drawHint("长按编码器:菜单");
+  drawHint("双击切页 长按菜单");
+}
+
+// ---------- 第 6 页（v5.1）：游戏模式（仅手柄模式）— DiRT Rally 2.0 UDP 遥测仪表 / 等待启动动画 ----------
+static bool gameTelemetryFresh(uint32_t now) {
+  return gameHasTelemetry && (uint32_t)(now - gameLastPacketAt) <= GAME_TELEMETRY_TIMEOUT_MS;
+}
+
+// 等待游戏启动的 2.5D 透视公路 + 车尾（参考桌面项目「尘埃拉力显示档位和速度」的等待动画，适配 160x128 横屏）
+static void gameDrawCarRear(int cx, int cy) {
+  const uint16_t c_tire  = rgb565(46, 52, 66);
+  const uint16_t c_body  = rgb565(220, 44, 48);
+  const uint16_t c_bodyD = rgb565(120, 20, 26);
+  const uint16_t c_glass = rgb565(52, 190, 240);
+  const uint16_t c_white = rgb565(240, 244, 252);
+  const uint16_t c_amber = rgb565(255, 176, 48);
+  const uint16_t c_dark  = rgb565(18, 20, 28);
+
+  // 1. 轮胎（左右两侧）
+  ui->fillRect(cx - 32, cy + 8, 10, 16, c_tire);
+  ui->fillRect(cx + 22, cy + 8, 10, 16, c_tire);
+  // 2. 宽体车身与尾部扩散器
+  ui->fillRect(cx - 28, cy + 4, 56, 18, c_body);
+  ui->fillRect(cx - 24, cy + 18, 48, 6, c_bodyD);
+  // 3. 驾驶舱与挡风玻璃
+  ui->fillTriangle(cx - 20, cy + 4, cx - 14, cy - 12, cx + 14, cy - 12, c_glass);
+  ui->fillTriangle(cx - 20, cy + 4, cx + 14, cy - 12, cx + 20, cy + 4, c_glass);
+  // 4. 大型竞技尾翼
+  ui->fillRect(cx - 26, cy - 16, 52, 4, c_white);
+  ui->fillRect(cx - 16, cy - 12, 4, 8, c_tire);
+  ui->fillRect(cx + 12, cy - 12, 4, 8, c_tire);
+  // 5. LED 尾灯与车牌
+  ui->fillRect(cx - 24, cy + 5, 17, 5, c_dark);
+  ui->fillRect(cx + 7, cy + 5, 17, 5, c_dark);
+  ui->fillRect(cx - 22, cy + 7, 13, 2, c_white);
+  ui->fillRect(cx + 9, cy + 7, 13, 2, c_white);
+  ui->fillRect(cx - 7, cy + 11, 14, 6, c_white);
+  ui->fillRect(cx - 5, cy + 12, 10, 4, c_amber);
+  // 6. 尾部双边排气管
+  ui->drawCircle(cx - 14, cy + 21, 2, c_white);
+  ui->drawCircle(cx + 14, cy + 21, 2, c_white);
+}
+
+static void drawGameWaiting(uint32_t now) {
+  const uint16_t c_sky    = rgb565(3, 5, 14);
+  const uint16_t c_road   = rgb565(24, 28, 40);
+  const uint16_t c_lane   = rgb565(255, 196, 48);
+  const uint16_t c_railR  = rgb565(230, 60, 60);
+  const uint16_t c_railW  = rgb565(236, 240, 248);
+  const int horizon = 52;
+
+  ui->fillScreen(C_BG);
+  drawHeader("尘埃拉力 2.0", rgb565(16, 26, 50));
+
+  // 星空
+  ui->fillRect(0, 16, TFT_WIDTH, horizon - 16, c_sky);
+  for (int i = 0; i < 14; i++) {
+    const int sx = (i * 29 + 7) % TFT_WIDTH;
+    const int sy = 18 + (i * 13 + 3) % (horizon - 22);
+    const uint32_t ph = (now / 90U + (uint32_t)i * 37U) % 100U;
+    const uint16_t sc = (ph < 55U) ? rgb565(210, 226, 250) : rgb565(84, 98, 132);
+    ui->drawPixel(sx, sy, sc);
+  }
+
+  // 透视路面（消失点位于地平线中央）
+  ui->fillTriangle(TFT_WIDTH / 2, horizon, -22, TFT_HEIGHT, TFT_WIDTH + 22, TFT_HEIGHT, c_road);
+
+  // 车道虚线 + 红白护栏：按深度透视从远到近滚动
+  const float roadOff = gameRoadOffset;
+  for (int i = 0; i < 6; i++) {
+    const float z = (float)i * 20.0f + roadOff;
+    if (z <= 0.0f) continue;
+    const float scale = 60.0f / (z + 10.0f);
+    const int pY = horizon + (int)(scale * 20.0f);
+    if (pY >= TFT_HEIGHT - 2) continue;
+    int lw = (int)(scale * 2.0f); if (lw < 1) lw = 1;
+    int lh = (int)(scale * 3.0f); if (lh < 1) lh = 1;
+    ui->fillRect(TFT_WIDTH / 2 - lw / 2, pY, lw, lh, c_lane);
+    int rw = (int)(scale * 3.0f); if (rw < 1) rw = 1;
+    int rh = (int)(scale * 2.0f); if (rh < 1) rh = 1;
+    const int railL = TFT_WIDTH / 2 - (int)(scale * 35.0f);
+    const int railR = TFT_WIDTH / 2 + (int)(scale * 35.0f);
+    const uint16_t rc = (i % 2 == 0) ? c_railR : c_railW;
+    ui->fillRect(railL, pY, rw, rh, rc);
+    ui->fillRect(railR, pY, rw, rh, rc);
+  }
+
+  // 固定在屏幕下方的 3D 车尾（带轻微引擎震动）
+  const int vib = ((now / 70U) & 1U) ? 1 : 0;
+  gameDrawCarRear(TFT_WIDTH / 2, 95 + vib);
+
+  // 顶部状态文字
+  const bool wifiOk = (wifiState == WS_CONNECTED);
+  drawCn(TFT_WIDTH / 2, 26, wifiOk ? "等待游戏启动..." : "WiFi 未连接",
+         wifiOk ? C_YELLOW : C_ORANGE, c_sky, lgfx::textdatum_t::middle_center);
+  if (wifiOk) {
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextDatum(lgfx::textdatum_t::middle_center);
+    ui->setTextColor(rgb565(150, 166, 196), c_sky);
+    ui->drawString("UDP 20778", TFT_WIDTH / 2, 42);
+  } else {
+    drawCn(TFT_WIDTH / 2, 42, "无法接收游戏数据", C_DIM, c_sky, lgfx::textdatum_t::middle_center);
+  }
+}
+
+// DiRT Rally 2.0 仪表盘：RPM 条 / 大字档位 / 大字时速 / 刹车 & 油门条
+// trans = 0..1：刚切到仪表盘时的划入进度（RPM 条随进度从 0 扫到当前值）
+static void drawGameDashboard(uint32_t now, float trans) {
+  // 数据清洗（NaN / 越界都按 0 处理）
+  float throttle = gameTelemetry.throttle;
+  float brake = gameTelemetry.brake;
+  throttle = (throttle > 0.0f) ? (throttle < 1.0f ? throttle : 1.0f) : 0.0f;
+  brake    = (brake > 0.0f) ? (brake < 1.0f ? brake : 1.0f) : 0.0f;
+
+  float speedF = gameTelemetry.speed;
+  speedF = (speedF > 0.0f) ? speedF : 0.0f;
+  int speedKmh = (int)(speedF * 3.6f);     // m/s -> km/h
+  if (speedKmh < 0) speedKmh = 0;
+  if (speedKmh > 999) speedKmh = 999;
+
+  // 档位解析（与桌面项目一致：<0 = R 倒档，0 = N 空档，正数直出）
+  const int rawGear = (int)gameTelemetry.gear;
+  char gearStr[4];
+  if (rawGear < 0) strcpy(gearStr, "R");
+  else if (rawGear == 0) strcpy(gearStr, "N");
+  else { snprintf(gearStr, sizeof(gearStr), "%d", rawGear); if (rawGear > 9) strcpy(gearStr, "9"); }
+
+  // 换档闪烁：档位文字短暂变成黄色
+  static char lastGear[4] = "";
+  static uint32_t gearFlashUntil = 0;
+  if (strcmp(gearStr, lastGear) != 0) {
+    strlcpy(lastGear, gearStr, sizeof(lastGear));
+    gearFlashUntil = now + 160UL;
+  }
+  const bool gearFlash = ((int32_t)(gearFlashUntil - now) > 0);
+
+  // RPM：rpm * 10 映射到 0..8000，颜色随转速 绿 -> 黄 -> 红
+  float curRpm = gameTelemetry.rpm * 10.0f;
+  if (!(curRpm >= 0.0f)) curRpm = 0.0f;
+  if (curRpm > 8000.0f) curRpm = 8000.0f;
+  if (trans < 1.0f) curRpm *= trans;
+  int rpmW = (int)((146.0f * curRpm) / 8000.0f + 0.5f);
+  uint16_t rpmCol = C_GREEN;
+  if (curRpm > 7000.0f) rpmCol = C_RED;
+  else if (curRpm > 5500.0f) rpmCol = C_YELLOW;
+
+  ui->fillScreen(C_BG);
+  drawHeader("DiRT RALLY 2.0", rgb565(16, 26, 50));
+
+  // RPM 进度条（x 5..155，y 18..28）
+  ui->drawRect(5, 18, 150, 10, C_CYAN);
+  if (rpmW > 0) {
+    if (rpmW > 146) rpmW = 146;
+    ui->fillRect(7, 20, rpmW, 6, rpmCol);
+  }
+
+  // 档位大字（左中）
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(6.0f);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(gearFlash ? C_YELLOW : (rawGear < 0 ? C_ORANGE : C_TEXT), C_BG);
+  ui->drawString(gearStr, 34, 58);
+  ui->setTextSize(1.0f);
+  drawCn(34, 90, "档位", C_HINT, C_BG, lgfx::textdatum_t::middle_center);
+
+  // 时速大字（右中）
+  char speedStr[8];
+  snprintf(speedStr, sizeof(speedStr), "%d", speedKmh);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(4.0f);
+  ui->setTextDatum(lgfx::textdatum_t::middle_right);
+  ui->setTextColor(C_YELLOW, C_BG);
+  ui->drawString(speedStr, 153, 61);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(C_CYAN, C_BG);
+  ui->drawString("km/h", 154, 91);
+
+  // 刹车（红，左） / 油门（绿，右）条
+  const int barY = 117, barH = 7, barW = 68;
+  const int xL = 8, xR = 84;
+  drawCn(xL, 102, "刹车", C_DIM);
+  drawCn(xR, 102, "油门", C_DIM);
+  ui->fillRect(xL, barY, barW, barH, C_PANEL2);
+  ui->fillRect(xR, barY, barW, barH, C_PANEL2);
+  int bw = (int)((float)barW * brake + 0.5f);
+  int tw = (int)((float)barW * throttle + 0.5f);
+  if (bw > 0) ui->fillRect(xL, barY, bw, barH, C_RED);
+  if (tw > 0) ui->fillRect(xR, barY, tw, barH, C_GREEN);
+}
+
+static void drawGamePage(uint32_t now) {
+  static bool dashShown = false;
+  static bool transActive = false;
+  static uint32_t transStart = 0;
+  static uint32_t lastFrameAt = 0;
+
+  const bool fresh = gameTelemetryFresh(now);
+  if (fresh != dashShown) {
+    dashShown = fresh;
+    transActive = true;
+    transStart = now;
+  }
+  float trans = 1.0f;
+  if (transActive) {
+    const uint32_t el = (uint32_t)(now - transStart);
+    if (el >= GAME_TRANSITION_MS) transActive = false;
+    else trans = (float)el / (float)GAME_TRANSITION_MS;
+  }
+
+  // 等待动画的道路滚动（帧率无关；离开游戏页较久时把 dt 限制在 120ms 内）
+  const uint32_t dtMs = lastFrameAt ? (uint32_t)(now - lastFrameAt) : 0;
+  lastFrameAt = now;
+  const float dt = (dtMs > 120U ? 120.0f : (float)dtMs) * 0.001f;
+  if (!fresh) {
+    gameRoadOffset -= 55.0f * dt;
+    if (gameRoadOffset <= 0.0f) gameRoadOffset += 20.0f;
+  }
+
+  if (fresh) drawGameDashboard(now, trans);
+  else drawGameWaiting(now);
+
+  // 状态切换效果：黑色幕布从右向左擦除（露出新画面）+ 青色扫描线（等待 <-> 仪表）
+  if (transActive) {
+    const float eased = 1.0f - (1.0f - trans) * (1.0f - trans);
+    int wipeX = (int)((float)TFT_WIDTH * eased + 0.5f);
+    if (wipeX < 0) wipeX = 0;
+    if (wipeX < TFT_WIDTH) {
+      ui->fillRect(wipeX, 0, TFT_WIDTH - wipeX, TFT_HEIGHT, C_BG);
+      ui->fillRect(wipeX, 0, 2, TFT_HEIGHT, C_CYAN);
+    }
+  }
 }
 
 void drawCurrentPage(uint32_t now) {
@@ -3089,6 +3415,7 @@ void drawCurrentPage(uint32_t now) {
     case DPAGE_WEATHER: drawWeatherPage(now); break;
     case DPAGE_ANIM:    drawAnimPage(now); return;
     case DPAGE_NET:     drawNetPage(now); break;
+    case DPAGE_GAME:    drawGamePage(now); break;
     case DPAGE_STATUS:
     default:            drawStatusPage(now); break;
   }
@@ -3224,26 +3551,36 @@ static void menuSetToast(const char* msg) {
   menuNeedsRedraw = true;
 }
 
-// 子页面：显示页面选择（5 页）
+// 子页面：显示页面选择（v5.1：普通 5 页 + 仅手柄模式出现的“游戏模式”共 6 页）
 static void drawMenuPageSelect() {
   ui->fillScreen(C_BG);
+  int pages[(int)DPAGE_COUNT];
+  int cnt = 0;
+  for (int i = 0; i < (int)DPAGE_COUNT; i++) {
+    if (pageAllowedForCurrentMode(i)) pages[cnt++] = i;
+  }
+  int selPos = 0;
+  for (int i = 0; i < cnt; i++) {
+    if (pages[i] == (int)menuPageIdx) selPos = i;
+  }
   char rb[12];
-  snprintf(rb, sizeof(rb), "%d/%d", menuPageIdx + 1, (int)DPAGE_COUNT);
+  snprintf(rb, sizeof(rb), "%d/%d", selPos + 1, cnt);
   drawMenuHeader("显示页面", rb, C_MENUBAR);
 
-  const int rowH = 17;
-  for (int i = 0; i < (int)DPAGE_COUNT; i++) {
-    const int y = 21 + i * rowH;
-    const bool sel = (i == menuPageIdx);
+  const int rowH = 16;
+  for (int r = 0; r < cnt; r++) {
+    const int pg = pages[r];
+    const int y = 19 + r * rowH;
+    const bool sel = (pg == (int)menuPageIdx);
     const uint16_t rowBg = sel ? C_MENUSEL : C_BG;
     if (sel) {
-      ui->fillRoundRect(3, y - 1, 151, 16, 3, C_MENUSEL);
-      ui->fillRect(3, y - 1, 2, 16, C_CYAN);
+      ui->fillRoundRect(3, y - 1, 151, 15, 3, C_MENUSEL);
+      ui->fillRect(3, y - 1, 2, 15, C_CYAN);
     }
     char lbl[32];
-    fitUtf8(lbl, sizeof(lbl), pageTitleCn(i), 16, false);
+    fitUtf8(lbl, sizeof(lbl), pageTitleCn(pg), 16, false);
     drawCn(10, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
-    if (i == (int)disp.page) {
+    if (pg == (int)disp.page) {
       drawCn(151, y, "当前", sel ? C_YELLOW : C_GREEN, rowBg, lgfx::textdatum_t::top_right);
     } else if (sel) {
       drawCn(151, y, "切换", C_CYAN, rowBg, lgfx::textdatum_t::top_right);
@@ -3372,11 +3709,15 @@ void menuRotate(int dir) {
       menuIndex += dir;
       menuScrollFix();
       break;
-    case UI_PAGE_SELECT:
-      menuPageIdx += dir;
-      if (menuPageIdx < 0) menuPageIdx = (int8_t)(DPAGE_COUNT - 1);
-      if (menuPageIdx >= DPAGE_COUNT) menuPageIdx = 0;
+    case UI_PAGE_SELECT: {
+      // 只允许在可用页面间移动：非手柄模式跳过“游戏模式”页
+      int p = menuPageIdx;
+      for (int i = 0; i < (int)DPAGE_COUNT; i++) {
+        p = (p + dir + (int)DPAGE_COUNT) % (int)DPAGE_COUNT;
+        if (pageAllowedForCurrentMode(p)) { menuPageIdx = (int8_t)p; break; }
+      }
       break;
+    }
     case UI_EDIT:
       editValue = clampInt(editValue + dir * 5, 0, 100);
       disp.brightness = (uint8_t)editValue;   // 实时预览
@@ -3488,12 +3829,12 @@ void menuShortPress() {
       return;
     case UI_PAGE_SELECT: {
       const int newPage = clampInt((int)menuPageIdx, 0, (int)DPAGE_COUNT - 1);
-      disp.page = (DisplayPage)newPage;
-      disp.lastSwitch = millis();
-      disp.dirty = true;
-      if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
-      displaySaveSettings();
-      txEventf("DISP:PAGE=%d", newPage);
+      if (!pageAllowedForCurrentMode(newPage)) {
+        menuSetToast("游戏页仅手柄模式可用");
+        menuRedrawNow();
+        return;
+      }
+      displaySetPage(newPage, true, true);   // 写 NVS（游戏页不覆盖普通页）并上报 DISP:PAGE=n
       uiMode = UI_MENU;
       menuIndex = menuPageReturn;
       menuScrollFix();
@@ -3571,27 +3912,81 @@ void displayApplyBrightness() {
   tft.setBrightness((uint8_t)((b * 255 + 50) / 100));
 }
 
-void cycleDisplayPage(int delta, bool persist, bool announce) {
-  int p = ((int)disp.page + delta) % (int)DPAGE_COUNT;
-  if (p < 0) p += (int)DPAGE_COUNT;
-  disp.page = (DisplayPage)p;
+// v5.1：页面可用性（游戏页 DPAGE_GAME 只在手柄 MODE_GAMEPAD 下可用；其他模式不可选 / 不可切到）
+bool pageAllowedForCurrentMode(int page) {
+  if (page < 0 || page >= (int)DPAGE_COUNT) return false;
+  if (page == (int)DPAGE_GAME) return currentMode == MODE_GAMEPAD;
+  return true;
+}
+
+// 从 page 向后 / 向前找下一个可用页面（不区分 delta 大小，仅方向）
+int nextAllowedPage(int page, int delta) {
+  int p = page;
+  const int step = (delta >= 0) ? 1 : -1;
+  for (int i = 0; i < (int)DPAGE_COUNT; i++) {
+    p = (p + step) % (int)DPAGE_COUNT;
+    if (p < 0) p += (int)DPAGE_COUNT;
+    if (pageAllowedForCurrentMode(p)) return p;
+  }
+  return page;
+}
+
+// 统一的切页入口：校验可用性、记录上次普通页、重置轮播计时与动画脏标记；可选写 NVS / 上报 DISP:PAGE
+void displaySetPage(int page, bool persist, bool announce) {
+  if (page < 0 || page >= (int)DPAGE_COUNT) return;
+  if (!pageAllowedForCurrentMode(page)) return;
+  if (page != (int)DPAGE_GAME) disp.lastNormalPage = (DisplayPage)page;
+  disp.page = (DisplayPage)page;
   disp.lastSwitch = millis();
   disp.dirty = true;
   if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
   if (persist) displaySaveSettings();
-  if (announce) txEventf("DISP:PAGE=%d", p);
+  if (announce) txEventf("DISP:PAGE=%d", page);
+}
+
+void cycleDisplayPage(int delta, bool persist, bool announce) {
+  const int p = nextAllowedPage((int)disp.page, delta);
+  if (p == (int)disp.page) return;
+  displaySetPage(p, persist, announce);
+}
+
+// 模式切换时的页面同步：进入手柄模式自动显示游戏页；离开手柄模式时若在游戏页则回到上次普通页。
+// 游戏页只在 RAM 中自动切换，不写入 NVS dispPage（dispPage 始终保存 0..4 普通页）。
+void displaySyncModeChange(Mode oldMode, Mode newMode) {
+  if (newMode == MODE_GAMEPAD && oldMode != MODE_GAMEPAD) {
+    disp.page = DPAGE_GAME;
+    disp.lastSwitch = millis();
+    disp.dirty = true;
+    disp.lastDraw = 0;
+    return;
+  }
+  if (oldMode == MODE_GAMEPAD && newMode != MODE_GAMEPAD) {
+    if (disp.page == DPAGE_GAME) {
+      int back = (int)disp.lastNormalPage;
+      if (back < 0 || back >= (int)DPAGE_GAME) back = (int)DPAGE_STATUS;
+      disp.page = (DisplayPage)back;
+      if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+    }
+    disp.lastSwitch = millis();
+    disp.dirty = true;
+    disp.lastDraw = 0;
+  }
 }
 
 void displaySaveSettings() {
-  prefs.putInt("dispPage", (int)disp.page);
+  // dispPage 只保存普通页（0..4）：在游戏页时保存的是进入游戏页前 / 最近一次普通页，重启后不会卡在游戏页
+  int savePage = ((int)disp.page == (int)DPAGE_GAME) ? (int)disp.lastNormalPage : (int)disp.page;
+  if (savePage < 0 || savePage >= (int)DPAGE_GAME) savePage = 0;
+  prefs.putInt("dispPage", savePage);
   prefs.putBool("dispAuto", disp.autoRotate);
   prefs.putInt("dispBright", (int)disp.brightness);
 }
 
 void displayLoadSettings() {
   int page = prefs.getInt("dispPage", 0);
-  if (page < 0 || page >= (int)DPAGE_COUNT) page = 0;
+  if (page < 0 || page >= (int)DPAGE_GAME) page = 0;   // 游戏页不持久化：每次进入手柄模式自动显示
   disp.page = (DisplayPage)page;
+  disp.lastNormalPage = (DisplayPage)page;
   disp.autoRotate = prefs.getBool("dispAuto", false);
   int bright = prefs.getInt("dispBright", 80);
   if (bright < 0 || bright > 100) bright = 80;
@@ -3803,6 +4198,7 @@ void displayTick(uint32_t now) {
   if (disp.page == DPAGE_PC) interval = 500;       // 电脑页：数据更新时由 dirty 立即重绘
   else if (disp.page == DPAGE_WEATHER) interval = 1000;
   else if (disp.page == DPAGE_NET) interval = 500;
+  else if (disp.page == DPAGE_GAME) interval = 40;  // v5.1：游戏仪表 / 等待动画约 25 fps
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
@@ -3902,6 +4298,43 @@ void wifiTick(uint32_t now) {
         wifiSetState(WS_FAILED, now);
       }
       break;
+  }
+}
+
+// ================= v5.1 游戏模式：DiRT Rally 2.0 UDP 遥测接收（端口 20778） =================
+void gameUdpStart() {
+  if (gameUdpRunning) return;
+  if (gameUdp.begin(GAME_UDP_PORT)) gameUdpRunning = true;
+}
+
+void gameUdpStop() {
+  if (!gameUdpRunning) return;
+  gameUdp.stop();
+  gameUdpRunning = false;
+}
+
+// 非阻塞：WiFi 已连接时监听 UDP 20778，一次最多收取 8 个包（多余的留在缓冲区下一轮再读）
+void gameTick(uint32_t now) {
+  if (wifiState != WS_CONNECTED) {
+    gameUdpStop();
+    return;
+  }
+  gameUdpStart();
+  if (!gameUdpRunning) return;
+
+  for (int k = 0; k < 8; k++) {
+    int sz = gameUdp.parsePacket();
+    if (sz <= 0) break;
+    if (sz < 60) {
+      gameUdp.read(gamePacketBuf, sizeof(gamePacketBuf));   // 丢弃无效短包
+      continue;
+    }
+    int n = gameUdp.read(gamePacketBuf, sizeof(gamePacketBuf));
+    if (n < 60) continue;
+    const size_t copyLen = ((size_t)n < sizeof(gameTelemetry)) ? (size_t)n : sizeof(gameTelemetry);
+    memcpy(&gameTelemetry, gamePacketBuf, copyLen);
+    gameHasTelemetry = true;
+    gameLastPacketAt = now;
   }
 }
 
@@ -4275,6 +4708,7 @@ void cmdDispQuery() {
     case DPAGE_WEATHER: pn = "weather"; break;
     case DPAGE_ANIM:    pn = "anim"; break;
     case DPAGE_NET:     pn = "net"; break;
+    case DPAGE_GAME:    pn = "game"; break;
     default: break;
   }
   char tbuf[24] = "";
@@ -4287,7 +4721,7 @@ void cmdDispQuery() {
   j += ",\"pageName\":\""; j += pn;
   j += "\",\"auto\":"; j += disp.autoRotate ? "true" : "false";
   j += ",\"bright\":"; j += String((int)disp.brightness);
-  j += ",\"width\":160,\"height\":128,\"pages\":5";
+  j += ",\"width\":160,\"height\":128,\"pages\":6";
   j += ",\"sprite\":"; j += disp.canvasReady ? "true" : "false";
   j += ",\"psram\":";  j += psramFound() ? "true" : "false";
   j += ",\"pc\":";     j += pcStats.valid ? "true" : "false";
@@ -4296,6 +4730,7 @@ void cmdDispQuery() {
   j += ",\"stream\":"; j += animStreamActive ? "true" : "false";
   j += ",\"frames\":"; j += String((unsigned long)animFramesReceived);
   j += ",\"dropped\":"; j += String((unsigned long)animFramesDropped);
+  j += ",\"game\":";   j += gameTelemetryFresh(millis()) ? "true" : "false";
   j += ",\"wifi\":\""; j += wifiStateKey();
   j += "\",\"wx\":";   j += wxOn ? "true" : "false";
   j += ",\"menu\":";   j += (uiMode != UI_NORMAL) ? "true" : "false";
@@ -4447,7 +4882,8 @@ void cmdWeather(const String& args) {
   txOk();
 }
 
-// DISP page=<0-4|status|pc|weather|anim|net|next|prev>;auto=<0|1>;bright=<0-100>
+// DISP page=<0-5|status|pc|weather|anim|net|game|next|prev>;auto=<0|1>;bright=<0-100>
+// v5.1：page=game / 5 仅在手柄（GAMEPAD）模式可用，其他模式返回 ERR:game only in gamepad；next/prev 自动跳过不可用页
 void cmdDisp(const String& args) {
   KvPair kv[8];
   const int n = parsePairs(args, kv, 8);
@@ -4465,18 +4901,20 @@ void cmdDisp(const String& args) {
     if (k == "page") {
       String lv = v;
       lv.toLowerCase();
-      if (lv == "next") newPage = (newPage + 1) % (int)DPAGE_COUNT;
-      else if (lv == "prev") newPage = (newPage + (int)DPAGE_COUNT - 1) % (int)DPAGE_COUNT;
+      if (lv == "next") newPage = nextAllowedPage(newPage, 1);
+      else if (lv == "prev") newPage = nextAllowedPage(newPage, -1);
       else if (lv == "status") newPage = (int)DPAGE_STATUS;
       else if (lv == "pc") newPage = (int)DPAGE_PC;
       else if (lv == "weather") newPage = (int)DPAGE_WEATHER;
       else if (lv == "anim") newPage = (int)DPAGE_ANIM;
       else if (lv == "net") newPage = (int)DPAGE_NET;
+      else if (lv == "game") newPage = (int)DPAGE_GAME;
       else {
         int pv = 0;
         if (!parseIntStrict(v, pv) || pv < 0 || pv >= (int)DPAGE_COUNT) { txErr("bad page"); return; }
         newPage = pv;
       }
+      if (!pageAllowedForCurrentMode(newPage)) { txErr("game only in gamepad"); return; }
       pageChanged = true;
     } else if (k == "auto") {
       if (v == "1" || v == "true" || v == "on") newAuto = true;
@@ -4492,13 +4930,11 @@ void cmdDisp(const String& args) {
     }
   }
 
-  disp.page = (DisplayPage)newPage;
   disp.autoRotate = newAuto;
   disp.brightness = (uint8_t)newBright;
   displayApplyBrightness();
   if (pageChanged) {
-    disp.lastSwitch = millis();
-    if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+    displaySetPage(newPage, false, false);   // 校验可用性、记录上次普通页、重置轮播计时 / 动画脏标记
   }
   disp.dirty = true;
   displaySaveSettings();
@@ -5098,9 +5534,12 @@ void loop() {
   processEncoderRotation(now);
   scanEncoderSwitch(mIdx, now);
   processEncoderSwitchLong(now);
+  processEncoderSwitchPending(now);   // v5.1：第一下短按延后一个双击窗口执行（双击切页 / 长按菜单优先）
 
   wifiTick(now);
-  if (!animStreamActive) weatherTick(now);   // 推流期间不做阻塞 HTTP，避免打断动画
+  gameTick(now);   // v5.1：游戏模式 UDP 遥测（WiFi 已连接时监听 20778，非阻塞）
+  // 推流期间不做阻塞 HTTP，避免打断动画；手柄模式停在游戏页时也跳过在线天气刷新，避免比赛中卡顿
+  if (!animStreamActive && !(currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME)) weatherTick(now);
   displayTick(now);
 
   serialPump();

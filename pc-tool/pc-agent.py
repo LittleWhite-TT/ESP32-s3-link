@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.0.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.1.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -14,8 +14,11 @@ ESP32-S3 MacroPad v5.0.0 电脑端伴侣程序（pc-agent.py）
   - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
   - 固件 v5.0.0 起设备端自带 WiFi + 在线天气/NTP（在配置工具网页或屏幕菜单里设置），
     不运行本程序也能显示在线天气 / 网络信息页；本程序仍可推送电脑状态、GIF 与电脑端天气
-  - 同一时间只能有一个程序占用串口：运行本程序时请关闭配置工具网页、Arduino 串口监视器
-  - 设备固件要求 v4.0.0+（INFO? 含 display 能力位、protocol >= 3；v5.0.0 为 protocol 4），旧固件会给出明确提示
+  - 同一时间只能有一个程序占用串口：常规模式运行本程序时请关闭配置工具网页、Arduino 串口监视器
+  - v5.1.0 新增 --yield-port：每次推送后释放串口并休眠到下次推送，方便随时用配置工具改配置；
+    配置工具占用串口期间本程序自动等待，配置工具断开后自动恢复推送（不能与 --gif 推流同时使用）
+  - v5.1.0 新增 --log-file：把日志写入文件（配合 pythonw / 开机自启脚本隐藏运行时查看运行状态）
+  - 设备固件要求 v4.0.0+（INFO? 含 display 能力位、protocol >= 3；v5.0.0 为 protocol 4，v5.1.0 为 protocol 5），旧固件会给出明确提示
   - 连接 v4.0.0 固件（无 aqi 能力位 / protocol < 4）时，WEA 命令自动只发 v4 认识的字段，
     省略 wind / aqi / pm25（v4 对未知字段返回 ERR:unknown field）
 
@@ -56,7 +59,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "5.0.0"
+AGENT_VERSION = "5.1.0"
 BAUDRATE = 115200
 
 # 推帧协议常量（必须与固件一致）
@@ -83,19 +86,76 @@ def configure_console():
                 pass
 
 
+_LOG_FP = None
+
+
+def open_log_file(path):
+    """--log-file：追加写入 UTF-8 日志；超过 2MB 时启动前轮换为 .old（pythonw / 开机自启隐藏运行时用）。"""
+    global _LOG_FP
+    try:
+        full = os.path.abspath(path)
+        parent = os.path.dirname(full)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        try:
+            if os.path.exists(full) and os.path.getsize(full) > 2 * 1024 * 1024:
+                old = full + ".old"
+                try:
+                    os.replace(full, old)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        _LOG_FP = open(full, "a", encoding="utf-8")
+    except Exception as exc:
+        if sys.stderr:
+            try:
+                sys.stderr.write(f"[警告] 无法打开日志文件 {path}: {exc}\n")
+            except Exception:
+                pass
+
+
+def _file_log(line):
+    if _LOG_FP is None:
+        return
+    try:
+        _LOG_FP.write(line + "\n")
+        _LOG_FP.flush()
+    except Exception:
+        pass
+
+
 def log(msg):
-    sys.stdout.write(time.strftime("[%H:%M:%S] ") + msg + "\n")
-    sys.stdout.flush()
+    line = time.strftime("[%H:%M:%S] ") + msg
+    if sys.stdout:
+        try:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
+    _file_log(line)
 
 
 def warn(msg):
-    sys.stderr.write(time.strftime("[%H:%M:%S] ") + msg + "\n")
-    sys.stderr.flush()
+    line = time.strftime("[%H:%M:%S] ") + msg
+    if sys.stderr:
+        try:
+            sys.stderr.write(line + "\n")
+            sys.stderr.flush()
+        except Exception:
+            pass
+    _file_log(line)
 
 
 def die(msg, code=2):
-    sys.stderr.write("[错误] " + msg + "\n")
-    sys.stderr.flush()
+    line = "[错误] " + msg
+    if sys.stderr:
+        try:
+            sys.stderr.write(line + "\n")
+            sys.stderr.flush()
+        except Exception:
+            pass
+    _file_log(line)
     raise SystemExit(code)
 
 
@@ -1000,7 +1060,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.0.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画（v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.1.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画（v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -1010,6 +1070,8 @@ def parse_args(argv=None):
               python pc-agent.py --lat 39.90 --lon 116.40 --city-label Beijing
               python pc-agent.py --gif cat.gif --fps 12   # 电脑状态 + GIF 推流
               python pc-agent.py --gif cat.gif --once     # 推一轮就退出
+              python pc-agent.py --yield-port             # 共享串口：每次推送后释放，配置工具可随时连接
+              python pc-agent.py --yield-port --log-file "%LOCALAPPDATA%\\ESP32-S3-MacroPad\\pc-agent.log"
               python pc-agent.py --list-ports             # 列出本机 USB 串口
 
             环境变量:
@@ -1020,11 +1082,14 @@ def parse_args(argv=None):
               pip install Pillow                          # 只有 --gif 需要
 
             提醒:
-              v5.0.0 固件已支持设备端 WiFi 在线天气 / 空气质量 / NTP 校时，
+              v5.0.0 起固件支持设备端 WiFi 在线天气 / 空气质量 / NTP 校时，
               可在配置工具网页或屏幕系统菜单中设置；本程序的 --city/--lat 天气推送仍可用，
               未运行时设备端天气会按配置的间隔自行更新。
-              串口是独占的：运行本程序时请关闭配置工具网页、Arduino 串口监视器。
+              串口同一时间只能被一个程序打开：常规模式运行本程序时请关闭配置工具网页、Arduino 串口监视器；
+              加 --yield-port 后每次推送完就释放串口，配置工具可以随时连上，配置工具占用期间本程序自动等待。
+              注意 --yield-port 不能与 --gif 同时使用（推 GIF 需要持续占用串口）。
               推流或发状态不会输出任何键盘/手柄按键，也不占用 HID。
+              pc-tool\\install-autostart.ps1 可一键安装 / 卸载开机自启（默认带 --yield-port 隐藏运行）。
         """),
     )
     p.add_argument("--port", "-p", help="串口名，如 COM5 或 /dev/ttyACM0；不填则自动探测（也可用环境变量 MACROPAD_PORT）")
@@ -1042,11 +1107,16 @@ def parse_args(argv=None):
     p.add_argument("--fps", type=int, default=10, help="GIF 推流帧率，1–15（默认 10）")
     p.add_argument("--once", action="store_true", help="只推一轮状态/天气并完整推一遍 GIF 后退出")
     p.add_argument("--no-stats", action="store_true", help="不推送电脑状态（只推天气 / GIF）")
+    p.add_argument("--yield-port", action="store_true",
+                   help="共享串口模式：每次推送后关闭串口并休眠到下次推送，方便配置工具随时连接（不能与 --gif 同时使用）")
+    p.add_argument("--log-file", metavar="PATH", help="把运行日志追加写入文件（开机自启 / pythonw 隐藏运行时使用）")
     p.add_argument("--version", action="version", version=f"%(prog)s {AGENT_VERSION}")
 
     args = p.parse_args(argv)
     if args.list_ports:
         return args
+    if args.yield_port and args.gif:
+        p.error("--yield-port 不能与 --gif 同时使用（GIF 推流需要持续占用串口；推 GIF 时请先关闭配置工具）")
     if args.city is not None:
         args.city = args.city.strip() or None
     if (args.lat is None) != (args.lon is None):
@@ -1066,11 +1136,101 @@ def parse_args(argv=None):
     return args
 
 
+def _connect_link(explicit_port):
+    if explicit_port:
+        return connect_explicit(explicit_port)
+    return connect_auto()
+
+
+def _firmware_banner(link, port, shared=False):
+    info = link.info or {}
+    disp = info.get("display") if isinstance(info.get("display"), dict) else {}
+    disp_txt = ""
+    if disp:
+        disp_txt = (f" · 屏幕 {disp.get('driver', '?')} {disp.get('width', '?')}x{disp.get('height', '?')}"
+                    f" ({disp.get('pages', '?')} 页)")
+    tail = "（共享串口模式：推送后自动释放串口）" if shared else ""
+    return (f"已连接 {port} · 固件 v{info.get('version', '?')} "
+            f"(build {info.get('build', '?')}, protocol {info.get('protocol', '?')}){disp_txt}{tail}")
+
+
+def run_yield_loop(agent, args, explicit_port, retry_delay):
+    """--yield-port：每次推送后关闭串口并释放，直到下一次推送再重连。
+
+    两次推送之间的休眠窗口里配置工具 / 串口监视器可以连接设备；配置工具占用期间本脚本反复尝试打开失败并等待，
+    配置工具断开后会在 retry_delay 内自动恢复推送。串口忙碌的提示每 10 秒最多打印一次。
+    """
+    next_stats = time.monotonic() if not args.no_stats else None
+    next_weather = time.monotonic() if agent.weather is not None else None
+    first_logged = False
+    last_port = None
+    wait_logged_at = 0.0
+
+    while True:
+        # 1) 等到有数据到点（首次立即到期）
+        while True:
+            now = time.monotonic()
+            dues = [t for t in (next_stats, next_weather) if t is not None]
+            if not dues:
+                time.sleep(0.5)
+                continue
+            nxt = min(dues)
+            if now >= nxt:
+                break
+            time.sleep(min(0.2, max(0.01, nxt - now)))
+
+        # 2) 连接（可能正被配置工具 / 串口监视器占用）
+        try:
+            link, port = _connect_link(explicit_port)
+        except OldFirmwareError as exc:
+            msg = f"[错误] {exc}"
+            if sys.stderr:
+                try:
+                    sys.stderr.write(msg + "\n")
+                    sys.stderr.write("        请用 Arduino IDE 烧录 v4.0.0 及以上固件（firmware/ESP32-S3-MacroPad/，v5.1.0 需先安装 LovyanGFX 库）。\n")
+                    sys.stderr.flush()
+                except Exception:
+                    pass
+            _file_log(msg)
+            return 2
+        except NoDeviceError as exc:
+            now = time.monotonic()
+            if now - wait_logged_at >= 10.0:
+                warn(f"等待设备（串口可能正被配置工具 / 串口监视器占用）: {exc}")
+                wait_logged_at = now
+            time.sleep(retry_delay)
+            continue
+
+        if (not first_logged) or port != last_port:
+            log(_firmware_banner(link, port, shared=True))
+            first_logged = True
+            last_port = port
+
+        # 3) 推送本轮到点的数据，然后无论成败都释放串口
+        try:
+            now = time.monotonic()
+            if next_stats is not None and now >= next_stats:
+                agent.send_stats(link)
+                next_stats = time.monotonic() + agent.stats_interval
+            if next_weather is not None and time.monotonic() >= next_weather:
+                next_weather = agent.send_weather(link, time.monotonic())
+        except (DeviceError, serial.SerialException, OSError) as exc:
+            warn(f"通信中断: {exc}（{retry_delay:.0f}s 后重试）")
+            time.sleep(retry_delay)
+        finally:
+            try:
+                graceful_stop(link, agent)
+            except Exception:
+                pass
+
+
 def main(argv=None):
     configure_console()
     args = parse_args(argv)
     if args.list_ports:
         return cmd_list_ports()
+    if args.log_file:
+        open_log_file(args.log_file)
 
     frames = None
     if args.gif:
@@ -1090,6 +1250,17 @@ def main(argv=None):
     env_port = (os.environ.get("MACROPAD_PORT") or "").strip()
     explicit_port = args.port or env_port or None
     retry_delay = 2.0
+    if args.yield_port and not args.once:
+        try:
+            return run_yield_loop(agent, args, explicit_port, retry_delay)
+        except KeyboardInterrupt:
+            if sys.stdout:
+                try:
+                    sys.stdout.write("\n")
+                except Exception:
+                    pass
+            log("已停止")
+            return 0
     link = None
     try:
         while True:
@@ -1099,9 +1270,11 @@ def main(argv=None):
                 else:
                     link, port = connect_auto()
             except OldFirmwareError as exc:
-                sys.stderr.write(f"[错误] {exc}\n")
-                sys.stderr.write("        请用 Arduino IDE 烧录 v4.0.0 及以上固件（firmware/ESP32-S3-MacroPad/，v5.0.0 需先安装 LovyanGFX 库）。\n")
-                sys.stderr.flush()
+                if sys.stderr:
+                    sys.stderr.write(f"[错误] {exc}\n")
+                    sys.stderr.write("        请用 Arduino IDE 烧录 v4.0.0 及以上固件（firmware/ESP32-S3-MacroPad/，v5.1.0 需先安装 LovyanGFX 库）。\n")
+                    sys.stderr.flush()
+                _file_log(f"[错误] {exc}")
                 return 2
             except NoDeviceError as exc:
                 warn(f"等待设备: {exc}")
@@ -1114,14 +1287,7 @@ def main(argv=None):
                 time.sleep(retry_delay)
                 continue
 
-            info = link.info or {}
-            disp = info.get("display") if isinstance(info.get("display"), dict) else {}
-            disp_txt = ""
-            if disp:
-                disp_txt = (f" · 屏幕 {disp.get('driver', '?')} {disp.get('width', '?')}x{disp.get('height', '?')}"
-                            f" ({disp.get('pages', '?')} 页)")
-            log(f"已连接 {port} · 固件 v{info.get('version', '?')} "
-                f"(build {info.get('build', '?')}, protocol {info.get('protocol', '?')}){disp_txt}")
+            log(_firmware_banner(link, port))
 
             try:
                 if args.once:
@@ -1139,7 +1305,11 @@ def main(argv=None):
                 time.sleep(retry_delay)
                 continue
     except KeyboardInterrupt:
-        sys.stdout.write("\n")
+        if sys.stdout:
+            try:
+                sys.stdout.write("\n")
+            except Exception:
+                pass
         log("已停止")
         return 0
     finally:
