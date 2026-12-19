@@ -144,6 +144,9 @@ a.demo-link:hover{color:#99f6e4;border-bottom-style:solid}
 .pill.editing{background:rgba(245,158,11,.16);color:#fcd34d;border-color:rgba(245,158,11,.4)}
 .hint{font-size:12px;color:var(--muted);font-weight:400}
 .note{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.7}
+.card code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;
+  background:rgba(8,13,24,.7);border:1px solid var(--line);border-radius:5px;padding:1px 5px;color:#c7d2fe}
+input[type=range]{accent-color:#6366f1;cursor:pointer;height:24px;vertical-align:middle}
 
 /* ===== 按键卡片 ===== */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px}
@@ -387,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>无需 WiFi · USB 直连配置<span id="fwVersion"></span> · 工具 v3.0.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>无需 WiFi · USB 直连配置<span id="fwVersion"></span> · 工具 v4.0.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -731,6 +734,40 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="note" id="stPressed">按下状态：--</div>
     </div>
 
+    <div class="card" id="displayCard">
+      <div class="card-head">
+        <h2>屏幕显示</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshDisplay">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="dispPage">当前页面（ST7735S 160×128 横屏）</label>
+          <select id="dispPage">
+            <option value="0">0 · 设备状态</option>
+            <option value="1">1 · 电脑状态（PC）</option>
+            <option value="2">2 · 天气（Weather）</option>
+            <option value="3">3 · 动画（Anim）</option>
+          </select>
+        </div>
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="dispBright">背光亮度 <span id="dispBrightVal">80%</span></label>
+          <input type="range" id="dispBright" min="0" max="100" step="1" value="80" style="width:100%">
+        </div>
+      </div>
+      <label class="switch" style="margin-top:14px">
+        <input type="checkbox" id="dispAuto">
+        每 8 秒自动轮播 4 个页面（正在推流动画时暂停）
+      </label>
+      <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
+      <div class="note">
+        编码器中间按键：<b>短按</b>执行原配置动作；<b>长按约 0.65 秒</b>切换下一个页面。
+        电脑状态 / 天气 / GIF 动画需要电脑运行 <code>pc-tool/pc-agent.py</code> 经 USB 串口推送；固件本身仍然离线。
+      </div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head">
         <h2>备份与恢复</h2>
@@ -876,6 +913,12 @@ const state = {
   layoutPreview: null,
   counts: Array(10).fill(0),
   pressed: Array(10).fill(0),
+  // 屏幕显示状态（仅 v4.0.0+ 固件有 display 能力位；旧固件下卡片隐藏）
+  display: {
+    present: false, page: 0, pageName: 'status', auto: false, bright: 80,
+    width: 160, height: 128, pages: 4, sprite: false, psram: false,
+    pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0
+  },
   // 未保存标记：切换页签 / 关闭页面 / 重新读取时提醒，避免改动被静默吞掉
   dirty: { macro:false, neutral:false, advanced:false, custom:false }
 };
@@ -904,15 +947,16 @@ const serial = {
 // ===================== 演示模式 =====================
 // 打开 config-tool.html?demo=1 时，所有命令都在本页内模拟，
 // 不访问 Web Serial，用来预览界面 / 给 GitHub Pages 访客看。
-const demo = { active: false, lock: false, startedAt: 0, changes: 0 };
+const demo = { active: false, lock: false, startedAt: 0, changes: 0, pc: null, weather: null };
 
 // ===================== 界面版本切换 =====================
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '3.0.0';
+const TOOL_VERSION = '4.0.0';
 const UI_VERSIONS = [
-  { id: 'v3.0.0', label: 'v3.0.0 · 最新固件', fwPrefixes: ['3.'], archive: null },
+  { id: 'v4.0.0', label: 'v4.0.0 · 最新固件（带屏幕）', fwPrefixes: ['4.'], archive: null },
+  { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
 ];
 const CURRENT_UI = UI_VERSIONS[0];
@@ -1037,7 +1081,7 @@ function initLegacyUi(entry) {
 
   let note = '此界面加载自归档文件 pc-tool/archive/' + entry.id +
     '/config-tool.html（与 ' + entry.id + ' 发布时一致，未做改动）。' +
-    '如果设备固件是 v' + TOOL_VERSION + '，请切换回 v3.0.0 界面（连接后会自动识别固件版本并提示）。';
+    '如果设备固件是 v' + TOOL_VERSION + '，请切换回 ' + CURRENT_UI.id + ' 界面（连接后会自动识别固件版本并提示）。';
   if (location.protocol === 'file:') {
     note += ' 本地直接双击打开时若无法连接串口，可在 pc-tool 目录运行 python -m http.server 后通过 http://localhost:8000/config-tool.html 打开。';
   }
@@ -1375,6 +1419,15 @@ function handleLine(line) {
     if (m) pulseKey(Number(m[1]) - 1);
     return;
   }
+  // v4.0.0：长按编码器按键（或 DISP 命令）切页后固件主动上报 DISP:PAGE=n
+  if (line.startsWith('DISP:PAGE=')) {
+    const n = Number(line.slice(10));
+    if (Number.isFinite(n) && n >= 0 && n <= 3) {
+      state.display.page = n;
+      renderDisplay();
+    }
+    return;
+  }
   // BRIGHTNESS: / WHEEL: 为历史事件，忽略
 }
 
@@ -1512,6 +1565,13 @@ function demoSeed() {
   state.sound = true;
   state.counts = Array(10).fill(0);
   state.pressed = Array(10).fill(0);
+  state.display = {
+    present: true, page: 0, pageName: 'status', auto: false, bright: 80,
+    width: 160, height: 128, pages: 4, sprite: true, psram: true,
+    pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0
+  };
+  demo.pc = { cpu: 23, mem: 54, gpu: 31, cpuTemp: 52, gpuTemp: 47, up: 820, down: 2400, clock: 3600 };
+  demo.weather = { city: 'Beijing', desc: 'Clear sky', temp: 5, tmin: 0, tmax: 8, hum: 35, code: 0 };
 }
 
 function demoModeKey() {
@@ -1524,10 +1584,12 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '3.0.0-demo', build: 'demo', protocol: 2,
+      version: '4.0.0-demo', build: 'demo', protocol: 3,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: false,
-      caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra'],
+      display: { driver: 'ST7735S', width: 160, height: 128, pages: 4 },
+      caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
+             'display', 'pc-stats', 'weather', 'anim-stream'],
       encActions: 10
     };
   }
@@ -1535,7 +1597,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '3.0.0-demo',
+      version: '4.0.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       lock: demo.lock,
@@ -1568,9 +1630,90 @@ async function demoCommand(cmd) {
   }
   if (cmd === 'SOUND?') return { enabled: !!state.sound };
   if (cmd === 'LOCK?') return { lock: demo.lock };
+  if (cmd === 'DISP?') {
+    const d = state.display;
+    const names = ['status', 'pc', 'weather', 'anim'];
+    return {
+      present: !!d.present, page: d.page, pageName: names[d.page] || 'status',
+      auto: !!d.auto, bright: d.bright, width: 160, height: 128, pages: 4,
+      sprite: !!d.sprite, psram: true,
+      pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
+      stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0
+    };
+  }
+  if (cmd === 'PC?') {
+    const s = demo.pc || {};
+    return {
+      valid: !!state.display.pc, cpu: s.cpu, mem: s.mem, gpu: s.gpu,
+      cpuTemp: s.cpuTemp, gpuTemp: s.gpuTemp, up: s.up, down: s.down, clock: s.clock, age: 3
+    };
+  }
+  if (cmd === 'WEA?') {
+    const w = demo.weather || {};
+    return {
+      valid: !!state.display.weather, city: w.city, desc: w.desc, temp: w.temp,
+      tmin: w.tmin, tmax: w.tmax, hum: w.hum, code: w.code, age: 60
+    };
+  }
   if (cmd === 'SOUNDTEST') return 'OK';
+  if (cmd === 'ANIMCLEAR') {
+    state.display.anim = false;
+    state.display.frames = 0;
+    state.display.dropped = 0;
+    return 'OK';
+  }
   if (cmd === 'RESETCOUNTS') { state.counts.fill(0); state.pressed.fill(0); return 'OK'; }
   if (cmd === 'FACTORY') { demoSeed(); return 'OK'; }
+
+  if (cmd.startsWith('DISP ')) {
+    const k = kvParse(cmd.slice(5));
+    const d = state.display;
+    if (k.page !== undefined) {
+      const p = String(k.page).trim().toLowerCase();
+      const named = { status: 0, pc: 1, weather: 2, anim: 3, next: (d.page + 1) % 4, prev: (d.page + 3) % 4 };
+      const n = Object.prototype.hasOwnProperty.call(named, p) ? named[p] : Number(p);
+      if (!Number.isInteger(n) || n < 0 || n > 3) throw new Error('bad page');
+      d.page = n;
+    }
+    if (k.auto !== undefined) {
+      const a = String(k.auto).trim().toLowerCase();
+      if (['1', 'true', 'on'].includes(a)) d.auto = true;
+      else if (['0', 'false', 'off'].includes(a)) d.auto = false;
+      else throw new Error('bad auto');
+    }
+    if (k.bright !== undefined || k.brightness !== undefined) {
+      const v = Number(k.bright !== undefined ? k.bright : k.brightness);
+      if (!Number.isInteger(v) || v < 0 || v > 100) throw new Error('bad bright');
+      d.bright = v;
+    }
+    return 'OK';
+  }
+  if (cmd.startsWith('PC ')) {
+    const k = kvParse(cmd.slice(3));
+    if (k.cpu === undefined || k.mem === undefined) throw new Error('missing cpu/mem');
+    demo.pc = {
+      cpu: Number(k.cpu), mem: Number(k.mem),
+      gpu: k.gpu !== undefined ? Number(k.gpu) : -1,
+      cpuTemp: k.cputemp !== undefined ? Number(k.cputemp) : -999,
+      gpuTemp: k.gputemp !== undefined ? Number(k.gputemp) : -999,
+      up: Number(k.up || 0), down: Number(k.down || 0), clock: Number(k.clock || 0)
+    };
+    state.display.pc = true;
+    return 'OK';
+  }
+  if (cmd.startsWith('WEA ')) {
+    const k = kvParse(cmd.slice(4));
+    if (k.temp === undefined) throw new Error('missing temp');
+    demo.weather = {
+      city: k.city || '', desc: k.desc || '', temp: Number(k.temp),
+      tmin: k.tmin !== undefined ? Number(k.tmin) : Number(k.temp),
+      tmax: k.tmax !== undefined ? Number(k.tmax) : Number(k.temp),
+      hum: k.hum !== undefined ? Number(k.hum) : -1,
+      code: k.code !== undefined ? Number(k.code) : 0
+    };
+    state.display.weather = true;
+    return 'OK';
+  }
 
   if (cmd.startsWith('LOCK ')) {
     demo.lock = cmd.slice(5).trim() === '1';
@@ -1699,8 +1842,9 @@ async function demoConnect() {
   serial.port = { __demo: true };   // 让各处的“已连接”判断通过
   demoSeed();
 
-  state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra'];
-  state.version = '3.0.0-demo';
+  state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
+                'display', 'pc-stats', 'weather', 'anim-stream'];
+  state.version = '4.0.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -2233,6 +2377,98 @@ function formatUptime(sec) {
   return (h ? h + 'h ' : '') + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
 }
 
+// ===================== v4.0.0 屏幕显示（ST7735S 160x128） =====================
+const DISP_PAGE_NAMES = ['设备状态', '电脑状态', '天气', '动画'];
+
+function renderDisplay() {
+  const card = $('displayCard');
+  if (!card) return;
+  const d = state.display || {};
+  // 已连接旧固件（v3 及更早，INFO? 能力位里没有 display）时隐藏整张卡片
+  card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('display');
+
+  const sel = $('dispPage');
+  if (sel) sel.value = String(d.page | 0);
+  const br = $('dispBright');
+  if (br) br.value = String(d.bright == null ? 80 : d.bright);
+  const brv = $('dispBrightVal');
+  if (brv) brv.textContent = (br ? Number(br.value) : (d.bright == null ? 80 : Number(d.bright))) + '%';
+  const auto = $('dispAuto');
+  if (auto) auto.checked = !!d.auto;
+
+  const st = $('dispStatus');
+  if (!st) return;
+  if (!serial.port && !demo.active) {
+    st.textContent = '请先连接设备，再点“刷新”读取屏幕状态。';
+  } else if (state.caps.length > 0 && !state.caps.includes('display')) {
+    st.textContent = '当前固件不支持屏幕命令（需要 v4.0.0 及以上固件）。';
+  } else if (!d.present) {
+    st.textContent = '未检测到屏幕：固件未完成 ST7735S 初始化，请检查 TFT 接线与 3.3V 供电后重启设备。';
+  } else {
+    const parts = [
+      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + ' 横屏（' + (d.pages || 4) + ' 页）',
+      '当前第 ' + ((d.page | 0) + 1) + ' 页：' + (DISP_PAGE_NAMES[d.page | 0] || '未知'),
+      '离屏画布：' + (d.sprite ? '已启用' : '直接绘制'),
+      '电脑状态：' + (d.pc ? '已收到' : '未收到'),
+      '天气：' + (d.weather ? '已收到' : '未收到'),
+      '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置动画）'),
+      '已收动画帧：' + (d.frames || 0)
+    ];
+    if (d.psram) parts.push('PSRAM：可用');
+    if (d.stream) parts.push('正在推流（串口二进制帧模式）');
+    if (d.dropped) parts.push('因串口积压丢弃：' + d.dropped + ' 帧');
+    st.textContent = parts.join(' · ') + '。';
+  }
+}
+
+async function refreshDisplay() {
+  if (!serial.port && !demo.active) { renderDisplay(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); return; }
+  try {
+    const r = await send('DISP?');
+    if (r && typeof r === 'object') {
+      state.display = Object.assign({}, state.display, {
+        present: !!r.present,
+        page: Number(r.page) || 0,
+        pageName: r.pageName || 'status',
+        auto: !!r.auto,
+        bright: Number.isFinite(Number(r.bright)) ? Number(r.bright) : 80,
+        width: Number(r.width) || 160,
+        height: Number(r.height) || 128,
+        pages: Number(r.pages) || 4,
+        sprite: !!r.sprite,
+        psram: !!r.psram,
+        pc: !!r.pc,
+        weather: !!r.weather,
+        anim: !!r.anim,
+        stream: !!r.stream,
+        frames: Number(r.frames) || 0,
+        dropped: Number(r.dropped) || 0
+      });
+    }
+    renderDisplay();
+  } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
+}
+
+async function applyDisplay() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) {
+    toast('当前固件不支持屏幕设置（需要 v4.0.0 及以上固件）', true);
+    return;
+  }
+  const page = Number($('dispPage').value) || 0;
+  const bright = Math.max(0, Math.min(100, Math.round(Number($('dispBright').value) || 0)));
+  const auto = $('dispAuto').checked ? 1 : 0;
+  const cmd = 'DISP page=' + page + ';auto=' + auto + ';bright=' + bright;
+  if (await runCmd(cmd, '屏幕设置已应用')) {
+    state.display.page = page;
+    state.display.bright = bright;
+    state.display.auto = !!auto;
+    renderDisplay();
+    await refreshDisplay();
+  }
+}
+
 function renderStatus(st) {
   if (!st) return;
   state.mode = st.mode || state.mode;
@@ -2267,6 +2503,7 @@ function renderAll() {
   renderCustomList();
   renderAdvanced();
   renderSound();
+  renderDisplay();
   renderLayout();
 }
 
@@ -2396,6 +2633,9 @@ async function refreshAll() {
 
     const sound = await send('SOUND?');
     state.sound = !!sound.enabled;
+
+    if (state.caps.includes('display')) await refreshDisplay();
+    else renderDisplay();
 
     renderAll();
     clearDirty();
@@ -3253,7 +3493,17 @@ function init() {
     if (await runCmd('SOUNDTEST', '已触发蜂鸣器')) {}
   };
 
-  $('btnRefreshStatus').onclick = refreshStatus;
+  $('btnRefreshStatus').onclick = async () => {
+    await refreshStatus();
+    if (state.caps.includes('display')) await refreshDisplay();
+  };
+  $('btnRefreshDisplay').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshDisplay();
+    if (state.caps.includes('display')) toast('已刷新屏幕状态');
+  };
+  $('btnApplyDisplay').onclick = applyDisplay;
+  $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
   $('btnExport').onclick = exportConfig;
   $('btnImport').onclick = () => $('fileImport').click();
   $('fileImport').onchange = (e) => {
@@ -3294,7 +3544,8 @@ setInterval(async () => {
 setInterval(async () => {
   if (!serial.port || serial.pending) return;
   if ($('tab-device').classList.contains('active')) {
-    refreshStatus();
+    await refreshStatus();
+    if (!serial.pending && state.caps.includes('display')) await refreshDisplay();
   }
 }, 5000);
 

@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "3.0.0"`）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "4.0.0"`）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -8,7 +8,10 @@
 > - 所有按键、模式开关、编码器都是 **一端接 GPIO、另一端接 GND**，使用芯片内部上拉，**按下为低电平**。
 > - 两个 LED 是 **高电平点亮**，必须串限流电阻。
 > - 蜂鸣器接 **无源蜂鸣器**，由 `tone()` 驱动。
-> - **不要使用 GPIO19 / GPIO20**（原生 USB），也不要使用 GPIO26–32（Flash/PSRAM）。
+> - v4.0.0 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
+>   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128。
+> - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
+>   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 的 TFT 引脚已避开）。
 
 ---
 
@@ -32,21 +35,28 @@
 | LED：手柄 | `LED_GAMEPAD` | **GPIO11** | 输出 | 高 | 串 220–330Ω |
 | 蜂鸣器 | `BUZZER_PIN` | **GPIO21** | 输出 | — | `tone()`，建议无源蜂鸣器 |
 | 编码器 A 相 / CLK | `ENC_CLK_PIN` | **GPIO2** | 输入 | 低 | 内部上拉 |
-| 编码器 B 相 / DT | `ENC_DT_PIN` | **GPIO3** | 输入 | 低 | 内部上拉，见第 11 节注意事项 |
-| 编码器按键 | `ENC_SW_PIN` | **GPIO14** | 输入 | 低 | 内部上拉，另一端接 GND |
+| 编码器 B 相 / DT | `ENC_DT_PIN` | **GPIO3** | 输入 | 低 | 内部上拉，见第 12 节注意事项 |
+| 编码器按键 | `ENC_SW_PIN` | **GPIO14** | 输入 | 低 | 内部上拉，另一端接 GND；短按执行动作，长按切屏 |
+| TFT SCL / SCK | `TFT_SCLK_PIN` | **GPIO39** | 输出 | — | SPI 时钟（SPI2），接模块 `SCL`/`SCK` |
+| TFT SDA / MOSI | `TFT_MOSI_PIN` | **GPIO40** | 输出 | — | SPI 数据，接模块 `SDA`/`MOSI` |
+| TFT CS | `TFT_CS_PIN` | **GPIO41** | 输出 | 低 | 片选，接模块 `CS` |
+| TFT DC / RS | `TFT_DC_PIN` | **GPIO42** | 输出 | — | 数据 / 命令选择，接模块 `DC`/`RS` |
+| TFT RES / RST | `TFT_RST_PIN` | **GPIO47** | 输出 | 低 | 硬件复位，接模块 `RES`/`RST` |
+| TFT BLK / LED | `TFT_BL_PIN` | **GPIO1** | 输出 (PWM) | 高 | 背光 PWM 调光；`-1` = 不占用 GPIO（BLK 直接接 3V3） |
+| TFT 电源 | — | **3V3 / GND** | 电源 | — | 模块 `VCC` 接 **3.3V**（不要接 5V），`GND` 接 GND |
 
 ---
 
 ## 2. 供电与 USB
 
 - 整块板由 **USB 5V** 供电，ESP32-S3 开发板上的稳压器提供 3.3V。
-- 逻辑电平全部是 **3.3V**，不要给 GPIO 输入 5V。
+- 逻辑电平全部是 **3.3V**，不要给 GPIO 输入 5V。TFT 模块的 `VCC` 也必须接 **3.3V**。
 - 本固件同时使用 **原生 USB**（HID 键盘/手柄 + 配置串口），所以：
   - 只能用板子上标着 **USB** 的口（ESP32-S3 原生 USB）。
   - 若板子还有 `UART`/`COM` 口（CH340/CP2102），那个口只用于串口，不能替代原生 USB 的 HID 功能。
 - USB 线必须是**数据线**，不能是只供电的充电线。
 - 整机电流很小：10 个按键无功耗，2 个 LED 约 10mA，蜂鸣器约 20–30mA，
-  远低于 USB 500mA，一般不需要额外供电。
+  TFT 模块约 20–40mA，合计仍远低于 USB 500mA，一般不需要额外供电。
 
 > **接线时先拔掉 USB。** 带电插拔杜邦线容易短路 3.3V 和 GND。
 
@@ -132,6 +142,8 @@ gamepadOn = digitalRead(GPIO9)  == LOW;
 - 编码器每转一格（一个 detent）固件按 **4 次电平跳变**计算。
 - 如果旋转方向相反，把 A/B 两根线对调，或对调固件里的
   `ENC_CLK_PIN` / `ENC_DT_PIN`。
+- 编码器中间按键：**短按**执行配置的动作（松开时触发）；**长按约 0.65 秒**切换 TFT 屏幕页面，
+  长按松手后不会再触发短按动作。
 
 ### 5.2 KY-040 模块（带板上电阻）
 
@@ -145,7 +157,7 @@ gamepadOn = digitalRead(GPIO9)  == LOW;
 
 - 模块自带 10k 上拉，固件再开内部上拉也不会冲突。
 - 如果模块没有 `SW` 引脚，说明不带按键，`ENC_SW_PIN` 可以悬空，
-  但配置里的“编码器按下”动作不会触发。
+  但配置里的“编码器按下”动作不会触发，也无法用长按切屏。
 
 ---
 
@@ -196,7 +208,70 @@ GPIO21 ── 1kΩ ── B  (NPN)
 
 ---
 
-## 8. 总体接线示意
+## 8. ST7735S 1.8 寸 TFT 屏幕（v4.0.0）
+
+v4.0.0 支持一块 **1.8 寸 ST7735S SPI TFT 模块（128×160，8 脚）**，固件以横屏 **160×128** 显示。
+屏幕是可选的：不接屏幕时固件仍可作为宏键盘 / 手柄正常使用，`DISP?` 会返回 `present:false`。
+
+### 8.1 模块与接线
+
+常见 8 脚模块丝印：`GND`、`VCC`、`SCL`、`SDA`、`RES`、`DC`、`CS`、`BLK`（有的标 `LED`）。
+
+| 模块引脚 | 接到 ESP32-S3 | 说明 |
+| --- | --- | --- |
+| `GND` | **GND** | 与开发板共地 |
+| `VCC` | **3V3** | 只接 3.3V，**不要接 5V** |
+| `SCL` / `SCK` | **GPIO39** | 硬件 SPI2 时钟（`TFT_SCLK_PIN`） |
+| `SDA` / `MOSI` | **GPIO40** | 硬件 SPI2 数据（`TFT_MOSI_PIN`） |
+| `CS` | **GPIO41** | 片选（`TFT_CS_PIN`） |
+| `DC` / `RS` | **GPIO42** | 数据 / 命令（`TFT_DC_PIN`） |
+| `RES` / `RST` | **GPIO47** | 复位（`TFT_RST_PIN`） |
+| `BLK` / `LED` | **GPIO1** | 背光 PWM 调光（`TFT_BL_PIN`，12kHz） |
+
+```
+ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
+  GND  ───────────────────────────────  GND
+  3V3  ───────────────────────────────  VCC   （3.3V，切勿接 5V）
+  GPIO39 ─────────────────────────────  SCL / SCK
+  GPIO40 ─────────────────────────────  SDA / MOSI
+  GPIO41 ─────────────────────────────  CS
+  GPIO42 ─────────────────────────────  DC / RS
+  GPIO47 ─────────────────────────────  RES / RST
+  GPIO1  ─────────────────────────────  BLK / LED
+```
+
+- 模块只有输入没有 SDO/MISO，固件使用 3 线 SPI（`spi_3wire = true`，`pin_miso = -1`），所以不需要接 MISO。
+- 如果不想占用 GPIO1 调光：把 `BLK` 直接接 **3V3**（背光常亮最亮），并把固件里的 `TFT_BL_PIN` 改成 **`-1`**。
+- 杜邦线尽量短（≤ 15cm）；SPI 时钟 27MHz，线太长容易出现花屏或颜色错乱。
+
+### 8.2 编译要求
+
+- **LovyanGFX 库必需**（`#include <LovyanGFX.hpp>`）：Arduino IDE 库管理器搜索安装 **LovyanGFX by lovyan03**（本项目在 **v1.2.28** 上验证）。
+- **PSRAM 选项**：N16R8 / N8R8 等 8MB Octal PSRAM 模组在 Arduino IDE 选择 **`PSRAM = OPI PSRAM`**（命令行 FQBN `PSRAM=opi`）。
+  离屏画布（160×128 RGB565，约 40KB）优先分配到 PSRAM；无 PSRAM 模组保持 `Disabled` 也能运行（回退内部 RAM，或直接绘制到屏幕）。
+- 详细烧录步骤见 `usage.zh-CN.md` 第 3 节和根目录 `README.md`。
+
+### 8.3 屏幕微调宏
+
+不同批次 ST7735S 模块的方向、颜色顺序、反相和偏移可能不同。出现下列现象时，改固件开头（约第 74–78 行）的宏后重新编译烧录：
+
+| 宏 | 默认值 | 作用 | 何时修改 |
+| --- | --- | --- | --- |
+| `TFT_ROTATION` | `1` | 屏幕旋转（1 = 横屏 160×128） | 画面上下颠倒 / 竖屏显示时改成 `3`（或 `0`/`2`） |
+| `TFT_INVERT_COLOR` | `0` | 颜色反相 | 黑底变白底、颜色像底片时改成 `1` |
+| `TFT_RGB_ORDER` | `0` | RGB / BGR 顺序 | 红色和蓝色互换时改成 `1` |
+| `TFT_OFFSET_X` | `0` | 水平显存偏移 | 边缘有花屏 / 错位时微调（常见 `0` 或 `2`） |
+| `TFT_OFFSET_Y` | `0` | 垂直显存偏移 | 同上（常见 `0` 或 `1`） |
+
+### 8.4 不要占用的引脚
+
+- TFT 使用的 GPIO39、GPIO40、GPIO41、GPIO42、GPIO47、GPIO1 已避开
+  GPIO26–37（Flash / Octal PSRAM）、GPIO19/20（USB）、GPIO0/3/45/46（Strapping）与 GPIO43/44（UART0）。
+- 如果要把 TFT 改到别的引脚，请同步检查第 12 节的 GPIO 注意事项，并避免与按键、编码器、蜂鸣器冲突。
+
+---
+
+## 9. 总体接线示意
 
 ```
                          ESP32-S3 开发板
@@ -229,6 +304,15 @@ GPIO21 ── 1kΩ ── B  (NPN)
    蜂鸣器 + ─────┤ GPIO21                   │
    蜂鸣器 − ─────┤ GND                      │
                  │                          │
+   TFT GND ──────┤ GND                      │
+   TFT VCC ──────┤ 3V3   （3.3V）           │
+   TFT SCL ──────┤ GPIO39                   │
+   TFT SDA ──────┤ GPIO40                   │
+   TFT CS  ──────┤ GPIO41                   │
+   TFT DC  ──────┤ GPIO42                   │
+   TFT RES ──────┤ GPIO47                   │
+   TFT BLK ──────┤ GPIO1                    │
+                 │                          │
                  │  原生 USB 口 ── 电脑      │
                  └──────────────────────────┘
 
@@ -237,17 +321,19 @@ GPIO21 ── 1kΩ ── B  (NPN)
 
 ---
 
-## 9. 物料清单（BOM）
+## 10. 物料清单（BOM）
 
 | 数量 | 物料 | 规格 / 备注 |
 | --- | --- | --- |
-| 1 | ESP32-S3 开发板 | 必须支持 **原生 USB**（如 ESP32-S3-DevKitC-1、YD-ESP32-S3） |
+| 1 | ESP32-S3 开发板 | 必须支持 **原生 USB**（如 ESP32-S3-DevKitC-1、YD-ESP32-S3）；推荐 N16R8 / N8R8（8MB Octal PSRAM） |
 | 10 | 轻触按键 | 常开，6×6mm 或 12×12mm 均可 |
 | 1 | 三档开关 | 单刀三掷 `ON-OFF-ON` 拨动或旋钮开关 |
 | 1 | 旋转编码器 | EC11，带按键，5 脚；或 KY-040 模块 |
 | 2 | LED | 3mm / 5mm，颜色自选 |
 | 2 | 电阻 | 220Ω–330Ω，LED 限流 |
 | 1 | 无源蜂鸣器 | 3.3V 无源压电式 |
+| 1 | **1.8 寸 ST7735S SPI TFT 模块** | 128×160，8 脚（GND/VCC/SCL/SDA/RES/DC/CS/BLK），3.3V；v4.0.0 可选 |
+| 8 | 杜邦线（母对母或按需） | 接 TFT 模块 8 个引脚，建议 ≤ 15cm |
 | 1 | USB 数据线 | 能传数据，不是纯充电线 |
 | — | 杜邦线 / 洞洞板 / PCB | 按需 |
 | 可选 | 100nF 电容 ×10 | 按键硬件消抖 |
@@ -255,7 +341,7 @@ GPIO21 ── 1kΩ ── B  (NPN)
 
 ---
 
-## 10. 推荐装配顺序
+## 11. 推荐装配顺序
 
 1. **断电**，先不要插 USB。
 2. 把 10 个按键的一端分别接到 GPIO4/5/6/7/15/16/17/18/12/13，
@@ -264,14 +350,16 @@ GPIO21 ── 1kΩ ── B  (NPN)
 4. 接编码器：A→GPIO2，B→GPIO3，C→GND，按键→GPIO14 和 GND。
 5. 接 LED：GPIO10/11 各串一个 220–330Ω 电阻后接 LED 正极，负极接 GND。
 6. 接蜂鸣器：正极→GPIO21，负极→GND。
-7. 用万用表检查 **3V3 与 GND 之间没有短路**。
-8. 插 USB，确认电脑识别到 HID 键盘/手柄和 `COMx`。
-9. 用配置工具或串口监视器发 `PING`，应返回 `PONG`。
-10. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应。
+7. 接 TFT（可选）：`GND→GND`、`VCC→3V3`、`SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、
+   `DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；再次确认 `VCC` 没有接到 5V。
+8. 用万用表检查 **3V3 与 GND 之间没有短路**，并检查 TFT 的 `VCC`/`GND` 没有接反。
+9. 插 USB，确认电脑识别到 HID 键盘/手柄和 `COMx`。
+10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `DISP?` 看 `present` 是否为 `true`。
+11. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应；若接了 TFT，确认启动画面与 4 个页面正常切换。
 
 ---
 
-## 11. GPIO 注意事项（重要）
+## 12. GPIO 注意事项（重要）
 
 ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 
@@ -279,9 +367,11 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | --- | --- | --- |
 | **GPIO19 / GPIO20** | 原生 USB D− / D+ | **绝对不要接外设** |
 | GPIO26–GPIO32 | 多数模组接 SPI Flash / PSRAM | 不要使用 |
+| **GPIO33–GPIO37** | N16R8 / N8R8 等 8MB Octal PSRAM 模组被 Octal PSRAM 占用 | 不要使用（v4 的 TFT 已避开） |
 | GPIO0 | BOOT 按键 / 启动模式 | 不要接外设，避免上电拉低 |
 | GPIO45 / GPIO46 | 启动 strapping 引脚 | 不建议接外设 |
 | GPIO43 / GPIO44 | UART0 TX / RX（调试串口） | 尽量留给调试 |
+| GPIO1、GPIO39–42、GPIO47 | v4.0.0 TFT 屏幕（BLK / SCL / MOSI / CS / DC / RST） | 接 TFT 后不要再接其他外设 |
 | **GPIO3** | 启动 strapping（JTAG 信号源） | 本工程用于编码器 B 相，见下 |
 
 ### 关于 GPIO3（编码器 B 相）
@@ -290,8 +380,8 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 正常使用时没有问题，但**上电/复位瞬间不要按住编码器**，
   也不要让 DT 被持续拉低，否则可能影响启动时的 JTAG 信号源选择。
 - 如果遇到偶发启动异常，可以把编码器 B 相换到其他空闲 GPIO
-  （例如 GPIO1、GPIO38–GPIO42 等可用脚），并同步修改固件里的
-  `ENC_DT_PIN`。
+  （例如 GPIO38 等；注意 GPIO39–42、47、1 已被 TFT 占用，GPIO48 在部分开发板上接板载 RGB LED），
+  并同步修改固件里的 `ENC_DT_PIN`。
 - 绝大多数情况下不需要改，正常插拔 USB 即可。
 
 ### 其他
@@ -299,11 +389,12 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 所有输入都是 **3.3V 逻辑**，不要输入 5V。
 - 不要用引脚直接驱动电机、继电器、大功率 LED 或喇叭。
 - 长线、多设备共地时，确保所有 GND 可靠连接。
-- 如果使用带 PSRAM 的模组，确认 Arduino IDE 里 `PSRAM` 选项与实际板子一致。
+- 如果使用带 PSRAM 的模组，确认 Arduino IDE 里 `PSRAM` 选项与实际板子一致：
+  v4 的离屏画布优先使用 PSRAM，N16R8 / N8R8 请选 `OPI PSRAM`（`PSRAM=opi`）。
 
 ---
 
-## 12. 接线故障速查
+## 13. 接线故障速查
 
 | 现象 | 可能原因 | 处理 |
 | --- | --- | --- |
@@ -315,18 +406,33 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | LED 很暗或板子发热 | 限流电阻过小 / 短路 | 立即断电，检查电阻与焊接 |
 | 编码器方向相反 | A/B 接反 | 对调 GPIO2/GPIO3 两根线 |
 | 编码器转很多格才动一次 | 编码器类型/跳变数不匹配 | 本固件按 4 次跳变一格；确认是 EC11 类编码器 |
+| 编码器短按没动作 / 长按不切页 | 按键脚没接 GPIO14 与 GND、模块没有 SW | 检查 GPIO14 接线；长按需持续 ≥ 0.65 秒 |
 | 蜂鸣器不响 | 接成了有源蜂鸣器、极性反、GPIO 错 | 换无源蜂鸣器，确认 GPIO21 |
 | 蜂鸣器一直响 | 引脚短路到 GND / 固件未启动 | 断电检查接线 |
 | 插 USB 电脑不识别 | 充电线、USB 口选错、GPIO19/20 被占用 | 换数据线，插原生 USB 口，检查 19/20 |
 | 能打字但没有 COM 口 | Arduino USB Mode 选错 | 见 `usage.zh-CN.md` 第 3.1 节 |
+| 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库 | 库管理器安装 **LovyanGFX by lovyan03**（v1.2.28 验证） |
+| 屏幕完全不亮 / 白屏 | `VCC`/`GND` 接错或接了 5V、SPI 线接错、`BLK` 悬空 | 确认 3.3V 供电、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1，`DISP?` 看 `present` |
+| 屏幕亮但一直重启 / 花屏 | `PSRAM` 选项与模组不符（N16R8 / N8R8 必须 `OPI PSRAM`）、杜邦线过长 | 改 `PSRAM = OPI PSRAM`，缩短排线；检查是否误用了 GPIO33–37 |
+| 画面上下颠倒或竖屏 | `TFT_ROTATION` 不匹配 | 改 `TFT_ROTATION`（默认 `1`，颠倒试 `3`）后重新编译 |
+| 颜色反相（底片色） | 模块 LCD 反相设置不同 | 改 `TFT_INVERT_COLOR 1` |
+| 红色和蓝色互换 | 模块 RGB/BGR 顺序不同 | 改 `TFT_RGB_ORDER 1` |
+| 屏幕边缘有花屏 / 画面偏移 | 模块显存偏移不同 | 微调 `TFT_OFFSET_X`（常见 0 或 2）、`TFT_OFFSET_Y`（常见 0 或 1） |
+| 背光不能调 / 亮度 0 后全黑 | PWM 背光或亮度设为 0 | 用配置工具或 `DISP bright=80` 恢复；不用调光时 BLK 接 3V3 并设 `TFT_BL_PIN -1` |
+| 电脑状态 / 天气 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 第 5 节） |
 
 ---
 
-## 13. 与固件/文档的对应关系
+## 14. 与固件/文档的对应关系
 
-- 引脚定义：`ESP32-S3-MacroPad.ino` 开头第 30–41 行。
+- 引脚定义：`ESP32-S3-MacroPad.ino` 开头第 49–80 行（TFT 引脚与微调宏在第 62–80 行）。
 - 模式判断：`readModeFromPins()` / `updateMode()`。
-- 编码器：`encoderISR()` / `processEncoderRotation()`。
+- 编码器：`encoderISR()` / `processEncoderRotation()`；中间按键短按 / 长按切页：`processEncoderSwitchLong()`（长按阈值 `ENC_SW_LONG_PRESS_MS = 650`）。
 - 蜂鸣器：`beepKey()`，频率 `2200Hz`，时长 `28ms`。
+- TFT 驱动：`MacroPadDisplay` 类（约第 89–146 行，LovyanGFX `Panel_ST7735S` + `Bus_SPI` + `Light_PWM`）；
+  初始化与设置：`displayInit()` / `displayLoadSettings()` / `displaySaveSettings()` / `displayApplyBrightness()`；
+  页面绘制：`drawCurrentPage()`、`drawStatusPage()`、`drawPcPage()`、`drawWeatherPage()`、`drawAnimPage()`、`drawBuiltinAnim()`；
+  刷新与启动画面：`displayTick()` / `displaySplash()`。
 - 烧录与 USB 设置：`usage.zh-CN.md` 第 3 节。
-- 配置工具使用：`usage.zh-CN.md` 第 6 节。
+- TFT 屏幕、编码器长按切页与 `pc-agent.py`：`usage.zh-CN.md` 第 5 节。
+- 配置工具使用：`usage.zh-CN.md` 第 7 节。

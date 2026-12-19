@@ -19,5 +19,9 @@ desktop.ini
 .idea/
 *.swp
 
+# Python
+__pycache__/
+*.pyc
+
 # Logs
 *.log

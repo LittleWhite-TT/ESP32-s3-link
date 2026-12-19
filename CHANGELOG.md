@@ -99,3 +99,67 @@
 - 「屏幕亮度」仍然只发事件，网页保持禁用。
 - 界面目前只有简体中文，多语言（i18n）留待后续版本。
 - 预设会覆盖全部配置，页面已提示先导出备份。
+
+---
+
+## v4.0.0 — 2026-12-19（大版本更新：彩色屏幕 + 电脑端伴侣）
+
+> 固件、配置工具与新增的电脑端伴侣 `pc-tool/pc-agent.py` 一起升级。
+> 旧版 v2.0-usb / v3.0.0 原样保留；v4 沿用配置版本 5，升级不会清空已有按键设置。
+
+### 新增
+
+- **1.8 寸 ST7735S SPI TFT 彩色屏幕（128×160 模块，横屏 160×128）**
+  - 驱动使用 **LovyanGFX v1.2.28**（`Panel_ST7735S` + `Bus_SPI` + `Light_PWM`，SPI2 27MHz DMA），固件仍完全离线、不连 WiFi。
+  - 引脚：`SCLK=GPIO39`、`MOSI=GPIO40`、`CS=GPIO41`、`DC=GPIO42`、`RST=GPIO47`、`BLK=GPIO1`（PWM 背光调光，可改 `-1` 并把 BLK 接 3V3），VCC 接 3.3V；已避开 GPIO33–37（Octal PSRAM）、GPIO26–32（Flash）、GPIO19/20（USB）。
+  - 4 个页面：
+    1. **STATUS 设备状态**：当前模式与锁定状态、运行时间、堆内存 / 最低内存、编码器动作
+    2. **PC 电脑状态**：CPU / 内存 / GPU 占用、CPU / GPU 温度、网络上下行、CPU 频率、数据年龄
+    3. **WEATHER 天气**：城市、天气描述与图标、当前温度、最低 / 最高温、湿度、数据年龄
+    4. **ANIM 动画**：未收到自定义帧时播放内置动画（15 fps）；收到电脑推送的帧后全屏显示自定义动画
+  - 未接屏幕或初始化失败时固件仍可正常作为键盘 / 手柄使用（`DISP?` 返回 `present:false`）。
+  - 离屏画布 `LGFX_Sprite` 160×128 RGB565（约 40KB）优先分配到 PSRAM，失败时回退内部 RAM，再失败则直接绘制到屏幕。
+  - 开机启动画面（splash）：显示 `MACROPAD`、版本号 `V4.0.0`、分辨率与自检进度条。
+  - 屏幕微调宏：`TFT_ROTATION=1`、`TFT_INVERT_COLOR=0`、`TFT_RGB_ORDER=0`、`TFT_OFFSET_X=0`、`TFT_OFFSET_Y=0`，用于适配不同批次模块的颜色反相 / 红蓝互换 / 方向 / 偏移。
+- **编码器中间按键切页**：短按仍执行原配置动作；按住 ≥650ms 长按切换屏幕页面并上报事件 `DISP:PAGE=n`，长按松手后不会再误触发原短按动作。
+- **屏幕设置持久化**：NVS `"macropad"` 命名空间新增 `dispPage` / `dispAuto` / `dispBright`（默认第 0 页 STATUS、亮度 80、不自动轮播）；`FACTORY` 恢复出厂会一并清除并回到默认值。
+- **8 秒自动轮播（可选，默认关闭）**：开启后每 8 秒切到下一页；正在二进制推流时暂停；自动切页不写回 NVS。
+- **串口命令**
+  - `DISP?`：读取屏幕状态（`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`）。
+  - `DISP page=0..3|status|pc|weather|anim|next|prev;auto=0|1;bright=0..100`：设置当前页 / 自动轮播 / 亮度（写入 NVS）；未知字段返回 `ERR:unknown field`。
+  - `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..`：写入电脑状态（`cpu`/`mem` 必填）。
+  - `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..`：写入天气（`temp` 必填）。
+  - `PC?` / `WEA?`：读回最近一次电脑状态 / 天气 JSON。
+  - `ANIMSTREAM`：自动切到 ANIM 页并持久化，回复 `OK` 后进入**二进制推帧模式**；每帧 `[0xA5 0x5A 0x01]` + 160×128×2 = 40960 字节 RGB565 大端像素（逐行，无填充）；`[0xA5 0x5A 0x00]` 结束推流回到文本协议并回复 `OK`（屏幕保持最后一帧）。推流期间超过 3 秒未收到任何字节 → 退出推流并报 `ERR:anim timeout`。
+  - `ANIMCLEAR`：清除自定义动画帧回到内置动画。
+  - 事件 `DISP:PAGE=n`：长按编码器切页时主动上报（`DISP` 命令与自动轮播不上报）。
+  - `INFO?`：`protocol` 升为 `3`，新增 `display` 字段 `{"driver":"ST7735S","width":160,"height":128,"pages":4}`，`caps` 追加 `display` / `pc-stats` / `weather` / `anim-stream`。
+- **电脑端伴侣 `pc-tool/pc-agent.py`（Python 3，新增）**
+  - 依赖：`pyserial`、`psutil` 必需；`Pillow` 仅在推 GIF / 图片（`--gif`）时需要。
+  - 通过现有 USB 串口推送：CPU / 内存 / 网络速率 / CPU 频率（psutil），GPU 占用与温度（`nvidia-smi`，可选），天气（Open-Meteo，免费无 Key，`--city` 或 `--lat/--lon`，可用 `--city-label` 覆盖显示地名），GIF / 静态图片（缩放居中 / 黑边填充到 160×128，1–15 fps，默认 10）。
+  - 自动探测串口：ESP32 原生 USB（VID `0x303A`）→ CH340/CP210x → FTDI → 其他 USB 串口；跳过 `COM1` 与蓝牙；也可 `--port COMx` 或环境变量 `MACROPAD_PORT`；`--list-ports` 列出候选端口。
+  - 启动握手：`PING`→`PONG` + `INFO?`，要求 `protocol>=3` 且 `caps` 含 `display`，否则提示固件过旧并以退出码 2 退出。
+  - 推流 GIF 期间每 `--telemetry-every` 秒（默认 3 秒）暂停推流刷新一次电脑状态；`--interval` 控制状态推送间隔（默认 1.0 秒），`--weather-interval` 控制天气更新间隔（默认 600 秒）。
+  - 支持 `--once`（推一轮状态/天气与一遍 GIF 后退出）、`--no-stats`（只推天气 / GIF）、常驻自动重连、`Ctrl+C` 先发结束帧并保留最后一帧。
+- **配置工具 v4.0.0（`pc-tool/config-tool.html`）**
+  - 设备 / 备份页新增 **“屏幕显示”** 卡片：设置当前页（0–3）、背光亮度滑杆（0–100）、8 秒自动轮播开关；实时显示屏幕是否就绪、当前页、离屏画布 / PSRAM、电脑状态 / 天气 / 自定义动画是否收到、收帧数与丢帧数；监听 `DISP:PAGE=n` 事件同步页面。
+  - 连接旧固件（v3 及更早，`INFO?` 无 `display` 能力位）时该卡片自动隐藏，并提示需要 v4.0.0+ 固件。
+  - **界面版本** 下拉框：`v4.0.0`（默认，带屏幕）/ `v3.0.0`（归档 iframe `pc-tool/archive/v3.0.0/config-tool.html`）/ `v2.0-usb`（归档 iframe）；地址栏 `?ui=...` 切换，切回 v4 去掉参数。
+  - 演示模式（`?demo=1`）升级为 v4：模拟屏幕状态、`DISP?`、`PC`/`WEA` 写入与读取、`ANIMCLEAR`、`DISP:PAGE` 事件，以及 v4 的 `INFO?`（`protocol:3`、`display`、新 `caps`）与 `STATUS?`。
+
+### 变更
+
+- **编译环境要求**：v4 固件必须安装 LovyanGFX 库；N16R8 / N8R8 等 8MB Octal PSRAM 模组在 Arduino IDE 选择 `PSRAM = OPI PSRAM`（命令行 FQBN 选项 `PSRAM=opi`）。README / docs 已补充“2.1 安装 LovyanGFX 图形库”。
+- `CONFIG_VERSION` 保持 5，NVS 存储格式不变，仅追加显示相关键；v2/v3 升级到 v4 自动迁入已有配置。
+- 固件体积增大（编译约 502KB Flash / 67KB 全局变量，含 LovyanGFX 与屏幕绘制代码）。
+- `HELP?` 文本新增屏幕与电脑端命令说明。
+- 配置工具版本号 `TOOL_VERSION = 4.0.0`；旧界面版本提示文案改为引用当前最新界面 ID。
+
+### 已知限制
+
+- 自定义动画目前只能由电脑经 USB 推流（需运行 `pc-agent.py --gif ...`）；自定义帧不写入 Flash，断电或重启后回到内置动画。**Phase 2（规划中）**：利用 LittleFS 分区在设备本地存储自定义动画，并通过配置工具网页上传后离线循环播放。
+- 电脑状态 / 天气页面在不运行 `pc-agent.py` 时显示等待数据提示；固件本身保持完全离线，不连 WiFi。
+- Windows 上 psutil 通常拿不到 CPU 温度（屏幕对应项显示 `--`）；GPU 数据仅支持带 `nvidia-smi` 的 NVIDIA 显卡；天气需要电脑联网访问 Open-Meteo。
+- 串口独占：`pc-agent.py` 与配置工具 / Arduino 串口监视器不能同时打开同一个 COM 口。
+- 亮度调到 0 时背光 PWM 占空比为 0，屏幕可能完全不可见（可将 `TFT_BL_PIN` 改为 `-1` 并把 BLK 直接接 3V3 固定最亮）。
+- 界面目前只有简体中文。

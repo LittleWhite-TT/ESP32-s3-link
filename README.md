@@ -4,15 +4,21 @@
 无需 WiFi、无需上位机，插上线就能用；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v4.0.0 新增可选 1.8 寸 ST7735S 彩色屏幕**（160×128 横屏）：
+显示设备状态、电脑状态、天气、内置动画与电脑推送的 GIF；电脑状态 / 天气 / GIF 由 `pc-tool/pc-agent.py` 经同一根 USB 串口推送，**固件本身仍然完全离线**。
+
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
 [![USB](https://img.shields.io/badge/USB-HID%20%2B%20CDC-success)]()
+[![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v3.0.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v4.0.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v3.0.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v4.0.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**。
+>
+> v4 固件需要先安装 **LovyanGFX** 库，并在 Arduino IDE 里选择 **PSRAM = OPI PSRAM**（N16R8 / N8R8 模组），详见下方“环境准备”和“烧录固件”。
 
 > 这是“增高架按键项目”的 USB 免 WiFi 版本：
 > 保留原来的 3 模式、10 键、旋转编码器、蜂鸣器、双击/长按和自定义宏，
@@ -25,8 +31,8 @@
 >
 > 只想看看界面？打开 **`?demo=1`**（[演示模式](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html?demo=1)），不会连接设备。
 >
-> 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的 `v2.0-usb` 界面；
-> 用 v3.0.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的 `v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
+> 用 v4.0.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -38,6 +44,7 @@
 - [第一次使用：环境准备](#第一次使用环境准备)
   - [1. 安装 Arduino IDE](#1-安装-arduino-ide)
   - [2. 安装 ESP32 开发板包](#2-安装-esp32-开发板包)
+  - [2.1 安装 LovyanGFX 图形库（v4 必需）](#21-安装-lovyangfx-图形库v4-必需)
   - [3. 安装 USB 转串口驱动](#3-安装-usb-转串口驱动)
   - [4. 选择开发板和端口](#4-选择开发板和端口)
   - [5. 首次上传](#5-首次上传)
@@ -46,11 +53,13 @@
   - [1. 准备硬件](#1-准备硬件)
   - [2. 烧录固件（关键）](#2-烧录固件关键)
   - [3. 连接配置工具](#3-连接配置工具)
+  - [4. 运行电脑端伴侣 pc-agent.py（屏幕数据推送，可选）](#4-运行电脑端伴侣-pc-agentpy屏幕数据推送可选)
 - [硬件接线](#硬件接线)
 - [配置工具](#配置工具)
 - [串口协议](#串口协议)
 - [常见问题](#常见问题)
 - [文档](#文档)
+- [开发说明](#开发说明)
 - [许可证](#许可证)
 
 ---
@@ -72,8 +81,13 @@
 - **预设模板**：办公 / 媒体 / 游戏三套布局一键应用，也可导出 JSON 分享给别人。
 - **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
-- **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空。
-- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备。
+- **1.8 寸彩色屏幕（v4.0.0）**：ST7735S 160×128 横屏，4 页切换——设备状态 / 电脑状态 / 天气 / 动画；
+  开机显示带版本号与自检进度条的启动画面；未收到自定义帧时动画页播放内置动画。
+- **编码器长按切页**：短按执行原配置动作，长按约 0.65 秒切到下一页；8 秒自动轮播可选；亮度 0–100 可调，设置写入 NVS。
+- **电脑端伴侣 `pc-agent.py`（v4.0.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、Open-Meteo 天气、
+  以及缩放居中后的 GIF 帧（1–15 fps），不需要 WiFi；不运行它时固件仍作为离线的宏键盘 / 手柄工作。
+- **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空；屏幕页 / 亮度 / 轮播开关也保存在 NVS。
+- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v4 新增“屏幕显示”卡片。
 - **开源**：MIT 许可证，欢迎修改和二次开发。
 
 ---
@@ -104,6 +118,7 @@ ESP32-s3-link/
 │       └── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
 │   ├── config-tool.html            # 电脑端配置工具（Chrome / Edge）
+│   ├── pc-agent.py                 # v4 电脑端伴侣：推电脑状态 / 天气 / GIF（Python 3）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html
 │       └── v3.0.0/config-tool.html
@@ -161,6 +176,16 @@ ESP32-s3-link/
 > 如果 Board 菜单里没有 ESP32S3：检查 URL 是否填对、安装是否完成，
 > 必要时重启 Arduino IDE。
 
+### 2.1 安装 LovyanGFX 图形库（v4 必需）
+
+v4.0.0 的 ST7735S 屏幕驱动基于 **LovyanGFX**（本项目在 **v1.2.28** 上构建）；不安装会报 `LovyanGFX.hpp: No such file or directory`。
+
+- **Arduino IDE 2.x（推荐）**：左侧 **库管理器（Library Manager）** 搜索 `LovyanGFX`，安装 **LovyanGFX by lovyan03**。
+- **手动安装**：从 <https://github.com/lovyan03/LovyanGFX> 下载 ZIP，
+  Arduino IDE → **Sketch → Include Library → Add .ZIP Library…** 选择该 ZIP。
+- 如果之前装过别的 ST7735 库（Adafruit_ST7735 等），本固件不需要它们，但也不会冲突。
+- 装好后可以在 `文件 → 示例 → LovyanGFX` 里看到示例；重新打开 `ESP32-S3-MacroPad.ino` 再编译。
+
 ### 3. 安装 USB 转串口驱动
 
 这一步最容易被忽略。不同板子需要的驱动不同，**直接点下面的链接下载**：
@@ -216,6 +241,7 @@ ESP32-s3-link/
 
 - [ ] 已安装 Arduino IDE 2.x
 - [ ] 已安装 **ESP32 by Espressif Systems**（3.3.x）
+- [ ] 已安装 **LovyanGFX** 库（v1.2.28 或兼容版本）
 - [ ] CH340 / CP2102 板已安装对应驱动
 - [ ] 使用的是 **USB 数据线**，不是纯充电线
 - [ ] 设备管理器能看到 `COMx`
@@ -223,6 +249,7 @@ ESP32-s3-link/
 - [ ] Port 选的是设备的 `COMx`
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
+- [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 Disabled）
 - [ ] 上传成功
 - [ ] 串口监视器发 `PING` 能返回 `PONG`
 
@@ -241,6 +268,7 @@ ESP32-s3-link/
 - 1 个带按键的旋转编码器（EC11 或 KY-040）
 - 2 个 LED + 220–330Ω 电阻
 - 1 个 3.3V 无源蜂鸣器
+- 1.8 寸 **ST7735S 128×160 SPI TFT 模块（8 脚：GND/VCC/SCL/SDA/RES/DC/CS/BLK）** + 8 根杜邦线（v4.0.0；不接屏幕也能烧录使用，只是屏幕不显示）
 - 一根 **USB 数据线**（不是纯充电线）
 
 完整 BOM 和接线图见 **[docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**。
@@ -255,13 +283,14 @@ ESP32-s3-link/
 firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ```
 
-安装 **ESP32 by Espressif Systems** 开发板包（本工程使用 3.3.x 构建），
+安装 **ESP32 by Espressif Systems** 开发板包（本工程使用 3.3.x 构建）和 **LovyanGFX** 库，
 然后选择开发板 **ESP32S3 Dev Module**，并务必设置：
 
 | 选项 | 必须选择 |
 | --- | --- |
 | **USB Mode** | **USB-OTG (TinyUSB)** |
 | **USB CDC On Boot** | **Enabled** |
+| **PSRAM** | **OPI PSRAM**（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 Disabled） |
 
 > **这是最容易踩的坑。**
 >
@@ -271,6 +300,15 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 >
 > 只有同时满足 `USB Mode = USB-OTG (TinyUSB)` 和
 > `USB CDC On Boot = Enabled`，同一个 USB 口才会同时出现 HID 和 `COMx`。
+>
+> **PSRAM 选项**：v4 的屏幕离屏画布（160×128 RGB565，约 40KB）优先分配到 PSRAM；
+> N16R8 / N8R8（8MB Octal PSRAM）请选 **OPI PSRAM**（对应的命令行 FQBN 选项是 `PSRAM=opi`），
+> 选错通常表现为不断重启或屏幕不亮。没有 PSRAM 的模组保持 `Disabled` 也能运行
+> （自动回退内部 RAM 或直接绘制到屏幕）。
+>
+> 从命令行编译等价于：
+> `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi" ...`
+> （需要已安装 LovyanGFX 库）。
 
 上传前关闭配置工具页面、Arduino 串口监视器等占用串口的程序。
 如果上传时找不到端口：按住 **BOOT** → 点一下 **RESET** → 松开 **BOOT**，再上传。
@@ -287,8 +325,55 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
    也可以本地打开 `pc-tool/config-tool.html`。
 3. 点击右上角 **“连接设备”**，选择带 USB 标识的 `COMx`（不要选 `COM1`）。
 4. 连接成功后即可改键、配置宏、备份/恢复、恢复出厂。
-5. 如果烧录的是旧固件（如 `v2.0-usb`），在标题下方 **“界面版本”** 切到 `v2.0-usb` 即可使用对应版本的界面；
-   用 `v3.0.0` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到 v2.0-usb 界面”按钮。
+5. 如果烧录的是旧固件（如 `v3.0.0` 或 `v2.0-usb`），在标题下方 **“界面版本”** 切到对应版本即可使用旧界面；
+   用 `v4.0.0` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到对应界面”按钮。
+6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面、背光亮度（0–100）与 8 秒自动轮播，
+   并显示屏幕是否初始化成功、是否已收到电脑状态 / 天气 / 自定义动画。连接旧固件（v3 及更早）时该卡片自动隐藏。
+
+> 在线版和本地版是同一个文件。如果浏览器提示不支持 Web Serial，
+> 换 Chrome / Edge，或本地打开；也可以在 `pc-tool` 目录执行
+> `python -m http.server 8000`，访问
+> `http://localhost:8000/config-tool.html`。
+
+### 4. 运行电脑端伴侣 `pc-agent.py`（屏幕数据推送，可选）
+
+屏幕的 **电脑状态 / 天气 / GIF 动画** 由电脑上的 Python 脚本经 USB 串口推送；不运行它时，
+屏幕仍会显示“设备状态”页和内置动画，固件本身不联网。
+
+**依赖（Python 3.9+）：**
+
+```bash
+pip install pyserial psutil           # 必需
+pip install Pillow                    # 只有推 GIF/图片（--gif）需要
+```
+
+**常用命令：**
+
+```bash
+# 自动探测 ESP32 串口（优先原生 USB），只推电脑状态
+python pc-tool/pc-agent.py
+
+# 指定串口，并追加天气（城市名建议英文/拼音，走 Open-Meteo 免费接口，无需 API Key）
+python pc-tool/pc-agent.py --port COM5 --city Beijing
+
+# 用经纬度 + 屏幕顶栏地点名
+python pc-tool/pc-agent.py --port COM5 --lat 39.90 --lon 116.40 --city-label Beijing
+
+# 推电脑状态 + 循环播放 GIF / 图片（160x128、1–15 fps，默认 10）
+python pc-tool/pc-agent.py --port COM5 --gif cat.gif --fps 12
+
+# 推一轮状态/天气并完整推一遍 GIF 后退出
+python pc-tool/pc-agent.py --port COM5 --gif cat.gif --once
+
+# 列出本机 USB 串口后退出
+python pc-tool/pc-agent.py --list-ports
+```
+
+- 也可以不填 `--port`，改用环境变量 `MACROPAD_PORT=COM5`。自动探测顺序：ESP32 原生 USB（VID `303A`）→ CH340 / CP210x → FTDI → 其他 USB 串口；会自动跳过 `COM1` 与蓝牙串口。
+- **串口是独占的**：运行 `pc-agent.py` 时请关闭配置工具网页和 Arduino 串口监视器；反之亦然。
+- 设备固件必须是 **v4.0.0+**（`INFO?` 含 `protocol>=3` 与 `display` 能力位）；旧固件会明确提示需要升级并退出。
+- `--once` 适合脚本/开机自启；常驻运行时若 USB 断开，脚本会自动重连；`Ctrl+C` 会先发结束帧并让屏幕停留在最后一帧。
+- 完整参数见 `python pc-tool/pc-agent.py --help` 和 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 5 节。
 
 > 在线版和本地版是同一个文件。如果浏览器提示不支持 Web Serial，
 > 换 Chrome / Edge，或本地打开；也可以在 `pc-tool` 目录执行
@@ -311,12 +396,25 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | 编码器 B / DT | **3** | 编码器 B 脚 |
 | 编码器公共端 | — | GND |
 | 编码器按键 | **14** | 按键一脚，另一脚 GND |
+| TFT VCC | 3V3 | 模块 `VCC` 接 **3.3V**（不要接 5V） |
+| TFT GND | GND | 模块 `GND` 接 GND |
+| TFT SCL / SCK | **39** | SPI 时钟（`TFT_SCLK_PIN`） |
+| TFT SDA / MOSI | **40** | SPI 数据（`TFT_MOSI_PIN`） |
+| TFT CS | **41** | 片选（`TFT_CS_PIN`） |
+| TFT DC / RS | **42** | 数据 / 命令（`TFT_DC_PIN`） |
+| TFT RES / RST | **47** | 复位（`TFT_RST_PIN`） |
+| TFT BLK / LED | **1** | 背光 PWM 调光（`TFT_BL_PIN`；直接接 3V3 时改为 `-1` 并取消该线） |
 
 所有按键、开关、编码器按键都使用 **内部上拉，按下为低电平**，
 不需要外接上拉电阻。
 
+TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜色反相、红蓝互换或边缘错位，
+改固件开头 `TFT_ROTATION` / `TFT_INVERT_COLOR` / `TFT_RGB_ORDER` / `TFT_OFFSET_X` / `TFT_OFFSET_Y` 后重新编译即可（默认 `TFT_ROTATION=1` 为横屏 160×128）。
+
 > **不要使用 GPIO19 / GPIO20**（原生 USB D− / D+），
-> **不要使用 GPIO26–GPIO32**（Flash / PSRAM）。
+> **不要使用 GPIO26–GPIO32**（Flash / PSRAM），
+> **N16R8 / N8R8 等 8MB Octal PSRAM 模组也不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用）。
+> 本工程 TFT 使用的 GPIO39–42、47、1 已避开上述引脚。
 > GPIO3 是 strapping 引脚，本工程用于编码器 B 相，上电瞬间不要按住编码器。
 >
 > 详细说明、接线图、BOM、装配顺序和故障速查：
@@ -332,10 +430,11 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 （Chrome / Edge）
 
 > **版本切换（同一链接）**：在线工具只有一个固定链接，标题下方的 **“界面版本”** 下拉框用于选择与已烧录固件对应的界面：
-> - `v3.0.0`：当前最新固件（3.x）的界面
-> - `v2.0-usb`：原始固件（2.x）的界面，页面会在下方 iframe 中载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html`
+> - `v4.0.0`：当前最新固件（4.x，带屏幕）的界面，默认
+> - `v3.0.0`：旧固件（3.x，无屏幕）的界面，iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html`
+> - `v2.0-usb`：原始固件（2.x）的界面，iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html`
 >
-> 切换后地址栏会出现 `?ui=v2.0-usb`，刷新或收藏都仍然有效；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
+> 切换后地址栏会出现 `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新或收藏都仍然有效；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
 
 > **系统兼容**：Windows 10/11、macOS、Linux 上用 **Chrome / Edge** 都可以配置；macOS 的 Safari 不支持 Web Serial。
 > 固件是标准 USB HID，macOS 免驱识别键盘 / 手柄 / 媒体键；macOS 下 **Win 修饰键就是 Command ⌘**、**Alt 就是 Option ⌥**，
@@ -348,7 +447,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | 自定义快捷键 | 新建最多 20 组“名称 + 组合键”，用可视化键盘或直接按真实组合键选择最后一个键，再分配给按键；动作列表显示为 `名称 (快捷键)` |
 | 高级触发 | 为每个按键配置双击、长按动作 |
 | 声音 | 开关蜂鸣器、测试提示音 |
-| 设备 / 备份 | 按键布局总览（可切换预览模式）、设备状态、导出/导入 JSON、预设模板、恢复出厂 |
+| 设备 / 备份 | 按键布局总览（可切换预览模式）、设备状态、**屏幕显示**（v4.0.0：页面 / 亮度 / 自动轮播 / 屏幕状态，旧固件自动隐藏）、导出/导入 JSON、预设模板、恢复出厂 |
 
 > **COM 口是独占的**：使用配置工具时，请关闭 Arduino 串口监视器、
 > Windows 辅助程序、串口调试助手以及其他配置工具标签页。
@@ -381,6 +480,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | `SETGMAP idx=..;btn=..` / `RESETGMAP` | 设置 / 重置手柄按键映射（`btn=-1` 表示不发送） |
 | `CUSTOMSAVE ...` / `CUSTOMDEL ...` | 新建 / 删除自定义快捷键 |
 | `ADVSAVE ...` | 保存双击/长按 |
+| `DISP?` | 读取屏幕状态（是否初始化、当前页/页名、自动轮播、亮度、画布/PSRAM、电脑/天气/动画是否收到、收帧数） |
+| `PC?` / `WEA?` | 读取最近一次电脑状态 / 天气数据 |
+| `DISP page=0..3|status|pc|weather|anim|next|prev;auto=0|1;bright=0..100` | 设置屏幕当前页、8 秒自动轮播、背光亮度（写入 NVS） |
+| `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态（由 `pc-agent.py` 发送） |
+| `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..` | 写入天气（由 `pc-agent.py` 发送） |
+| `ANIMSTREAM` / `ANIMCLEAR` | 进入二进制推帧模式 / 清除自定义动画帧并回到内置动画 |
 | `FACTORY` | 恢复出厂并重启（会清空配置） |
 
 返回约定：
@@ -388,13 +493,23 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 - 成功：`OK`
 - 失败：`ERR:原因`
 - 数据：`JSON:{...}`（单行）
-- 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`
+- 事件：`SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`、`DISP:PAGE=n`（v4.0.0 长按编码器切页时上报）
 
 > 从 **v3.0.0** 起，`INFO?` 会返回 `caps` 能力位
 > （`lock` / `mouse` / `action-map` / `neutral-advanced` / `gamepad-map` / `enc-extra`），
 > 配置工具据此决定显示哪些功能，新旧固件搭配不会互相报错。
+>
+> 从 **v4.0.0** 起，`INFO?` 的 `protocol` 为 `3`，新增 `display` 字段
+> （`{"driver":"ST7735S","width":160,"height":128,"pages":4}`），
+> `caps` 追加 `display` / `pc-stats` / `weather` / `anim-stream`。
+>
+> **二进制推帧协议**：发 `ANIMSTREAM` 收到 `OK` 后进入二进制模式，每帧为
+> `[0xA5 0x5A 0x01]` + `160×128×2 = 40960` 字节 RGB565 大端像素（逐行，无填充）；
+> 发 `[0xA5 0x5A 0x00]` 结束推流并回到文本协议（固件回 `OK`，屏幕保持最后一帧）。
+> 推流期间若超过 3 秒没有收到任何字节，固件退出推流模式并报 `ERR:anim timeout`。
+> 推流期间只接收二进制帧，文本命令需在发送结束标记并收到 `OK` 后再发。
 
-完整协议见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 7 节。
+完整协议见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 8 节。
 
 ---
 
@@ -415,26 +530,34 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | 页面还是旧功能 | 浏览器缓存 | `Ctrl + F5` |
 | 某个按键乱跳 / 一直触发 | 按键接错或 GND 不良 | 万用表检查通断，确认接 GPIO 与 GND |
 | 编码器方向相反 | A/B 接反 | 对调 GPIO2 / GPIO3 两根线 |
+| 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库 | 按“环境准备 2.1”在库管理器安装 **LovyanGFX by lovyan03** |
+| 屏幕不亮 / 白屏 / 花屏 / 一直重启 | TFT 接线、供电或 PSRAM 选项不对 | 确认 VCC 接 **3.3V**、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1；`PSRAM = OPI PSRAM` |
+| 屏幕颜色反相 / 红蓝互换 / 画面颠倒或偏移 | 不同批次 ST7735S 模块的初始化差异 | 改固件开头 `TFT_INVERT_COLOR` / `TFT_RGB_ORDER` / `TFT_ROTATION` / `TFT_OFFSET_X` / `TFT_OFFSET_Y`，重新烧录 |
+| 电脑状态 / 天气 / 动画页不更新 | 没运行 `pc-agent.py`，或串口被其他程序占用 | 关闭配置工具/串口监视器后运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`） |
+| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0 固件；`INFO?` 需包含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口 |
 
-更多排障见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 9 节和
-**[docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)** 第 12 节。
+更多排障见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 10 节和
+**[docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)** 第 13 节。
 
 ---
 
 ## 文档
 
 - **在线配置工具**：<https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
-- **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：Arduino IDE 环境准备、烧录、连接、配置、串口协议、完整 FAQ。
-- **[硬件接线 docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**：引脚表、按键/模式开关/编码器/LED/蜂鸣器接法、BOM、装配顺序、GPIO 注意事项。
+- **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：Arduino IDE 环境准备、烧录、连接、配置、屏幕与 `pc-agent.py`、串口协议、完整 FAQ。
+- **[硬件接线 docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**：引脚表、按键/模式开关/编码器/LED/蜂鸣器/TFT 屏幕接法、BOM、装配顺序、GPIO 注意事项。
+- **[更新日志 CHANGELOG.md](CHANGELOG.md)** 与 **[版本策略 docs/VERSIONS.md](docs/VERSIONS.md)**：每个大版本的变化、归档位置与回滚方法。
 
 ---
 
 ## 开发说明
 
-- 固件基于 Arduino-ESP32 3.x，使用 `Preferences`（NVS）保存配置。
-- HID 使用 TinyUSB：`USBHIDKeyboard`、`USBHIDConsumerControl`、`USBHIDGamepad`。
-- 配置协议与旧 WiFi 版保持一致，仅把传输层从 HTTP 换成 USB 串口。
-- 修改引脚后，请同步更新 `docs/wiring.zh-CN.md` 和本文的引脚表。
+- 固件基于 Arduino-ESP32 3.x，使用 `Preferences`（NVS）保存配置；显示页 / 亮度 / 自动轮播也保存在同一 `"macropad"` 命名空间的 `dispPage` / `dispBright` / `dispAuto` 键里。
+- HID 使用 TinyUSB：`USBHIDKeyboard`、`USBHIDConsumerControl`、`USBHIDGamepad`，鼠标滚轮使用同库的 `USBHIDMouse`。
+- 配置协议与旧 WiFi 版保持一致，仅把传输层从 HTTP 换成 USB 串口；v4.0.0 起 `INFO?` 返回 `protocol: 3` 与 `caps` 能力位。
+- 屏幕驱动使用 **LovyanGFX**（`Panel_ST7735S` + `Bus_SPI` + `Light_PWM`，横屏 160×128），离屏画布 160×128 RGB565 优先放在 PSRAM；`pc-agent.py` 只通过现有 USB 串口发送文本命令与二进制 GIF 帧，固件不联网。
+- 修改引脚后请同步更新 `docs/wiring.zh-CN.md` 和本文的引脚表；TFT 引脚集中在固件开头 `TFT_*_PIN` 宏，屏幕微调宏为 `TFT_ROTATION` / `TFT_INVERT_COLOR` / `TFT_RGB_ORDER` / `TFT_OFFSET_X` / `TFT_OFFSET_Y`。
 
 欢迎提交 Issue 或 PR：
 <https://github.com/LittleWhite-TT/ESP32-s3-link>
