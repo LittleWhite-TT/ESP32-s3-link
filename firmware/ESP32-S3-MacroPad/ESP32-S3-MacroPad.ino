@@ -1,17 +1,15 @@
 /*
  * ESP32-S3 MacroPad / 3-Mode HID Controller
- * USB 配置版（无 WiFi）
+ * USB 配置 + WiFi 在线数据 + 中文屏幕菜单版
  *
  * 模式：
  *   1. MACRO    - 预定义键盘/媒体宏 + 旋转编码器
  *   2. GAMEPAD  - USB HID 有线手柄
  *   3. NEUTRAL  - 可配置键盘映射
  *
- * 与旧版的区别：
- *   - 完全移除 WiFi / WiFiManager / WebServer / mDNS / DNS 服务器
- *   - 开机不再连 WiFi，启动快、功耗低、不占用无线资源
- *   - 所有设置改为通过 USB 串口（就是插着的那根 USB 线）完成
- *   - PC 端用 Chrome/Edge 打开“pc-tool/config-tool.html”即可，无需装软件
+ * 所有按键 / 映射 / 开机动画开关等设置都通过 USB 串口（插着的那根 USB 线）完成：
+ * PC 端用 Chrome/Edge 打开“pc-tool/config-tool.html”即可，无需装软件。
+ * WiFi 账号密码也由配置工具经 USB 写入 NVS，之后每次上电自动重连，不需要重新配置。
  *
  * 串口协议：每行一条命令，详见 docs/usage.zh-CN.md
  *
@@ -29,9 +27,23 @@
  *   - 编码器中间按键：短按执行原配置动作，长按 650ms 切换屏幕页面
  *   - 动画页：未收到自定义帧时播放内置动画；收到后全屏显示电脑推送的 GIF 帧，可 ANIMCLEAR 清除
  *   - 开机动画期间屏幕显示启动画面（版本号与自检进度条）
+ *
+ * v5.0.0 变更要点：
+ *   - 设备端 WiFi：配置工具经 USB 写入 SSID / 密码并保存到 NVS，上电自动重连，断线自动重试
+ *   - 在线数据：Open-Meteo 天气（温度 / 湿度 / 风速 / 最高最低 / WMO 中文描述）+ 空气质量 AQI / PM2.5 + NTP 时间
+ *   - 中文界面：使用 LovyanGFX 内置 efontCN 12px 中文字库，所有页面 / 菜单 / 启动画面改为中文
+ *   - 新增第 5 页“网络信息”：WiFi 状态 / SSID / IP / 信号 / NTP 时间 / 天气来源
+ *   - 屏幕系统菜单：长按编码器按键进入，旋转选择 / 调值，短按确认，长按返回 / 取消；
+ *     可切换显示页面、自动轮播、背光亮度、WiFi、在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯，
+ *     以及清除自定义动画、恢复出厂设置；菜单打开时暂停自动轮播，不产生 HID 输出
+ *   - 开机动画加长到约 5 秒，两颗 LED、蜂鸣器旋律与屏幕进度条同步；可在系统菜单关闭
+ *   - 串口协议升级到 protocol 4：新增 WIFI? / WIFI / WIFI scan / WIFI connect / WIFI reset / WIFI refresh
  */
 
 #include <Preferences.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <time.h>
 #include "USB.h"
 #include "USBHIDKeyboard.h"
 #include "USBHIDConsumerControl.h"
@@ -42,9 +54,9 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "4.0.0"
+#define FW_VERSION "5.0.0"
 #define FW_BUILD   "2026-12-19"
-#define FW_PROTOCOL 3
+#define FW_PROTOCOL 4
 
 // ================= 引脚定义 =================
 const int MODE_MACRO_PIN   = 8;
@@ -298,13 +310,14 @@ bool configDirty = false;
 // 必须先让编译器知道 CoreState，否则 coreStateDefaults/coreStateApply 的原型会报错。
 struct CoreState;
 
-// ================= v4.0 屏幕显示状态 =================
+// ================= v4.0 屏幕显示状态（v5.0 新增网络页） =================
 enum DisplayPage : uint8_t {
   DPAGE_STATUS  = 0,   // 设备状态：模式 / 10 键 / 编码器 / 运行时间
   DPAGE_PC      = 1,   // 电脑状态：CPU / 内存 / GPU / 温度 / 网络
-  DPAGE_WEATHER = 2,   // 天气：温度 / 描述 / 湿度 / 最高最低
+  DPAGE_WEATHER = 2,   // 天气：温度 / 中文描述 / 湿度 / 风速 / 最高最低 / 空气质量
   DPAGE_ANIM    = 3,   // 动画：电脑推流 GIF；没有自定义帧时播放内置动画
-  DPAGE_COUNT   = 4
+  DPAGE_NET     = 4,   // 网络信息：WiFi 状态 / SSID / IP / 信号 / NTP 时间 / 天气来源
+  DPAGE_COUNT   = 5
 };
 
 struct PcStats {
@@ -323,16 +336,20 @@ PcStats pcStats = {false, -1, -1, -1, -999, -999, 0, 0, 0, 0};
 
 struct WeatherInfo {
   bool valid;
-  char city[24];
-  char desc[24];
+  char city[24];       // 显示用城市名（UTF-8）
+  char desc[32];       // 中文天气描述（UTF-8，最长约 10 个汉字）
   int16_t temp;
   int16_t tmin;
   int16_t tmax;
   int8_t humidity;     // 0..100，-1 = 未知
+  int16_t wind;        // km/h，-1 = 未知
+  int16_t aqi;         // 欧洲 AQI，-1 = 未知
+  int16_t pm25;        // PM2.5 µg/m³，-1 = 未知
   uint16_t code;       // WMO 天气代码
+  char source[6];      // "wifi"（设备在线获取）/ "pc"（pc-agent.py 推送）
   uint32_t lastUpdate; // millis()
 };
-WeatherInfo weatherInfo = {false, "", "", 0, 0, 0, -1, 0, 0};
+WeatherInfo weatherInfo = {false, "", "", 0, 0, 0, -1, -1, -1, -1, 0, "", 0};
 
 struct DisplayState {
   DisplayPage page;
@@ -349,6 +366,70 @@ DisplayState disp = {DPAGE_STATUS, false, 80, true, false, false, 0, 0};
 // 有离屏画布时画到 canvas 再一次性推屏，避免闪烁；分配失败则直接画到 tft
 lgfx::LovyanGFX* ui = &tft;
 
+// ================= v5.0 网络 / 系统设置（NVS: macropad 命名空间） =================
+// 以下键由 USB 配置工具（WIFI 命令）或屏幕系统菜单写入，上电自动恢复：
+//   wifiOn / wifiSsid / wifiPass / wxOn / wxCity / wxLat / wxLon / wxInterval / tz / ledOn / bootAnim
+bool     wifiOn          = true;      // WiFi 总开关
+String   wifiSsid        = "";        // 已保存的 SSID（空 = 尚未配置）
+String   wifiPass        = "";        // 已保存的密码（不会通过串口回传）
+bool     wxOn            = true;      // 在线天气开关（WiFi 连接后自动获取）
+String   wxCity          = "";        // 城市名（显示用；未填经纬度时用于地理编码）
+String   wxLat           = "";        // 纬度（可选，填了就不再地理编码）
+String   wxLon           = "";        // 经度（可选）
+int      wxInterval      = 15;        // 天气刷新间隔（分钟，5..120）
+String   tzRule          = "CST-8";   // POSIX TZ 规则，默认 UTC+8
+bool     ledEnabled      = true;      // 两颗模式 LED 指示灯
+bool     bootAnimEnabled = true;      // 开机动画（LED + 蜂鸣器 + 进度条）
+
+enum WifiState : uint8_t { WS_OFF = 0, WS_CONNECTING, WS_CONNECTED, WS_FAILED };
+WifiState wifiState = WS_OFF;
+bool     wifiEverConnected = false; // 本次上电是否成功连上过（用于区分“未配置”与“连接中”）
+uint32_t wifiStateSince    = 0;     // 进入当前状态的时间
+uint32_t wifiRetryAt       = 0;     // 下次尝试连接的时间
+uint32_t wifiAttemptAt     = 0;     // WiFi.begin() 时间（连接超时判定）
+uint32_t wifiConnects      = 0;     // 成功连接次数（诊断用）
+uint32_t wifiFailures      = 0;
+uint32_t wifiDisconnects   = 0;
+bool     wifiReconnectReq  = false; // 配置变更后下一次 wifiTick 立即重连
+
+// 在线天气（Open-Meteo，设备端直接请求，无需 API Key）
+uint32_t wxNextDueAt       = 0;     // 下次自动刷新时间
+bool     wxForceRefresh    = false; // 手动刷新请求（菜单“立即刷新天气”/ WIFI refresh）
+uint32_t wxLastAttemptAt   = 0;     // 上次请求时间
+uint32_t wxLastOkAt        = 0;     // 上次成功时间
+uint32_t wxFetchCount      = 0;
+uint32_t wxFailCount       = 0;
+int      wxLastHttpCode    = 0;
+char     wxLastError[32]   = "";
+bool     wxGeoResolved     = false;
+float    wxResolvedLat     = 0.0f;
+float    wxResolvedLon     = 0.0f;
+
+// 屏幕系统菜单状态机：常态 / 主菜单 / 子页面选择 / 数值编辑 / 确认框
+enum UiMode : uint8_t { UI_NORMAL = 0, UI_MENU, UI_PAGE_SELECT, UI_EDIT, UI_CONFIRM };
+UiMode   uiMode = UI_NORMAL;
+int8_t   menuIndex = 0;        // 主菜单当前选中项
+int8_t   menuTop = 0;          // 主菜单列表顶部项（滚动窗口）
+int8_t   menuPageIdx = 0;      // 子页面选择游标（0..4）
+int8_t   menuPageReturn = 0;   // 从子页面返回时恢复的主菜单游标
+int8_t   confirmIdx = 1;       // 恢复出厂确认框：0=确认 1=取消（默认取消）
+int8_t   editOldValue = 0;     // 进入编辑前的值（长按取消时恢复）
+char     menuToast[32] = "";   // 菜单底部临时提示
+uint32_t menuToastUntil = 0;
+bool     menuNeedsRedraw = true;
+
+void menuOpen();
+void menuRotate(int dir);
+void menuShortPress();
+void menuLongPress();
+void wifiSetState(WifiState st, uint32_t now);
+void weatherRequestRefresh();
+void weatherTick(uint32_t now);
+void wifiTick(uint32_t now);
+void applyModeLeds();
+void loadSystemSettings();
+void saveNetSettings();
+
 // 二进制动画推帧协议：文本命令 ANIMSTREAM 收到 OK 后进入二进制模式，电脑发送
 //   [0xA5][0x5A][0x01][160*128*2 字节 RGB565 大端像素，逐行]   一帧
 //   [0xA5][0x5A][0x00]                                         结束并回到文本协议
@@ -360,7 +441,7 @@ const size_t   ANIM_FRAME_BYTES = (size_t)TFT_WIDTH * TFT_HEIGHT * 2;   // 40960
 const uint32_t ANIM_STREAM_TIMEOUT_MS = 3000;   // 超过 3 秒没有新字节就退出推流模式
 const uint32_t DISPLAY_AUTO_ROTATE_MS = 8000;   // 自动轮播间隔
 const uint8_t  DISPLAY_ANIM_FPS = 15;           // 内置动画帧率
-const uint32_t ENC_SW_LONG_PRESS_MS = 650;      // 编码器按键长按切页阈值
+const uint32_t ENC_SW_LONG_PRESS_MS = 650;      // 编码器按键长按阈值：常态打开系统菜单，菜单内返回/取消
 
 enum AnimParseState : uint8_t {
   ANIM_WAIT_SYNC0 = 0,
@@ -378,7 +459,7 @@ uint32_t animLastByteAt = 0;
 uint32_t animFramesReceived = 0;
 uint32_t animFramesDropped = 0;
 
-// 编码器中间按键：短按松开时执行配置动作，长按切换屏幕页面
+// 编码器中间按键：短按执行配置动作 / 确认；长按进入屏幕系统菜单 / 菜单内返回取消
 bool encSwHeld = false;
 bool encSwLongFired = false;
 uint32_t encSwPressAt = 0;
@@ -1169,7 +1250,8 @@ void executeEncAction(int action, int direction) {
 
 void processEncoderRotation(uint32_t now) {
   const int mIdx = modeIndex(currentMode);
-  if (mIdx < 0) {
+  const bool menuNav = (uiMode != UI_NORMAL);
+  if (mIdx < 0 && !menuNav) {
     noInterrupts();
     encTransitionAccum = 0;
     interrupts();
@@ -1189,6 +1271,13 @@ void processEncoderRotation(uint32_t now) {
   interrupts();
 
   if (!detents) return;
+
+  // 屏幕系统菜单打开时：旋转只用于菜单选择 / 调值，不产生任何 HID 输出。
+  // 菜单里按“每格一步”处理，不做加速倍率，方便精确选择。
+  if (menuNav) {
+    menuRotate(detents > 0 ? 1 : -1);
+    return;
+  }
 
   static uint32_t lastDetentAt = 0;
   uint32_t interval = lastDetentAt ? now - lastDetentAt : 999;
@@ -1280,19 +1369,8 @@ void updateMode(bool force) {
     btnStates[i].dispatchedGeneration = 0;
   }
 
-  if (currentMode == MODE_MACRO) {
-    digitalWrite(LED_MACRO, HIGH);
-    digitalWrite(LED_GAMEPAD, LOW);
-  } else if (currentMode == MODE_GAMEPAD) {
-    digitalWrite(LED_MACRO, LOW);
-    digitalWrite(LED_GAMEPAD, HIGH);
-  } else if (currentMode == MODE_NEUTRAL || currentMode == MODE_ERROR) {
-    digitalWrite(LED_MACRO, HIGH);
-    digitalWrite(LED_GAMEPAD, HIGH);
-  } else {
-    digitalWrite(LED_MACRO, LOW);
-    digitalWrite(LED_GAMEPAD, LOW);
-  }
+  // LED 指示灯：受菜单“LED 指示灯”开关（ledEnabled）控制
+  applyModeLeds();
 
   if (oldMode != newMode && modeIndex(currentMode) >= 0) announceMode(currentMode);
 }
@@ -1575,11 +1653,11 @@ void cmdInfo() {
   j += String(BUILTIN_ACTION_COUNT);
   j += ",\"customMax\":";
   j += String(CUSTOM_MACRO_MAX);
-  j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":false";
+  j += ",\"buttons\":10,\"transport\":\"usb-serial\",\"wifi\":true";
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
-  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":4}";
+  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":5}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\"]";
   j += ",\"encActions\":10}";
   txJson(j);
 }
@@ -1854,7 +1932,12 @@ void cmdSetLock(const String& args) {
   cmdLock();
 }
 
-void cmdFactory() {  prefs.clear();
+void cmdFactory() {
+  prefs.clear();
+  if (wifiState != WS_OFF) {
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+  }
 
   for (int i = 0; i < 10; i++) {
     btnAction[i] = i % BUILTIN_ACTION_COUNT;
@@ -1874,6 +1957,20 @@ void cmdFactory() {  prefs.clear();
     customMacros[i] = {0, 0, false, ""};
   }
   keySoundEnabled = true;
+
+  // v5.0 系统 / 网络设置恢复默认（NVS 已清空，下次启动自动用默认值）
+  wifiOn = true;
+  wifiSsid = "";
+  wifiPass = "";
+  wxOn = true;
+  wxCity = "";
+  wxLat = "";
+  wxLon = "";
+  wxInterval = 15;
+  tzRule = "CST-8";
+  ledEnabled = true;
+  bootAnimEnabled = true;
+  uiMode = UI_NORMAL;
 
   saveCoreConfigNVS();
   saveNeutralConfigNVS();
@@ -1919,8 +2016,9 @@ void handleCommand(const String& raw) {
   if (line == "DISP?") { cmdDispQuery(); return; }
   if (line == "PC?") { cmdPcQuery(); return; }
   if (line == "WEA?") { cmdWeatherQuery(); return; }
+  if (line == "WIFI?") { cmdWifiQuery(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? PC? WEA? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=.. | DISP page=0..3|status|pc|weather|anim|next|prev;auto=0|1;bright=0..100 | ANIMSTREAM | ANIMCLEAR");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..4|status|pc|weather|anim|net|next|prev;auto=0|1;bright=0..100 | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIMSTREAM | ANIMCLEAR");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -1957,6 +2055,13 @@ void handleCommand(const String& raw) {
   if (line.startsWith("DISP ")) { cmdDisp(line.substring(5)); return; }
   if (line == "ANIMSTREAM") { cmdAnimStream(); return; }
   if (line == "ANIMCLEAR") { cmdAnimClear(); return; }
+
+  // ---------- v5.0 WiFi / 在线天气 ----------
+  if (line == "WIFI scan") { cmdWifiScan(); return; }
+  if (line == "WIFI connect") { cmdWifiConnect(); return; }
+  if (line == "WIFI reset") { cmdWifiReset(); return; }
+  if (line == "WIFI refresh") { cmdWifiRefresh(); return; }
+  if (line.startsWith("WIFI ")) { cmdWifi(line.substring(5)); return; }
 
   txErr("unknown command");
 }
@@ -2159,8 +2264,6 @@ void scanButton(int idx, uint32_t now) {
 }
 
 void scanEncoderSwitch(int mIdx, uint32_t now) {
-  if (mIdx < 0 || mIdx >= 3) return;
-
   ButtonState& state = encSwState;
   const bool raw = (digitalRead(ENC_SW_PIN) == LOW);
 
@@ -2192,12 +2295,19 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
     if ((uint32_t)(now - state.candidateSince) >= RELEASE_REARM_MS) {
       state.armedForPress = true;
     }
-    // 松开：短按执行配置的动作；长按（已切过页面）不再执行动作
+    // 松开：短按在常态下执行配置的动作，在菜单里是“确认”；
+    // 长按已经在按住期间处理过，松开时不再执行动作。
     if (encSwHeld) {
       const bool shortPress = !encSwLongFired;
       encSwHeld = false;
       encSwLongFired = false;
-      if (shortPress) executeAction(encSwActionMode[mIdx]);
+      if (shortPress) {
+        if (uiMode != UI_NORMAL) {
+          menuShortPress();
+        } else if (mIdx >= 0 && mIdx < 3) {
+          executeAction(encSwActionMode[mIdx]);
+        }
+      }
     }
     return;
   }
@@ -2212,19 +2322,23 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
   encSwPressAt = now;
 }
 
-// 长按编码器中间按键：不松手超过 650ms 切到下一页。
-// 必须在物理按键仍为按下时才算长按，避免“640ms 松手但因为消抖延迟到 660ms 才处理”被误判。
+// 长按编码器中间按键（≥650ms，且物理按键仍按下）：
+//   常态 → 打开屏幕系统菜单（画面切换到菜单，自动轮播暂停，旋转不再产生 HID）
+//   菜单 → 返回 / 取消：主菜单退出、子页面返回上一级、编辑取消并恢复旧值、确认框取消
 void processEncoderSwitchLong(uint32_t now) {
   if (!encSwHeld || encSwLongFired) return;
   if ((uint32_t)(now - encSwPressAt) < ENC_SW_LONG_PRESS_MS) return;
   if (digitalRead(ENC_SW_PIN) != LOW) return;
 
   encSwLongFired = true;
-  cycleDisplayPage(1, true, true);
+  if (uiMode == UI_NORMAL) {
+    menuOpen();
+  } else {
+    menuLongPress();
+  }
   if (keySoundEnabled) tone(BUZZER_PIN, 1500, 40);   // 与短按提示音区分
 }
-
-// ================= v4.0 屏幕显示实现 =================
+// ================= v5.0 屏幕显示实现（LovyanGFX 内置 efontCN 12px 中文界面） =================
 constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
   return (uint16_t)(((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) | (uint16_t)(b >> 3));
 }
@@ -2243,58 +2357,178 @@ static const uint16_t C_CYAN    = rgb565(64, 210, 255);
 static const uint16_t C_PURPLE  = rgb565(180, 92, 255);
 static const uint16_t C_SKY     = rgb565(18, 92, 150);
 static const uint16_t C_NAVY    = rgb565(20, 60, 120);
+static const uint16_t C_TEAL    = rgb565(0, 118, 104);
 static const uint16_t C_SUN     = rgb565(255, 200, 60);
 static const uint16_t C_CLOUD   = rgb565(210, 222, 240);
 static const uint16_t C_CLOUD_D = rgb565(140, 158, 188);
 static const uint16_t C_RAIN    = rgb565(90, 170, 255);
+static const uint16_t C_MENUBAR = rgb565(72, 48, 140);
+static const uint16_t C_MENUSEL = rgb565(36, 72, 150);
+static const uint16_t C_DANGER  = rgb565(150, 40, 40);
 
-// 只保留可打印 ASCII（LovyanGFX 内置字体没有中文，非 ASCII 字节会显示成乱码方块）
-static void copyAscii(const char* src, char* dst, size_t dstSize) {
+// 菜单状态相关（编辑值 / 确认框游标）
+static int editValue = 80;        // UI_EDIT：正在调节的背光亮度（0..100）
+
+// ---------- 中文字体与 UTF-8 文本工具 ----------
+// LovyanGFX 内置 12px 中文点阵字库（efontCN，约 213KB Flash），覆盖常用简体 / 繁体 / 日文汉字。
+// 12px 字库：ASCII 半角约 6px 宽，中文 / 全角约 12px 宽（按 1 列 / 2 列估算排版）。
+static inline const lgfx::IFont* cnFont() { return &lgfx::fonts::efontCN_12; }
+
+// 返回 UTF-8 首字节对应的序列长度（非法首字节返回 0）
+static size_t utf8SeqLen(uint8_t c) {
+  if (c < 0x80) return 1;
+  if ((c & 0xE0) == 0xC0) return 2;
+  if ((c & 0xF0) == 0xE0) return 3;
+  if ((c & 0xF8) == 0xF0) return 4;
+  return 0;
+}
+
+// 解码一个 UTF-8 码点，返回占用字节数；非法字节返回 1 并把码点设为 '?'
+static size_t utf8Next(const char* s, uint32_t& cp) {
+  uint8_t c = (uint8_t)s[0];
+  if (c < 0x80) { cp = c; return 1; }
+  size_t n = utf8SeqLen(c);
+  if (n < 2) { cp = '?'; return 1; }
+  uint32_t v = c & (0xFF >> (n + 1));
+  for (size_t i = 1; i < n; i++) {
+    uint8_t cc = (uint8_t)s[i];
+    if ((cc & 0xC0) != 0x80) { cp = '?'; return 1; }
+    v = (v << 6) | (cc & 0x3F);
+  }
+  cp = v;
+  return n;
+}
+
+// 估算字符串占用列数（ASCII 半角 = 1 列，非 ASCII 全角 = 2 列）
+static int utf8Cols(const char* s) {
+  int cols = 0;
+  const char* p = s ? s : "";
+  while (*p) {
+    uint32_t cp = 0;
+    size_t n = utf8Next(p, cp);
+    cols += (cp < 0x80) ? 1 : 2;
+    p += n;
+  }
+  return cols;
+}
+
+// UTF-8 安全截断：保留合法 UTF-8 序列（不会从汉字中间切断），控制字符 / 非法字节替换为 '?'；
+// 按“列”限制宽度（半角 1 列 ≈ 6px，全角 2 列 ≈ 12px）。ellipsis=true 且被截断时末尾补 ".."。
+static void fitUtf8(char* dst, size_t dstSize, const char* src, int maxCols, bool ellipsis = false) {
   if (!dstSize) return;
+  dst[0] = '\0';
+  if (!src) return;
+  const int total = utf8Cols(src);
+  const bool cut = ellipsis && (total > maxCols);
+  const int limit = cut ? (maxCols > 2 ? maxCols - 2 : 0) : maxCols;
   size_t j = 0;
-  for (size_t i = 0; src && src[i] && j + 1 < dstSize; i++) {
-    unsigned char c = (unsigned char)src[i];
-    dst[j++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '?';
+  const char* p = src;
+  int cols = 0;
+  while (*p) {
+    uint32_t cp = 0;
+    size_t n = utf8Next(p, cp);
+    const int w = (cp < 0x80) ? 1 : 2;
+    if (cols + w > limit) break;
+    if (cp < 0x20 || cp == 0x7F) cp = '?';
+    if (cp < 0x80) {
+      if (j + 1 >= dstSize) break;
+      dst[j++] = (char)cp;
+    } else if (cp < 0x800) {
+      if (j + 2 >= dstSize) break;
+      dst[j++] = (char)(0xC0 | (cp >> 6));
+      dst[j++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      if (j + 3 >= dstSize) break;
+      dst[j++] = (char)(0xE0 | (cp >> 12));
+      dst[j++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      dst[j++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+      if (j + 4 >= dstSize) break;
+      dst[j++] = (char)(0xF0 | (cp >> 18));
+      dst[j++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+      dst[j++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      dst[j++] = (char)(0x80 | (cp & 0x3F));
+    }
+    cols += w;
+    p += n;
+  }
+  if (cut && maxCols >= 2 && j + 2 < dstSize) {
+    dst[j++] = '.';
+    dst[j++] = '.';
   }
   dst[j] = '\0';
 }
 
-// 截断到 maxChars 个字符以内，超出时末尾显示 ".."
-static void fitText(char* dst, size_t dstSize, const char* src, size_t maxChars) {
-  if (!dstSize) return;
-  size_t len = src ? strlen(src) : 0;
-  if (len <= maxChars) {
-    strlcpy(dst, src ? src : "", dstSize);
-    return;
-  }
-  size_t keep = maxChars > 2 ? maxChars - 2 : 0;
-  if (keep > dstSize - 1) keep = dstSize - 1;
-  if (maxChars >= 2 && keep + 2 < dstSize) {
-    memcpy(dst, src, keep);
-    dst[keep] = '\0';
-    strlcat(dst, "..", dstSize);
-  } else {
-    memcpy(dst, src, keep);
-    dst[keep] = '\0';
-  }
+static void copyUtf8(char* dst, size_t dstSize, const char* src) {
+  fitUtf8(dst, dstSize, src, 400, false);
 }
 
+// ---------- 通用绘制辅助 ----------
 static void uiPush() {
   if (disp.canvasReady) canvas.pushSprite(0, 0);
 }
 
+// 用 12px 中文字体绘制一行文字
+static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_BG,
+                   lgfx::textdatum_t datum = lgfx::textdatum_t::top_left) {
+  ui->setFont(cnFont());
+  ui->setTextDatum(datum);
+  ui->setTextColor(fg, bg);
+  ui->drawString(text, x, y);
+}
+
+// 普通页面顶栏：左标题（中文，自动截断），右页码 n/5
 static void drawHeader(const char* title, uint16_t barColor) {
   ui->fillRect(0, 0, TFT_WIDTH, 16, barColor);
-  ui->setFont(&lgfx::fonts::Font2);
+  char tbuf[48];
+  fitUtf8(tbuf, sizeof(tbuf), title, 19, true);
+  ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::middle_left);
   ui->setTextColor(C_TEXT, barColor);
-  ui->drawString(title, 5, 8);
+  ui->drawString(tbuf, 5, 8);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::middle_right);
   ui->setTextColor(rgb565(214, 224, 244), barColor);
-  char buf[8];
+  char buf[10];
   snprintf(buf, sizeof(buf), "%d/%d", (int)disp.page + 1, (int)DPAGE_COUNT);
   ui->drawString(buf, TFT_WIDTH - 4, 8);
+}
+
+// 系统菜单 / 子页面顶栏：左中文标题，右 ASCII 信息（如 "3/12"）
+static void drawMenuHeader(const char* title, const char* rightAscii, uint16_t barColor) {
+  ui->fillRect(0, 0, TFT_WIDTH, 16, barColor);
+  char tbuf[40];
+  fitUtf8(tbuf, sizeof(tbuf), title, 15, true);
+  ui->setFont(cnFont());
+  ui->setTextDatum(lgfx::textdatum_t::middle_left);
+  ui->setTextColor(C_TEXT, barColor);
+  ui->drawString(tbuf, 5, 8);
+  if (rightAscii && rightAscii[0]) {
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextDatum(lgfx::textdatum_t::middle_right);
+    ui->setTextColor(rgb565(214, 224, 244), barColor);
+    ui->drawString(rightAscii, TFT_WIDTH - 4, 8);
+  }
+}
+
+// 页面底部提示（左下角，12px 中文）
+static void drawHint(const char* text, uint16_t fg = C_HINT, uint16_t bg = C_BG) {
+  char b[48];
+  fitUtf8(b, sizeof(b), text, 24, false);
+  ui->setFont(cnFont());
+  ui->setTextDatum(lgfx::textdatum_t::bottom_left);
+  ui->setTextColor(fg, bg);
+  ui->drawString(b, 5, 127);
+}
+
+// 居中底部提示（菜单底部 / 确认框使用）
+static void drawHintCenter(const char* text, uint16_t fg = C_HINT, uint16_t bg = C_BG) {
+  char b[48];
+  fitUtf8(b, sizeof(b), text, 25, false);
+  ui->setFont(cnFont());
+  ui->setTextDatum(lgfx::textdatum_t::bottom_center);
+  ui->setTextColor(fg, bg);
+  ui->drawString(b, TFT_WIDTH / 2, 127);
 }
 
 static uint16_t levelColor(int pct) {
@@ -2322,48 +2556,119 @@ static void formatAge(uint32_t ageMs, char* out, size_t n) {
   else snprintf(out, n, "%lud", (unsigned long)(s / 86400UL));
 }
 
+// 本地时间格式化（NTP 未同步时返回 false）
+static bool formatLocalTime(const char* fmt, char* out, size_t n) {
+  time_t t = time(nullptr);
+  if (t < 1700000000) { if (n) out[0] = '\0'; return false; }
+  struct tm tmv;
+  localtime_r(&t, &tmv);
+  return strftime(out, n, fmt, &tmv) > 0;
+}
+
+static int clampInt(int v, int lo, int hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+
+// 编码器旋转动作中文简称
 static const char* encActionShortName(int action) {
   switch (action) {
-    case 0: return "VOLUME";
-    case 1: return "BRIGHT";
-    case 2: return "WHEEL";
-    case 3: return "ZOOM";
-    case 4: return "TAB";
-    case 5: return "WIN";
-    case 7: return "HSCROLL";
-    case 8: return "LSTICK";
-    case 9: return "HAT";
-    default: return "OFF";
+    case 0: return "音量";
+    case 1: return "亮度";
+    case 2: return "滚轮";
+    case 3: return "缩放";
+    case 4: return "翻页";
+    case 5: return "切换窗口";
+    case 7: return "横向滚动";
+    case 8: return "左摇杆";
+    case 9: return "十字键";
+    default: return "关闭";
   }
 }
 
+// 内置动作中文简称
 static const char* actionShortName(int action) {
-  if (action >= CUSTOM_ACTION_BASE) return "CUSTOM";
-  if (action < 0 || action >= BUILTIN_ACTION_COUNT) return "OFF";
+  if (action >= CUSTOM_ACTION_BASE) return "自定义";
+  if (action < 0 || action >= BUILTIN_ACTION_COUNT) return "关闭";
   static const char* names[18] = {
-    "COPY", "PASTE", "CUT", "SELALL", "VOL+", "VOL-", "MUTE", "PLAY",
-    "NEXT", "PREV", "DESKTOP", "ALT+TAB", "CTRL+TAB", "ALT+L", "ALT+R", "UNDO", "SAVE", "OFF"
+    "复制", "粘贴", "剪切", "全选", "音量+", "音量-", "静音", "播放",
+    "下一曲", "上一曲", "显示桌面", "切换窗口", "切换标签", "上一窗口", "下一窗口", "撤销", "保存", "关闭"
   };
   return names[action];
+}
+
+static const char* pageTitleCn(int page) {
+  switch (page) {
+    case DPAGE_STATUS:  return "设备状态";
+    case DPAGE_PC:      return "电脑状态";
+    case DPAGE_WEATHER: return "天气";
+    case DPAGE_ANIM:    return "动画";
+    case DPAGE_NET:     return "网络信息";
+    default:            return "设备状态";
+  }
+}
+
+static const char* modeTitleCn(Mode m) {
+  switch (m) {
+    case MODE_MACRO:   return "宏模式";
+    case MODE_GAMEPAD: return "手柄模式";
+    case MODE_NEUTRAL: return "键盘映射";
+    case MODE_ERROR:   return "模式错误";
+    default:           return "无模式";
+  }
+}
+
+// ---------- WiFi 状态描述（页面 / 菜单 / 串口共用） ----------
+static const char* wifiStateKey() {
+  if (!wifiOn) return "off";
+  if (wifiSsid.length() == 0) return "noconfig";
+  switch (wifiState) {
+    case WS_CONNECTING: return "connecting";
+    case WS_CONNECTED:  return "connected";
+    case WS_FAILED:     return "failed";
+    default:              return "off";
+  }
+}
+
+static const char* wifiStateCn() {
+  if (!wifiOn) return "已关闭";
+  if (wifiSsid.length() == 0) return "未配置";
+  switch (wifiState) {
+    case WS_CONNECTING: return "连接中...";
+    case WS_CONNECTED:  return "已连接";
+    case WS_FAILED:     return "连接失败";
+    default:              return "等待连接";
+  }
+}
+
+static uint16_t wifiStateColor() {
+  if (!wifiOn) return C_DIM;
+  if (wifiSsid.length() == 0) return C_ORANGE;
+  switch (wifiState) {
+    case WS_CONNECTING: return C_YELLOW;
+    case WS_CONNECTED:  return C_GREEN;
+    case WS_FAILED:     return C_RED;
+    default:              return C_DIM;
+  }
 }
 
 // ---------- 第 1 页：设备状态 ----------
 void drawStatusPage(uint32_t now) {
   uint16_t modeCol = rgb565(70, 78, 96);
-  const char* title = "NONE";
   switch (currentMode) {
-    case MODE_MACRO:   modeCol = rgb565(30, 110, 220); title = "MACRO"; break;
-    case MODE_GAMEPAD: modeCol = rgb565(125, 60, 210); title = "GAMEPAD"; break;
-    case MODE_NEUTRAL: modeCol = rgb565(0, 140, 115);  title = "NEUTRAL"; break;
-    case MODE_ERROR:   modeCol = rgb565(200, 50, 50);  title = "MODE ERROR"; break;
+    case MODE_MACRO:   modeCol = rgb565(30, 110, 220); break;
+    case MODE_GAMEPAD: modeCol = rgb565(125, 60, 210); break;
+    case MODE_NEUTRAL: modeCol = rgb565(0, 140, 115);  break;
+    case MODE_ERROR:   modeCol = rgb565(200, 50, 50);  break;
     default: break;
   }
 
   ui->fillScreen(C_BG);
-  drawHeader(title, modeCol);
+  drawHeader(modeTitleCn(currentMode), modeCol);
 
   // 5×2 按键指示，按下高亮
-  const int gridX = 4, gridY = 18, cellW = 29, cellH = 20, gap = 2;
+  const int gridX = 4, gridY = 16, cellW = 29, cellH = 17, gap = 2;
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   for (int i = 0; i < 10; i++) {
@@ -2387,69 +2692,58 @@ void drawStatusPage(uint32_t now) {
   }
 
   const int mIdx = modeIndex(currentMode);
-  char line[44];
-  char sw[16];
+  char buf[56];
 
   // 编码器旋转 / 按下动作
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::top_left);
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString("ENC", 5, 66);
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString(mIdx >= 0 ? encActionShortName(encActionMode[mIdx]) : "OFF", 28, 66);
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString("SW", 90, 66);
-  fitText(sw, sizeof(sw), mIdx >= 0 ? actionShortName(encSwActionMode[mIdx]) : "OFF", 8);
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString(sw, 106, 66);
+  drawCn(5, 55, "旋:", C_DIM);
+  fitUtf8(buf, sizeof(buf), mIdx >= 0 ? encActionShortName(encActionMode[mIdx]) : "--", 8, false);
+  drawCn(24, 55, buf, C_TEXT);
+  drawCn(84, 55, "按:", C_DIM);
+  fitUtf8(buf, sizeof(buf), mIdx >= 0 ? actionShortName(encSwActionMode[mIdx]) : "--", 8, false);
+  drawCn(103, 55, buf, C_TEXT);
 
   // 运行时间
   const uint32_t up = now / 1000UL;
-  snprintf(line, sizeof(line), "UPTIME %02lu:%02lu:%02lu",
+  snprintf(buf, sizeof(buf), "运行 %02lu:%02lu:%02lu",
            (unsigned long)(up / 3600UL),
            (unsigned long)((up % 3600UL) / 60UL),
            (unsigned long)(up % 60UL));
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString(line, 5, 78);
+  drawCn(5, 69, buf, C_TEXT);
 
-  snprintf(line, sizeof(line), "HEAP %luK  MIN %luK",
-           (unsigned long)(ESP.getFreeHeap() / 1024UL),
-           (unsigned long)(ESP.getMinFreeHeap() / 1024UL));
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString(line, 5, 89);
+  // 锁定 + WiFi 状态
+  drawCn(5, 83, hidLocked ? "锁定:开" : "锁定:关", hidLocked ? C_ORANGE : C_DIM);
+  snprintf(buf, sizeof(buf), "WiFi:%s", wifiStateCn());
+  drawCn(84, 83, buf, wifiStateColor());
 
-  snprintf(line, sizeof(line), "LOCK %s   LINK USB", hidLocked ? "ON" : "OFF");
-  ui->setTextColor(hidLocked ? C_ORANGE : C_DIM, C_BG);
-  ui->drawString(line, 5, 100);
+  // 本地时间 + 可用内存
+  char tbuf[24];
+  if (formatLocalTime("%m-%d %H:%M:%S", tbuf, sizeof(tbuf))) {
+    drawCn(5, 97, tbuf, C_TEXT);
+  } else {
+    drawCn(5, 97, "时间未同步", C_DIM);
+  }
+  snprintf(buf, sizeof(buf), "内存 %luK", (unsigned long)(ESP.getFreeHeap() / 1024UL));
+  drawCn(156, 97, buf, C_DIM, C_BG, lgfx::textdatum_t::top_right);
 
-  // 底部操作提示
-  ui->setTextColor(C_HINT, C_BG);
-  ui->setTextDatum(lgfx::textdatum_t::bottom_left);
-  ui->drawString("HOLD KNOB: NEXT PAGE", 5, 125);
+  drawHint("长按编码器:菜单");
 }
 
 // ---------- 第 2 页：电脑状态 ----------
 void drawPcPage(uint32_t now) {
   ui->fillScreen(C_BG);
-  drawHeader("PC STATUS", C_NAVY);
+  drawHeader("电脑状态", C_NAVY);
 
   if (!pcStats.valid) {
-    ui->setFont(&lgfx::fonts::Font2);
-    ui->setTextDatum(lgfx::textdatum_t::middle_center);
-    ui->setTextColor(C_TEXT, C_BG);
-    ui->drawString("WAITING FOR PC", TFT_WIDTH / 2, 46);
-    ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextColor(C_DIM, C_BG);
-    ui->drawString("Run pc-agent.py on your PC", TFT_WIDTH / 2, 68);
-    ui->drawString("and keep the USB cable connected.", TFT_WIDTH / 2, 82);
-    ui->setTextColor(C_HINT, C_BG);
-    ui->drawString("HOLD KNOB: NEXT PAGE", TFT_WIDTH / 2, 118);
+    drawCn(TFT_WIDTH / 2, 40, "等待电脑数据", C_TEXT, C_BG, lgfx::textdatum_t::middle_center);
+    drawCn(TFT_WIDTH / 2, 62, "请运行 pc-agent.py", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
+    drawCn(TFT_WIDTH / 2, 78, "并保持 USB 连接电脑", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
+    drawHint("长按编码器:菜单");
     return;
   }
 
   const int barX = 6, barW = 148, barH = 5;
-  const int rowY[3] = {18, 43, 68};
-  const char* labels[3] = {"CPU", "RAM", "GPU"};
+  const int rowY[3] = {17, 39, 61};
+  const char* labels[3] = {"CPU", "内存", "显卡"};
   const int vals[3] = {(int)pcStats.cpu, (int)pcStats.mem, (int)pcStats.gpu};
 
   for (int i = 0; i < 3; i++) {
@@ -2460,17 +2754,14 @@ void drawPcPage(uint32_t now) {
     else snprintf(pct, sizeof(pct), "%d%%", v);
     const uint16_t col = levelColor(v);
 
-    ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextDatum(lgfx::textdatum_t::top_left);
-    ui->setTextColor(C_DIM, C_BG);
-    ui->drawString(labels[i], barX, y + 5);
+    drawCn(barX, y, labels[i], C_DIM);
 
     ui->setFont(&lgfx::fonts::Font2);
     ui->setTextDatum(lgfx::textdatum_t::top_right);
     ui->setTextColor(col, C_BG);
-    ui->drawString(pct, barX + barW, y - 1);
+    ui->drawString(pct, barX + barW, y - 3);
 
-    const int by = y + 17;
+    const int by = y + 15;
     ui->fillRoundRect(barX, by, barW, barH, 2, C_PANEL2);
     if (v > 0) {
       int fw = (int)((int32_t)barW * (v > 100 ? 100 : v) / 100);
@@ -2479,24 +2770,19 @@ void drawPcPage(uint32_t now) {
     }
   }
 
-  char t1[10], t2[10], line[52];
+  char t1[10], t2[10], line[64];
   if (pcStats.cpuTemp > -100) snprintf(t1, sizeof(t1), "%dC", (int)pcStats.cpuTemp);
   else strlcpy(t1, "--", sizeof(t1));
   if (pcStats.gpuTemp > -100) snprintf(t2, sizeof(t2), "%dC", (int)pcStats.gpuTemp);
   else strlcpy(t2, "--", sizeof(t2));
-
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::top_left);
-  ui->setTextColor(C_TEXT, C_BG);
-  snprintf(line, sizeof(line), "TEMP  CPU %s  GPU %s", t1, t2);
-  ui->drawString(line, 6, 93);
+  snprintf(line, sizeof(line), "温度 CPU %s  GPU %s", t1, t2);
+  drawCn(5, 84, line, C_TEXT);
 
   char up[10], dn[10];
   formatRate(pcStats.netUp, up, sizeof(up));
   formatRate(pcStats.netDown, dn, sizeof(dn));
-  snprintf(line, sizeof(line), "NET  U:%s/s  D:%s/s", up, dn);
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString(line, 6, 104);
+  snprintf(line, sizeof(line), "网速 上:%s/s 下:%s/s", up, dn);
+  drawCn(5, 98, line, C_DIM);
 
   char freq[16];
   if (pcStats.cpuClock > 0) {
@@ -2509,12 +2795,11 @@ void drawPcPage(uint32_t now) {
   const uint32_t ageMs = (uint32_t)(now - pcStats.lastUpdate);
   char age[10];
   formatAge(ageMs, age, sizeof(age));
-  snprintf(line, sizeof(line), "CLK %s  UPD %s", freq, age);
+  snprintf(line, sizeof(line), "频率 %s  更新 %s", freq, age);
   uint16_t ageCol = C_DIM;
   if (ageMs > 60000UL) ageCol = C_RED;
   else if (ageMs > 10000UL) ageCol = C_ORANGE;
-  ui->setTextColor(ageCol, C_BG);
-  ui->drawString(line, 6, 115);
+  drawCn(5, 112, line, ageCol);
 }
 
 // ---------- 第 3 页：天气 ----------
@@ -2571,30 +2856,34 @@ void drawWeatherIcon(int cx, int cy, int code) {
   }
 }
 
+// 欧洲 AQI 等级（中文）
+static const char* aqiGradeCn(int aqi, uint16_t& col) {
+  if (aqi < 0) { col = C_DIM; return "--"; }
+  if (aqi <= 20) { col = C_GREEN; return "优"; }
+  if (aqi <= 40) { col = C_GREEN; return "良"; }
+  if (aqi <= 60) { col = C_YELLOW; return "中等"; }
+  if (aqi <= 80) { col = C_ORANGE; return "差"; }
+  if (aqi <= 100) { col = C_RED; return "很差"; }
+  col = C_RED; return "极差";
+}
+
 void drawWeatherPage(uint32_t now) {
   ui->fillScreen(C_BG);
-
-  // 顶栏用城市名当标题（全大写，缺省 WEATHER）
-  char cityUp[24];
-  copyAscii(weatherInfo.city[0] ? weatherInfo.city : "Weather", cityUp, sizeof(cityUp));
-  for (char* p = cityUp; *p; ++p) {
-    if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 'a' + 'A');
-  }
-  char title[16];
-  fitText(title, sizeof(title), cityUp, 12);
-  drawHeader(title, C_SKY);
+  drawHeader(weatherInfo.city[0] ? weatherInfo.city : "天气", C_SKY);
 
   if (!weatherInfo.valid) {
-    ui->setFont(&lgfx::fonts::Font2);
-    ui->setTextDatum(lgfx::textdatum_t::middle_center);
-    ui->setTextColor(C_TEXT, C_BG);
-    ui->drawString("NO WEATHER DATA", TFT_WIDTH / 2, 46);
-    ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextColor(C_DIM, C_BG);
-    ui->drawString("Start pc-agent.py with --city <name>", TFT_WIDTH / 2, 68);
-    ui->drawString("or --lat <lat> --lon <lon>.", TFT_WIDTH / 2, 82);
-    ui->setTextColor(C_HINT, C_BG);
-    ui->drawString("HOLD KNOB: NEXT PAGE", TFT_WIDTH / 2, 118);
+    drawCn(TFT_WIDTH / 2, 36, "暂无天气数据", C_TEXT, C_BG, lgfx::textdatum_t::middle_center);
+    const char* l2 = "等待 WiFi 连接";
+    uint16_t l2col = C_DIM;
+    if (!wifiOn) { l2 = "WiFi 已关闭"; l2col = C_DIM; }
+    else if (wifiSsid.length() == 0) { l2 = "未配置 WiFi"; l2col = C_ORANGE; }
+    else if (wifiState == WS_CONNECTING) { l2 = "正在连接 WiFi..."; l2col = C_YELLOW; }
+    else if (wifiState == WS_FAILED) { l2 = "WiFi 连接失败"; l2col = C_RED; }
+    else if (wifiState == WS_CONNECTED && !wxOn) { l2 = "在线天气已关闭"; l2col = C_DIM; }
+    else if (wifiState == WS_CONNECTED) { l2 = "正在获取天气数据..."; l2col = C_CYAN; }
+    drawCn(TFT_WIDTH / 2, 57, l2, l2col, C_BG, lgfx::textdatum_t::middle_center);
+    drawCn(TFT_WIDTH / 2, 74, "请在配置工具设置WiFi", C_HINT, C_BG, lgfx::textdatum_t::middle_center);
+    drawHint("长按编码器:菜单");
     return;
   }
 
@@ -2624,23 +2913,34 @@ void drawWeatherPage(uint32_t now) {
   // 右侧天气图标
   drawWeatherIcon(118, 46, (int)weatherInfo.code);
 
-  // 分隔线 + 描述 + 湿度 / 最低最高
-  ui->drawFastHLine(5, 86, 150, C_LINE);
+  // 分隔线 + 中文描述 + 风速 + 湿度 / 最低最高 + 空气质量
+  ui->drawFastHLine(5, 84, 150, C_LINE);
 
-  char desc[24];
-  fitText(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 24);
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::top_left);
-  ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString(desc, 5, 92);
+  char desc[40];
+  fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 13, true);
+  drawCn(5, 86, desc, C_TEXT);
 
-  char hum[8];
+  char wind[24];
+  if (weatherInfo.wind >= 0) snprintf(wind, sizeof(wind), "风 %dkm/h", (int)weatherInfo.wind);
+  else strlcpy(wind, "风 --", sizeof(wind));
+  drawCn(156, 86, wind, C_CYAN, C_BG, lgfx::textdatum_t::top_right);
+
+  char hum[12];
   if (weatherInfo.humidity >= 0) snprintf(hum, sizeof(hum), "%d%%", (int)weatherInfo.humidity);
   else strlcpy(hum, "--", sizeof(hum));
-  char line[48];
-  snprintf(line, sizeof(line), "HUM %s   L:%dC  H:%dC", hum, (int)weatherInfo.tmin, (int)weatherInfo.tmax);
-  ui->setTextColor(C_DIM, C_BG);
-  ui->drawString(line, 5, 108);
+  char line[56];
+  snprintf(line, sizeof(line), "湿度 %s  %d~%dC", hum, (int)weatherInfo.tmin, (int)weatherInfo.tmax);
+  drawCn(5, 99, line, C_DIM);
+
+  if (weatherInfo.aqi >= 0) {
+    uint16_t gcol = C_DIM;
+    const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
+    if (weatherInfo.pm25 >= 0) snprintf(line, sizeof(line), "空气 %s %d  PM2.5 %d", grade, (int)weatherInfo.aqi, (int)weatherInfo.pm25);
+    else snprintf(line, sizeof(line), "空气 %s %d", grade, (int)weatherInfo.aqi);
+    drawCn(5, 112, line, gcol);
+  } else {
+    drawCn(5, 112, "空气 --", C_DIM);
+  }
 }
 
 // ---------- 第 4 页：动画（自定义推帧 / 内置动画） ----------
@@ -2658,14 +2958,13 @@ void drawBuiltinAnim(uint32_t now) {
   }
 
   // 标题与页码
-  ui->setFont(&lgfx::fonts::Font2);
+  ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::top_center);
   ui->setTextColor(C_CYAN, rgb565(4, 6, 18));
-  ui->drawString("MACROPAD", TFT_WIDTH / 2, 8);
+  ui->drawString("内置动画", TFT_WIDTH / 2, 8);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::top_right);
-  ui->setTextColor(C_HINT, rgb565(4, 6, 18));
-  ui->drawString("4/4", TFT_WIDTH - 4, 3);
+  ui->drawString("4/5", TFT_WIDTH - 4, 3);
 
   // 两条霓虹正弦波
   int prevY1 = 0, prevY2 = 0;
@@ -2694,10 +2993,10 @@ void drawBuiltinAnim(uint32_t now) {
   }
 
   // 底部提示
-  ui->setFont(&lgfx::fonts::Font0);
+  ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::bottom_center);
   ui->setTextColor(rgb565(110, 124, 154), rgb565(4, 6, 18));
-  ui->drawString("pc-agent.py --gif <file>", TFT_WIDTH / 2, 126);
+  ui->drawString("电脑可推送GIF动画", TFT_WIDTH / 2, 126);
 }
 
 void displayPushAnimFrame() {
@@ -2716,19 +3015,556 @@ void drawAnimPage(uint32_t now) {
   uiPush();
 }
 
+// ---------- 第 5 页：网络信息 ----------
+void drawNetPage(uint32_t now) {
+  ui->fillScreen(C_BG);
+  drawHeader("网络信息", C_TEAL);
+
+  char buf[64];
+  const bool conn = (wifiState == WS_CONNECTED);
+
+  // WiFi 总状态
+  snprintf(buf, sizeof(buf), "WiFi: %s", wifiStateCn());
+  drawCn(5, 17, buf, wifiStateColor());
+
+  // SSID
+  drawCn(5, 30, "名称:", C_DIM);
+  if (wifiSsid.length()) fitUtf8(buf, sizeof(buf), wifiSsid.c_str(), 19, true);
+  else strlcpy(buf, "--", sizeof(buf));
+  drawCn(38, 30, buf, conn ? C_TEXT : C_DIM);
+
+  // IP 地址
+  drawCn(5, 43, "地址:", C_DIM);
+  if (conn) snprintf(buf, sizeof(buf), "%s", WiFi.localIP().toString().c_str());
+  else strlcpy(buf, "--", sizeof(buf));
+  drawCn(38, 43, buf, conn ? C_TEXT : C_DIM);
+
+  // 信号强度
+  drawCn(5, 56, "信号:", C_DIM);
+  if (conn) {
+    const int rssi = WiFi.RSSI();
+    const char* q = (rssi >= -60) ? "强" : (rssi >= -75) ? "中" : (rssi >= -85) ? "弱" : "很差";
+    const uint16_t qcol = (rssi >= -60) ? C_GREEN : (rssi >= -75) ? C_YELLOW : C_RED;
+    snprintf(buf, sizeof(buf), "%ddBm %s", rssi, q);
+    drawCn(38, 56, buf, qcol);
+  } else {
+    drawCn(38, 56, "--", C_DIM);
+  }
+
+  // 本地时间（NTP）
+  drawCn(5, 69, "时间:", C_DIM);
+  if (formatLocalTime("%m-%d %H:%M:%S", buf, sizeof(buf))) {
+    drawCn(38, 69, buf, C_TEXT);
+  } else {
+    drawCn(38, 69, conn ? "等待校时" : "未同步", C_DIM);
+  }
+
+  // 天气数据来源
+  drawCn(5, 82, "天气:", C_DIM);
+  const char* wsrc = "未获取";
+  uint16_t wcol = C_DIM;
+  if (!wxOn) { wsrc = "已关闭"; }
+  else if (weatherInfo.valid && strcmp(weatherInfo.source, "wifi") == 0) { wsrc = "WiFi 在线"; wcol = C_GREEN; }
+  else if (weatherInfo.valid && strcmp(weatherInfo.source, "pc") == 0) { wsrc = "电脑推送"; wcol = C_CYAN; }
+  drawCn(38, 82, wsrc, wcol);
+
+  // 空气质量
+  drawCn(5, 95, "空气:", C_DIM);
+  if (weatherInfo.valid && weatherInfo.aqi >= 0) {
+    uint16_t gcol = C_DIM;
+    const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
+    if (weatherInfo.pm25 >= 0) snprintf(buf, sizeof(buf), "AQI %d %s  PM2.5 %d", (int)weatherInfo.aqi, grade, (int)weatherInfo.pm25);
+    else snprintf(buf, sizeof(buf), "AQI %d %s", (int)weatherInfo.aqi, grade);
+    drawCn(38, 95, buf, gcol);
+  } else {
+    drawCn(38, 95, "--", C_DIM);
+  }
+
+  drawHint("长按编码器:菜单");
+}
+
 void drawCurrentPage(uint32_t now) {
   switch (disp.page) {
     case DPAGE_PC:      drawPcPage(now); break;
     case DPAGE_WEATHER: drawWeatherPage(now); break;
     case DPAGE_ANIM:    drawAnimPage(now); return;
+    case DPAGE_NET:     drawNetPage(now); break;
     case DPAGE_STATUS:
     default:            drawStatusPage(now); break;
   }
   uiPush();
 }
 
+// ================= v5.0 屏幕系统菜单 =================
+// 操作逻辑：长按编码器按键进入；旋转移动光标 / 调节数值；短按确认；长按返回 / 取消。
+enum MenuItem : uint8_t {
+  MI_PAGE = 0,    // 显示页面（子页面选择 5 页）
+  MI_AUTO,        // 自动轮播 开/关
+  MI_BRIGHT,      // 背光亮度（0..100，编辑模式）
+  MI_WIFI,        // WiFi 开关
+  MI_WEATHER,     // 在线天气 开/关
+  MI_REFRESH,     // 立即刷新天气
+  MI_BOOTANIM,    // 开机动画 开/关
+  MI_SOUND,       // 按键声音 开/关
+  MI_LED,         // LED 指示灯 开/关
+  MI_CLEARANIM,   // 清除自定义动画
+  MI_FACTORY,     // 恢复出厂设置（确认框）
+  MI_EXIT,        // 退出菜单
+  MI_COUNT
+};
+static const int MENU_VISIBLE = 6;
+static const int MENU_ROW_H = 15;
+
+static const char* menuLabel(int i) {
+  switch (i) {
+    case MI_PAGE:      return "显示页面";
+    case MI_AUTO:      return "自动轮播";
+    case MI_BRIGHT:    return "背光亮度";
+    case MI_WIFI:      return "WiFi 开关";
+    case MI_WEATHER:   return "在线天气";
+    case MI_REFRESH:   return "立即刷新天气";
+    case MI_BOOTANIM:  return "开机动画";
+    case MI_SOUND:     return "按键声音";
+    case MI_LED:       return "LED 指示灯";
+    case MI_CLEARANIM: return "清除自定义动画";
+    case MI_FACTORY:   return "恢复出厂设置";
+    case MI_EXIT:      return "退出菜单";
+    default:           return "";
+  }
+}
+
+// 保持光标在 0..MI_COUNT-1 内，并调整滚动窗口使光标可见
+static void menuScrollFix() {
+  if (menuIndex < 0) menuIndex = MI_COUNT - 1;
+  if (menuIndex >= MI_COUNT) menuIndex = 0;
+  if (menuIndex < menuTop) menuTop = menuIndex;
+  if (menuIndex >= menuTop + MENU_VISIBLE) menuTop = menuIndex - MENU_VISIBLE + 1;
+  if (menuTop < 0) menuTop = 0;
+  if (menuTop > MI_COUNT - MENU_VISIBLE) menuTop = MI_COUNT - MENU_VISIBLE;
+}
+
+// 主菜单每一项右侧显示的当前值
+static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
+  out[0] = '\0';
+  col = C_DIM;
+  switch (idx) {
+    case MI_PAGE:      strlcpy(out, pageTitleCn((int)disp.page), n); col = C_CYAN; break;
+    case MI_AUTO:      strlcpy(out, disp.autoRotate ? "开" : "关", n); col = disp.autoRotate ? C_GREEN : C_DIM; break;
+    case MI_BRIGHT:    snprintf(out, n, "%d%%", (int)disp.brightness); col = C_CYAN; break;
+    case MI_WIFI:      strlcpy(out, wifiOn ? "开" : "关", n); col = wifiOn ? C_GREEN : C_DIM; break;
+    case MI_WEATHER:   strlcpy(out, wxOn ? "开" : "关", n); col = wxOn ? C_GREEN : C_DIM; break;
+    case MI_REFRESH:   strlcpy(out, "执行", n); col = C_DIM; break;
+    case MI_BOOTANIM:  strlcpy(out, bootAnimEnabled ? "开" : "关", n); col = bootAnimEnabled ? C_GREEN : C_DIM; break;
+    case MI_SOUND:     strlcpy(out, keySoundEnabled ? "开" : "关", n); col = keySoundEnabled ? C_GREEN : C_DIM; break;
+    case MI_LED:       strlcpy(out, ledEnabled ? "开" : "关", n); col = ledEnabled ? C_GREEN : C_DIM; break;
+    case MI_CLEARANIM: strlcpy(out, animHasFrame ? "执行" : "--", n); col = animHasFrame ? C_DIM : C_HINT; break;
+    case MI_FACTORY:   strlcpy(out, "执行", n); col = C_ORANGE; break;
+    case MI_EXIT:      strlcpy(out, "返回", n); col = C_DIM; break;
+    default: break;
+  }
+}
+
+// 菜单底部：有临时提示时显示提示（黄色），否则显示操作提示
+static void drawMenuFooter(uint32_t now) {
+  if (menuToast[0] && (int32_t)(menuToastUntil - now) > 0) {
+    char tb[56];
+    fitUtf8(tb, sizeof(tb), menuToast, 24, true);
+    drawHintCenter(tb, C_YELLOW, C_BG);
+  } else {
+    drawHintCenter("短按确认 长按返回", C_HINT, C_BG);
+  }
+}
+
+// 主菜单列表（6 行滚动窗口 + 右侧滚动条）
+static void drawMenuList(uint32_t now) {
+  ui->fillScreen(C_BG);
+  char idxBuf[10];
+  snprintf(idxBuf, sizeof(idxBuf), "%d/%d", menuIndex + 1, (int)MI_COUNT);
+  drawMenuHeader("系统菜单", idxBuf, C_MENUBAR);
+
+  for (int r = 0; r < MENU_VISIBLE; r++) {
+    const int idx = menuTop + r;
+    if (idx >= MI_COUNT) break;
+    const int y = 17 + r * MENU_ROW_H;
+    const bool sel = (idx == menuIndex);
+    const uint16_t rowBg = sel ? C_MENUSEL : C_BG;
+    if (sel) {
+      ui->fillRoundRect(3, y - 1, 151, 15, 3, C_MENUSEL);
+      ui->fillRect(3, y - 1, 2, 15, C_CYAN);
+    }
+    char lbl[48];
+    fitUtf8(lbl, sizeof(lbl), menuLabel(idx), 16, false);
+    drawCn(8, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
+
+    char val[24];
+    uint16_t vcol = C_DIM;
+    menuItemValue(idx, val, sizeof(val), vcol);
+    if (val[0]) {
+      uint16_t showCol = sel ? vcol : (vcol == C_GREEN ? rgb565(60, 155, 105) : (vcol == C_ORANGE ? C_ORANGE : C_HINT));
+      drawCn(151, y, val, showCol, rowBg, lgfx::textdatum_t::top_right);
+    }
+  }
+
+  // 右侧滚动条
+  if (MI_COUNT > MENU_VISIBLE) {
+    const int trackX = 156, trackY = 17, trackH = 90;
+    ui->fillRect(trackX, trackY, 2, trackH, C_LINE);
+    const int thumbH = trackH * MENU_VISIBLE / (int)MI_COUNT;
+    const int maxTop = (int)MI_COUNT - MENU_VISIBLE;
+    const int thumbY = trackY + (trackH - thumbH) * menuTop / maxTop;
+    ui->fillRect(trackX, thumbY, 2, thumbH, C_CYAN);
+  }
+
+  drawMenuFooter(now);
+}
+
+static void menuSetToast(const char* msg) {
+  fitUtf8(menuToast, sizeof(menuToast), msg, 24, true);
+  menuToastUntil = millis() + 1800UL;
+  menuNeedsRedraw = true;
+}
+
+// 子页面：显示页面选择（5 页）
+static void drawMenuPageSelect() {
+  ui->fillScreen(C_BG);
+  char rb[12];
+  snprintf(rb, sizeof(rb), "%d/%d", menuPageIdx + 1, (int)DPAGE_COUNT);
+  drawMenuHeader("显示页面", rb, C_MENUBAR);
+
+  const int rowH = 17;
+  for (int i = 0; i < (int)DPAGE_COUNT; i++) {
+    const int y = 21 + i * rowH;
+    const bool sel = (i == menuPageIdx);
+    const uint16_t rowBg = sel ? C_MENUSEL : C_BG;
+    if (sel) {
+      ui->fillRoundRect(3, y - 1, 151, 16, 3, C_MENUSEL);
+      ui->fillRect(3, y - 1, 2, 16, C_CYAN);
+    }
+    char lbl[32];
+    fitUtf8(lbl, sizeof(lbl), pageTitleCn(i), 16, false);
+    drawCn(10, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
+    if (i == (int)disp.page) {
+      drawCn(151, y, "当前", sel ? C_YELLOW : C_GREEN, rowBg, lgfx::textdatum_t::top_right);
+    } else if (sel) {
+      drawCn(151, y, "切换", C_CYAN, rowBg, lgfx::textdatum_t::top_right);
+    }
+  }
+  drawHintCenter("短按切换 长按返回", C_HINT, C_BG);
+}
+
+// 子页面：背光亮度编辑（实时预览，短按保存，长按恢复旧值）
+static void drawMenuEdit() {
+  ui->fillScreen(C_BG);
+  drawMenuHeader("背光亮度", "", C_MENUBAR);
+  char vb[12];
+  snprintf(vb, sizeof(vb), "%d%%", editValue);
+  ui->setFont(&lgfx::fonts::Font4);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_TEXT, C_BG);
+  ui->drawString(vb, TFT_WIDTH / 2, 44);
+
+  const int bx = 16, by = 68, bw = 128, bh = 8;
+  ui->fillRoundRect(bx, by, bw, bh, 4, C_PANEL2);
+  int fw = (bw * clampInt(editValue, 0, 100) + 50) / 100;
+  if (fw > 0) {
+    if (fw < bh) fw = bh;
+    ui->fillRoundRect(bx, by, fw, bh, 4, editValue < 30 ? C_ORANGE : C_CYAN);
+  }
+  drawCn(TFT_WIDTH / 2, 90, "旋转调节亮度", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
+  drawHintCenter("短按保存 长按取消", C_HINT, C_BG);
+}
+
+// 子页面：恢复出厂设置确认框（默认停在“取消”，防止误触）
+static void drawMenuConfirm() {
+  ui->fillScreen(C_BG);
+  drawMenuHeader("恢复出厂设置", "", C_DANGER);
+  drawCn(TFT_WIDTH / 2, 32, "恢复出厂设置?", C_YELLOW, C_BG, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 54, "所有按键映射与 WiFi 设置", C_TEXT, C_BG, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 70, "都将被清空并重启", C_DIM, C_BG, lgfx::textdatum_t::middle_center);
+
+  const int by = 86, bh = 20, bw = 52;
+  const int x0 = 22, x1 = 86;
+  const bool selYes = (confirmIdx == 0);
+
+  if (selYes) {
+    ui->fillRoundRect(x0, by, bw, bh, 5, C_RED);
+    ui->drawRoundRect(x0, by, bw, bh, 5, C_TEXT);
+  } else {
+    ui->fillRoundRect(x0, by, bw, bh, 5, C_PANEL2);
+    ui->drawRoundRect(x0, by, bw, bh, 5, C_LINE);
+  }
+  drawCn(x0 + bw / 2, by + bh / 2, "确认", selYes ? C_TEXT : C_DIM, selYes ? C_RED : C_PANEL2, lgfx::textdatum_t::middle_center);
+
+  if (!selYes) {
+    ui->fillRoundRect(x1, by, bw, bh, 5, C_NAVY);
+    ui->drawRoundRect(x1, by, bw, bh, 5, C_TEXT);
+  } else {
+    ui->fillRoundRect(x1, by, bw, bh, 5, C_PANEL2);
+    ui->drawRoundRect(x1, by, bw, bh, 5, C_LINE);
+  }
+  drawCn(x1 + bw / 2, by + bh / 2, "取消", !selYes ? C_TEXT : C_DIM, !selYes ? C_NAVY : C_PANEL2, lgfx::textdatum_t::middle_center);
+
+  drawHintCenter("旋转选择 短按执行", C_HINT, C_BG);
+}
+
+// 菜单界面总入口：根据当前 UI 模式绘制对应视图并推屏
+static void drawMenuScreen(uint32_t now) {
+  if (!disp.present) return;
+  switch (uiMode) {
+    case UI_PAGE_SELECT: drawMenuPageSelect(); break;
+    case UI_EDIT:        drawMenuEdit(); break;
+    case UI_CONFIRM:     drawMenuConfirm(); break;
+    case UI_MENU:
+    default:             drawMenuList(now); break;
+  }
+  uiPush();
+  menuNeedsRedraw = false;
+}
+
+// ---------- 菜单状态机逻辑 ----------
+static void menuRedrawNow() {
+  menuNeedsRedraw = true;
+  disp.lastDraw = 0;   // 让 displayTick 立即重绘
+}
+
+static void menuBackToNormal() {
+  uiMode = UI_NORMAL;
+  disp.lastSwitch = millis();   // 重置自动轮播计时，退出菜单后不会马上翻页
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  // 退出菜单时如果当前页是动画页且已有自定义帧，需要把整帧重新推回屏幕
+  if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+}
+
+static void performFactoryReset(bool announceOk) {
+  animStreamActive = false;
+  if (wifiState != WS_OFF) {
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+  }
+  prefs.clear();
+  if (announceOk) {
+    txOk();
+    serialDrain(250);
+  } else {
+    Serial.flush();
+  }
+  delay(80);
+  ESP.restart();
+}
+
+// 长按编码器按键（常态）→ 打开系统菜单，默认停在第一项
+void menuOpen() {
+  uiMode = UI_MENU;
+  menuIndex = 0;
+  menuTop = 0;
+  menuToast[0] = '\0';
+  menuToastUntil = 0;
+  menuRedrawNow();
+  disp.dirty = true;
+}
+
+// 菜单内旋转：主菜单移动光标；子页面切换页面 / 调亮度 / 切换确认按钮
+void menuRotate(int dir) {
+  if (dir == 0) return;
+  switch (uiMode) {
+    case UI_MENU:
+      menuIndex += dir;
+      menuScrollFix();
+      break;
+    case UI_PAGE_SELECT:
+      menuPageIdx += dir;
+      if (menuPageIdx < 0) menuPageIdx = (int8_t)(DPAGE_COUNT - 1);
+      if (menuPageIdx >= DPAGE_COUNT) menuPageIdx = 0;
+      break;
+    case UI_EDIT:
+      editValue = clampInt(editValue + dir * 5, 0, 100);
+      disp.brightness = (uint8_t)editValue;   // 实时预览
+      displayApplyBrightness();
+      break;
+    case UI_CONFIRM:
+      confirmIdx = confirmIdx ? 0 : 1;
+      break;
+    default:
+      break;
+  }
+  menuRedrawNow();
+}
+
+// 主菜单短按：执行当前选中项
+static void menuActivate() {
+  switch (menuIndex) {
+    case MI_PAGE:
+      menuPageReturn = menuIndex;
+      menuPageIdx = (int8_t)disp.page;
+      uiMode = UI_PAGE_SELECT;
+      break;
+    case MI_AUTO:
+      disp.autoRotate = !disp.autoRotate;
+      disp.lastSwitch = millis();
+      displaySaveSettings();
+      menuSetToast(disp.autoRotate ? "自动轮播已开启" : "自动轮播已关闭");
+      break;
+    case MI_BRIGHT:
+      editOldValue = (int8_t)disp.brightness;
+      editValue = (int)disp.brightness;
+      uiMode = UI_EDIT;
+      break;
+    case MI_WIFI:
+      wifiOn = !wifiOn;
+      prefs.putBool("wifiOn", wifiOn);
+      if (wifiOn) {
+        wifiRetryAt = 0;
+        wifiReconnectReq = (wifiSsid.length() > 0);
+        menuSetToast("WiFi 已开启");
+      } else {
+        menuSetToast("WiFi 已关闭");
+      }
+      wifiTick(millis());   // 关闭立即断开；开启立即开始连接（非阻塞）
+      break;
+    case MI_WEATHER:
+      wxOn = !wxOn;
+      prefs.putBool("wxOn", wxOn);
+      if (wxOn) {
+        wxNextDueAt = 0;
+        menuSetToast("在线天气已开启");
+      } else {
+        menuSetToast("在线天气已关闭");
+      }
+      break;
+    case MI_REFRESH:
+      if (!wxOn) menuSetToast("在线天气已关闭");
+      else if (!wifiOn) menuSetToast("WiFi 已关闭");
+      else if (wifiSsid.length() == 0) menuSetToast("请先在配置工具设置WiFi");
+      else if (wifiState != WS_CONNECTED) menuSetToast("WiFi 未连接，无法刷新");
+      else {
+        weatherRequestRefresh();
+        menuSetToast("正在刷新天气...");
+      }
+      break;
+    case MI_BOOTANIM:
+      bootAnimEnabled = !bootAnimEnabled;
+      prefs.putBool("bootAnim", bootAnimEnabled);
+      menuSetToast(bootAnimEnabled ? "开机动画已开启" : "开机动画已关闭");
+      break;
+    case MI_SOUND:
+      keySoundEnabled = !keySoundEnabled;
+      saveCoreConfigNVS();
+      menuSetToast(keySoundEnabled ? "按键声音已开启" : "按键声音已关闭");
+      break;
+    case MI_LED:
+      ledEnabled = !ledEnabled;
+      prefs.putBool("ledOn", ledEnabled);
+      applyModeLeds();
+      menuSetToast(ledEnabled ? "LED 指示灯已开启" : "LED 指示灯已关闭");
+      break;
+    case MI_CLEARANIM:
+      if (!animHasFrame) menuSetToast("没有自定义动画");
+      else {
+        animHasFrame = false;
+        animFrameDirty = false;
+        if (disp.page == DPAGE_ANIM) disp.dirty = true;
+        menuSetToast("已清除自定义动画");
+      }
+      break;
+    case MI_FACTORY:
+      confirmIdx = 1;   // 默认停在“取消”，防止误触清空
+      uiMode = UI_CONFIRM;
+      break;
+    case MI_EXIT:
+      menuBackToNormal();
+      break;
+    default:
+      break;
+  }
+  menuRedrawNow();
+}
+
+// 菜单内短按（松开时触发）：确认 / 执行
+void menuShortPress() {
+  switch (uiMode) {
+    case UI_MENU:
+      menuActivate();
+      return;
+    case UI_PAGE_SELECT: {
+      const int newPage = clampInt((int)menuPageIdx, 0, (int)DPAGE_COUNT - 1);
+      disp.page = (DisplayPage)newPage;
+      disp.lastSwitch = millis();
+      disp.dirty = true;
+      if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+      displaySaveSettings();
+      txEventf("DISP:PAGE=%d", newPage);
+      uiMode = UI_MENU;
+      menuIndex = menuPageReturn;
+      menuScrollFix();
+      char tb[48];
+      snprintf(tb, sizeof(tb), "已切换到: %s", pageTitleCn(newPage));
+      menuSetToast(tb);
+      menuRedrawNow();
+      return;
+    }
+    case UI_EDIT:
+      disp.brightness = (uint8_t)clampInt(editValue, 0, 100);
+      displayApplyBrightness();
+      displaySaveSettings();
+      uiMode = UI_MENU;
+      menuIndex = MI_BRIGHT;
+      menuScrollFix();
+      menuSetToast("亮度已保存");
+      menuRedrawNow();
+      return;
+    case UI_CONFIRM:
+      if (confirmIdx == 1) {
+        uiMode = UI_MENU;
+        menuIndex = MI_FACTORY;
+        menuScrollFix();
+        menuSetToast("已取消");
+        menuRedrawNow();
+      } else {
+        performFactoryReset(false);
+      }
+      return;
+    default:
+      return;
+  }
+}
+
+// 菜单内长按（≥650ms）：返回 / 取消
+void menuLongPress() {
+  switch (uiMode) {
+    case UI_MENU:
+      menuBackToNormal();
+      break;
+    case UI_PAGE_SELECT:
+      uiMode = UI_MENU;
+      menuIndex = menuPageReturn;
+      menuScrollFix();
+      break;
+    case UI_EDIT:
+      // 取消编辑：恢复进入编辑前的亮度
+      editValue = (int)editOldValue;
+      disp.brightness = (uint8_t)editOldValue;
+      displayApplyBrightness();
+      uiMode = UI_MENU;
+      menuIndex = MI_BRIGHT;
+      menuScrollFix();
+      menuSetToast("已取消");
+      break;
+    case UI_CONFIRM:
+      uiMode = UI_MENU;
+      menuIndex = MI_FACTORY;
+      menuScrollFix();
+      break;
+    default:
+      menuBackToNormal();
+      break;
+  }
+  menuRedrawNow();
+}
+
+// ================= 屏幕核心（亮度 / 切页 / 设置 / 初始化 / 启动画面） =================
 void displayApplyBrightness() {
-  if (TFT_BL_PIN < 0) return;
+  if (!disp.present || TFT_BL_PIN < 0) return;
   int b = disp.brightness;
   if (b < 0) b = 0;
   if (b > 100) b = 100;
@@ -2816,32 +3652,128 @@ void displayInit() {
   disp.present = true;   // 写屏 SPI 无法回读探测，初始化流程完成即视为可用
 }
 
-void displaySplash() {
+// 启动画面（静态部分）：标题 / 版本 / 硬件信息 / 进度条轨道
+void drawSplashFrame() {
+  if (!disp.present) return;
   ui->fillScreen(C_BG);
   ui->fillRect(0, 0, TFT_WIDTH, 3, C_CYAN);
   ui->fillRect(0, TFT_HEIGHT - 3, TFT_WIDTH, 3, C_PURPLE);
 
-  ui->setFont(&lgfx::fonts::Font4);
+  ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(C_TEXT, C_BG);
-  ui->drawString("MACROPAD", TFT_WIDTH / 2, 38);
+  ui->drawString("ESP32-S3 宏键盘", TFT_WIDTH / 2, 30);
 
   ui->setFont(&lgfx::fonts::Font2);
   ui->setTextColor(C_CYAN, C_BG);
-  ui->drawString("V" FW_VERSION, TFT_WIDTH / 2, 66);
+  ui->drawString("V" FW_VERSION, TFT_WIDTH / 2, 54);
 
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextColor(C_DIM, C_BG);
-  ui->drawString("ESP32-S3  ST7735S 160X128", TFT_WIDTH / 2, 88);
+  ui->drawString("ST7735S 160X128  LovyanGFX", TFT_WIDTH / 2, 74);
 
   ui->fillRoundRect(22, 104, 116, 6, 3, C_PANEL2);
-  ui->fillRoundRect(22, 104, 78, 6, 3, C_CYAN);
+}
+
+// 启动画面（动态部分）：进度条 + 中文状态文字 + 百分比
+void displaySplashProgress(int pct, const char* status) {
+  if (!disp.present) return;
+  pct = clampInt(pct, 0, 100);
+
+  ui->fillRect(8, 84, TFT_WIDTH - 16, 15, C_BG);
+  char sbuf[48];
+  fitUtf8(sbuf, sizeof(sbuf), status ? status : "", 23, false);
+  ui->setFont(cnFont());
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_TEXT, C_BG);
+  ui->drawString(sbuf, TFT_WIDTH / 2, 91);
+
+  ui->fillRoundRect(22, 104, 116, 6, 3, C_PANEL2);
+  int w = (116 * pct + 50) / 100;
+  if (w > 0) {
+    if (w < 6) w = 6;
+    ui->fillRoundRect(22, 104, w, 6, 3, pct >= 100 ? C_GREEN : C_CYAN);
+  }
+
+  char pb[8];
+  snprintf(pb, sizeof(pb), "%d%%", pct);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextDatum(lgfx::textdatum_t::top_center);
+  ui->setTextColor(C_DIM, C_BG);
+  ui->drawString(pb, TFT_WIDTH / 2, 114);
   uiPush();
 }
 
-// 屏幕主循环：切页、按需重绘当前页、推送动画帧
+// ================= v5.0 系统 / 网络设置（NVS 读写）与 LED =================
+void loadSystemSettings() {
+  wifiOn = prefs.getBool("wifiOn", true);
+  wifiSsid = prefs.getString("wifiSsid", "");
+  wifiPass = prefs.getString("wifiPass", "");
+  wxOn = prefs.getBool("wxOn", true);
+  wxCity = prefs.getString("wxCity", "");
+  wxLat = prefs.getString("wxLat", "");
+  wxLon = prefs.getString("wxLon", "");
+  wxInterval = prefs.getInt("wxInterval", 15);
+  if (wxInterval < 5) wxInterval = 5;
+  if (wxInterval > 120) wxInterval = 120;
+  tzRule = prefs.getString("tz", "CST-8");
+  if (tzRule.length() == 0) tzRule = "CST-8";
+  ledEnabled = prefs.getBool("ledOn", true);
+  bootAnimEnabled = prefs.getBool("bootAnim", true);
+  wifiSsid.trim();
+  wxCity.trim();
+  wxLat.trim();
+  wxLon.trim();
+}
+
+void saveNetSettings() {
+  prefs.putBool("wifiOn", wifiOn);
+  prefs.putString("wifiSsid", wifiSsid);
+  prefs.putString("wifiPass", wifiPass);
+  prefs.putBool("wxOn", wxOn);
+  prefs.putString("wxCity", wxCity);
+  prefs.putString("wxLat", wxLat);
+  prefs.putString("wxLon", wxLon);
+  prefs.putInt("wxInterval", wxInterval);
+  prefs.putString("tz", tzRule);
+}
+
+// 两颗模式 LED：宏=LED1 亮；手柄=LED2 亮；键盘映射 / 模式错误=双亮；其它=全灭。
+// ledEnabled=false（菜单“LED 指示灯”关闭）时全部熄灭。
+void applyModeLeds() {
+  if (!ledEnabled) {
+    digitalWrite(LED_MACRO, LOW);
+    digitalWrite(LED_GAMEPAD, LOW);
+    return;
+  }
+  if (currentMode == MODE_MACRO) {
+    digitalWrite(LED_MACRO, HIGH);
+    digitalWrite(LED_GAMEPAD, LOW);
+  } else if (currentMode == MODE_GAMEPAD) {
+    digitalWrite(LED_MACRO, LOW);
+    digitalWrite(LED_GAMEPAD, HIGH);
+  } else if (currentMode == MODE_NEUTRAL || currentMode == MODE_ERROR) {
+    digitalWrite(LED_MACRO, HIGH);
+    digitalWrite(LED_GAMEPAD, HIGH);
+  } else {
+    digitalWrite(LED_MACRO, LOW);
+    digitalWrite(LED_GAMEPAD, LOW);
+  }
+}
+
+// 屏幕主循环：菜单优先；否则自动轮播 / 按需重绘当前页 / 推送动画帧
 void displayTick(uint32_t now) {
   if (!disp.present) return;
+
+  // 系统菜单打开：只绘制菜单界面，暂停自动轮播与其他页面刷新
+  if (uiMode != UI_NORMAL) {
+    if (menuNeedsRedraw || (uint32_t)(now - disp.lastDraw) >= 120UL) {
+      disp.lastDraw = now;
+      disp.dirty = false;
+      drawMenuScreen(now);
+    }
+    return;
+  }
 
   // 自动轮播：推流期间暂停；不写 NVS，避免频繁磨 Flash
   if (disp.autoRotate && !animStreamActive &&
@@ -2870,6 +3802,7 @@ void displayTick(uint32_t now) {
   uint32_t interval = 100;                         // 状态页实时刷新
   if (disp.page == DPAGE_PC) interval = 500;       // 电脑页：数据更新时由 dirty 立即重绘
   else if (disp.page == DPAGE_WEATHER) interval = 1000;
+  else if (disp.page == DPAGE_NET) interval = 500;
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
@@ -2878,6 +3811,419 @@ void displayTick(uint32_t now) {
   disp.lastDraw = now;
   disp.dirty = false;
   drawCurrentPage(now);
+}
+
+// ================= v5.0 WiFi 连接状态机 + NTP 校时 =================
+const uint32_t WIFI_CONNECT_TIMEOUT_MS = 25000;   // 单次连接超时
+const uint32_t WIFI_RETRY_INTERVAL_MS  = 15000;   // 连接失败后的重试间隔
+static const char* NTP_SERVER1 = "ntp.aliyun.com";
+static const char* NTP_SERVER2 = "ntp.tencent.com";
+static const char* NTP_SERVER3 = "pool.ntp.org";
+
+// 启动 SNTP 校时（POSIX TZ 规则默认 CST-8 = 北京时间 UTC+8，可在配置工具修改）
+void startNtpSync() {
+  configTzTime(tzRule.c_str(), NTP_SERVER1, NTP_SERVER2, NTP_SERVER3);
+}
+
+void wifiSetState(WifiState st, uint32_t now) {
+  if (wifiState == st) return;
+  wifiState = st;
+  wifiStateSince = now;
+  disp.dirty = true;
+  menuNeedsRedraw = true;
+}
+
+static void wifiBeginConnect(uint32_t now) {
+  if (wifiSsid.length() == 0) {
+    wifiSetState(WS_OFF, now);
+    return;
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+  wifiAttemptAt = now;
+  wifiSetState(WS_CONNECTING, now);
+}
+
+// WiFi 状态机（非阻塞，在 loop 中周期调用）：
+//   OFF / FAILED → 等待重试时间到 → CONNECTING → CONNECTED
+//   CONNECTING 超过 25 秒未连上 → FAILED，15 秒后重试
+//   CONNECTED 期间掉线 → 2 秒后重连
+//   已保存到 NVS 的 SSID / 密码每次上电自动使用，不需要重新配置
+void wifiTick(uint32_t now) {
+  // 总开关关闭或 SSID 为空：断开射频，进入 OFF
+  if (!wifiOn || wifiSsid.length() == 0) {
+    if (wifiState != WS_OFF) {
+      WiFi.disconnect(true, false);
+      WiFi.mode(WIFI_OFF);
+      wifiSetState(WS_OFF, now);
+    }
+    wifiReconnectReq = false;
+    return;
+  }
+
+  // 配置变更后要求立即重连
+  if (wifiReconnectReq) {
+    wifiReconnectReq = false;
+    WiFi.disconnect(false, false);
+    wifiRetryAt = now;
+    wifiSetState(WS_FAILED, now);
+  }
+
+  switch (wifiState) {
+    case WS_OFF:
+    case WS_FAILED:
+      if ((int32_t)(now - wifiRetryAt) >= 0) wifiBeginConnect(now);
+      break;
+
+    case WS_CONNECTING:
+      if (WiFi.status() == WL_CONNECTED) {
+        wifiConnects++;
+        wifiEverConnected = true;
+        wifiSetState(WS_CONNECTED, now);
+        startNtpSync();          // 连上后立即触发 NTP 校时（后台 SNTP，不阻塞）
+        wxNextDueAt = 0;         // 连上后立即拉取一次天气
+        wxForceRefresh = true;   // 首次获取不受刷新间隔限制
+      } else if ((uint32_t)(now - wifiAttemptAt) >= WIFI_CONNECT_TIMEOUT_MS) {
+        wifiFailures++;
+        WiFi.disconnect(false, false);
+        wifiRetryAt = now + WIFI_RETRY_INTERVAL_MS;
+        wifiSetState(WS_FAILED, now);
+      }
+      break;
+
+    case WS_CONNECTED:
+      if (WiFi.status() != WL_CONNECTED) {
+        // 掉线：2 秒后重新发起连接；连续失败会走 15 秒重试间隔
+        wifiDisconnects++;
+        WiFi.disconnect(false, false);
+        wifiRetryAt = now + 2000UL;
+        wifiSetState(WS_FAILED, now);
+      }
+      break;
+  }
+}
+
+// ================= v5.0 在线天气（Open-Meteo 免费接口，HTTP 明文，无需 TLS / API Key） =================
+static String urlEncode(const String& s) {
+  static const char* hex = "0123456789ABCDEF";
+  String out;
+  out.reserve(s.length() * 3);
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t c = (uint8_t)s[i];
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+        c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 0x0F];
+    }
+  }
+  return out;
+}
+
+// 发起 HTTP GET，成功（200）时把响应正文写入 out
+static bool httpGetText(const String& url, String& out, int& httpCode, uint32_t timeoutMs) {
+  httpCode = 0;
+  out = "";
+  WiFiClient client;
+  HTTPClient http;
+  http.setTimeout((uint16_t)timeoutMs);
+  http.setConnectTimeout((int32_t)timeoutMs);
+  if (!http.begin(client, url)) {
+    wxLastHttpCode = -1;
+    return false;
+  }
+  httpCode = http.GET();
+  wxLastHttpCode = httpCode;
+  const bool ok = (httpCode == HTTP_CODE_OK);
+  if (ok) out = http.getString();
+  http.end();
+  return ok;
+}
+
+// 从 i 位置解析 JSON 数字（支持负号 / 小数 / 指数）
+static bool parseJsonNumberAt(const String& src, int i, int end, float& out) {
+  if (end > (int)src.length()) end = (int)src.length();
+  while (i < end && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) i++;
+  if (i >= end) return false;
+  bool neg = false;
+  if (src[i] == '-') { neg = true; i++; }
+  int digits = 0;
+  double v = 0.0;
+  while (i < end && src[i] >= '0' && src[i] <= '9') { v = v * 10.0 + (src[i] - '0'); i++; digits++; }
+  if (i < end && src[i] == '.') {
+    i++;
+    double frac = 0.1;
+    while (i < end && src[i] >= '0' && src[i] <= '9') { v += (src[i] - '0') * frac; frac *= 0.1; i++; digits++; }
+  }
+  if (i < end && (src[i] == 'e' || src[i] == 'E')) {
+    i++;
+    if (i < end && (src[i] == '+' || src[i] == '-')) i++;
+    while (i < end && src[i] >= '0' && src[i] <= '9') i++;
+  }
+  if (!digits) return false;
+  out = (float)(neg ? -v : v);
+  return true;
+}
+
+// 在 src[start..end) 范围内查找 "key": 后的数字
+static bool jsonNumberIn(const String& src, int start, int end, const char* key, float& out) {
+  if (start < 0) start = 0;
+  if (end > (int)src.length()) end = (int)src.length();
+  if (start >= end) return false;
+  String pat = String("\"") + key + "\"";
+  int k = src.indexOf(pat, start);
+  if (k < 0 || k >= end) return false;
+  int i = k + (int)pat.length();
+  while (i < end && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) i++;
+  if (i >= end || src[i] != ':') return false;
+  return parseJsonNumberAt(src, i + 1, end, out);
+}
+
+// 找到 "key": { ... } 对象的内部范围 [start, end)
+static bool jsonObjectRange(const String& src, const char* key, int& start, int& end) {
+  String pat = String("\"") + key + "\"";
+  int k = src.indexOf(pat);
+  if (k < 0) return false;
+  int lb = src.indexOf('{', k + (int)pat.length());
+  if (lb < 0) return false;
+  int rb = src.indexOf('}', lb + 1);
+  if (rb < 0) return false;
+  start = lb + 1;
+  end = rb;
+  return true;
+}
+
+// 在 src[from..to) 内查找 "key":[数字,...] 的第一个数字
+static bool jsonArrayFirst(const String& src, int from, int to, const char* key, float& out) {
+  String pat = String("\"") + key + "\"";
+  int k = src.indexOf(pat, from);
+  if (k < 0 || k >= to) return false;
+  int lb = src.indexOf('[', k + (int)pat.length());
+  if (lb < 0 || lb >= to) return false;
+  return parseJsonNumberAt(src, lb + 1, to, out);
+}
+
+// 严格解析浮点数（整段必须都是数字）
+static bool parseFloatStrict(const String& s, float& out) {
+  String t = s;
+  t.trim();
+  if (!t.length() || t.length() > 16) return false;
+  char* endp = nullptr;
+  float v = strtof(t.c_str(), &endp);
+  if (endp == t.c_str() || *endp != '\0') return false;
+  out = v;
+  return true;
+}
+
+// WMO 天气代码 → 中文描述
+static const char* wmoDescCn(int code) {
+  switch (code) {
+    case 0: return "晴";
+    case 1: return "基本晴朗";
+    case 2: return "多云";
+    case 3: return "阴";
+    case 45: case 48: return "雾";
+    case 51: case 53: return "毛毛雨";
+    case 55: case 56: case 57: return "冻毛毛雨";
+    case 61: case 80: return "小雨";
+    case 63: case 81: return "中雨";
+    case 65: case 82: return "大雨";
+    case 66: case 67: return "冻雨";
+    case 71: case 85: return "小雪";
+    case 73: case 77: return "中雪";
+    case 75: case 86: return "大雪";
+    case 95: return "雷阵雨";
+    case 96: case 99: return "雷雨冰雹";
+    default: return "未知";
+  }
+}
+
+// ================= v5.0 在线天气获取（Open-Meteo，HTTP 明文，无需 TLS / API Key） =================
+void weatherRequestRefresh() {
+  wxForceRefresh = true;
+  wxNextDueAt = 0;
+  disp.dirty = true;
+  menuNeedsRedraw = true;
+}
+
+// 解析经纬度：优先使用手动配置的 lat/lon；否则用城市名地理编码（结果缓存到 wxResolved*）
+static bool resolveLocation(float& lat, float& lon, char* err, size_t errSize) {
+  if (wxLat.length() && wxLon.length()) {
+    float a = 0, b = 0;
+    if (parseFloatStrict(wxLat, a) && parseFloatStrict(wxLon, b) &&
+        a >= -90.0f && a <= 90.0f && b >= -180.0f && b <= 180.0f) {
+      lat = a;
+      lon = b;
+      return true;
+    }
+    strlcpy(err, "bad latlon", errSize);
+    return false;
+  }
+  if (wxLat.length() || wxLon.length()) {
+    strlcpy(err, "latlon incomplete", errSize);
+    return false;
+  }
+  if (wxGeoResolved) {
+    lat = wxResolvedLat;
+    lon = wxResolvedLon;
+    return true;
+  }
+  if (wxCity.length() == 0) {
+    strlcpy(err, "no city", errSize);
+    return false;
+  }
+
+  String url = "http://geocoding-api.open-meteo.com/v1/search?name=";
+  url += urlEncode(wxCity);
+  url += "&count=1&language=zh&format=json";
+  String body;
+  int code = 0;
+  if (!httpGetText(url, body, code, 6000)) {
+    if (code > 0) snprintf(err, errSize, "geo http %d", code);
+    else strlcpy(err, "geo connect", errSize);
+    return false;
+  }
+  int k = body.indexOf("\"results\"");
+  if (k < 0) { strlcpy(err, "geo parse", errSize); return false; }
+  int lb = body.indexOf('[', k);
+  int rb = (lb >= 0) ? body.indexOf(']', lb) : -1;
+  if (lb < 0 || rb <= lb) { strlcpy(err, "city not found", errSize); return false; }
+  float a = 0, b = 0;
+  if (!jsonNumberIn(body, lb, rb, "latitude", a) ||
+      !jsonNumberIn(body, lb, rb, "longitude", b)) {
+    strlcpy(err, "geo parse", errSize);
+    return false;
+  }
+  wxResolvedLat = a;
+  wxResolvedLon = b;
+  wxGeoResolved = true;
+  lat = a;
+  lon = b;
+  return true;
+}
+
+// 空气质量（欧洲 AQI + PM2.5），失败只影响空气字段，不影响天气主体
+static bool fetchAirQuality(float lat, float lon, int16_t& aqiOut, int16_t& pm25Out,
+                            char* err, size_t errSize) {
+  aqiOut = -1;
+  pm25Out = -1;
+  String url = "http://air-quality-api.open-meteo.com/v1/air-quality?latitude=";
+  url += String(lat, 4);
+  url += "&longitude=";
+  url += String(lon, 4);
+  url += "&current=european_aqi,pm2_5&timezone=auto";
+  String body;
+  int code = 0;
+  if (!httpGetText(url, body, code, 5000)) {
+    if (code > 0) snprintf(err, errSize, "aq http %d", code);
+    else strlcpy(err, "aq connect", errSize);
+    return false;
+  }
+  int cs = 0, ce = 0;
+  if (!jsonObjectRange(body, "current", cs, ce)) {
+    strlcpy(err, "aq parse", errSize);
+    return false;
+  }
+  float a = 0, p = 0;
+  if (!jsonNumberIn(body, cs, ce, "european_aqi", a)) {
+    strlcpy(err, "aq parse", errSize);
+    return false;
+  }
+  if (jsonNumberIn(body, cs, ce, "pm2_5", p) && p >= 0) {
+    pm25Out = (int16_t)clampInt((int)(p + 0.5f), 0, 2000);
+  }
+  aqiOut = (int16_t)clampInt((int)(a + 0.5f), 0, 500);
+  return true;
+}
+
+// 拉取一次完整天气（当前温度 / 湿度 / 天气代码 / 风速 + 今日最高最低 + 空气质量）
+static bool fetchWifiWeather(char* err, size_t errSize) {
+  float lat = 0, lon = 0;
+  if (!resolveLocation(lat, lon, err, errSize)) return false;
+
+  String url = "http://api.open-meteo.com/v1/forecast?latitude=";
+  url += String(lat, 4);
+  url += "&longitude=";
+  url += String(lon, 4);
+  url += "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m";
+  url += "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1";
+  String body;
+  int code = 0;
+  if (!httpGetText(url, body, code, 6000)) {
+    if (code > 0) snprintf(err, errSize, "wx http %d", code);
+    else strlcpy(err, "wx connect", errSize);
+    return false;
+  }
+  int cs = 0, ce = 0;
+  if (!jsonObjectRange(body, "current", cs, ce)) {
+    strlcpy(err, "wx parse", errSize);
+    return false;
+  }
+  float t = 0, wcode = 0;
+  if (!jsonNumberIn(body, cs, ce, "temperature_2m", t) ||
+      !jsonNumberIn(body, cs, ce, "weather_code", wcode)) {
+    strlcpy(err, "wx parse", errSize);
+    return false;
+  }
+  float h = -1, wind = -1;
+  if (!jsonNumberIn(body, cs, ce, "relative_humidity_2m", h)) h = -1;
+  if (!jsonNumberIn(body, cs, ce, "wind_speed_10m", wind)) wind = -1;
+
+  float tmax = t, tmin = t;
+  int ds = 0, de = 0;
+  if (jsonObjectRange(body, "daily", ds, de)) {
+    float v = 0;
+    if (jsonArrayFirst(body, ds, de, "temperature_2m_max", v)) tmax = v;
+    if (jsonArrayFirst(body, ds, de, "temperature_2m_min", v)) tmin = v;
+  }
+
+  int16_t aqi = -1, pm25 = -1;
+  char aerr[24] = "";
+  fetchAirQuality(lat, lon, aqi, pm25, aerr, sizeof(aerr));
+
+  weatherInfo.valid = true;
+  if (wxCity.length()) fitUtf8(weatherInfo.city, sizeof(weatherInfo.city), wxCity.c_str(), 7, false);
+  else strlcpy(weatherInfo.city, "当前位置", sizeof(weatherInfo.city));
+  strlcpy(weatherInfo.desc, wmoDescCn((int)(wcode + 0.5f)), sizeof(weatherInfo.desc));
+  weatherInfo.temp = (int16_t)clampInt((int)(t >= 0 ? t + 0.5f : t - 0.5f), -90, 70);
+  weatherInfo.tmin = (int16_t)clampInt((int)(tmin >= 0 ? tmin + 0.5f : tmin - 0.5f), -90, 70);
+  weatherInfo.tmax = (int16_t)clampInt((int)(tmax >= 0 ? tmax + 0.5f : tmax - 0.5f), -90, 70);
+  weatherInfo.humidity = (h >= 0) ? (int8_t)clampInt((int)(h + 0.5f), 0, 100) : -1;
+  weatherInfo.wind = (wind >= 0) ? (int16_t)clampInt((int)(wind + 0.5f), 0, 300) : -1;
+  weatherInfo.code = (uint16_t)clampInt((int)(wcode + 0.5f), 0, 99);
+  weatherInfo.aqi = aqi;
+  weatherInfo.pm25 = pm25;
+  strlcpy(weatherInfo.source, "wifi", sizeof(weatherInfo.source));
+  weatherInfo.lastUpdate = millis();
+  return true;
+}
+
+// 按间隔自动刷新；失败 30 秒后重试；只在 WiFi 已连接时运行
+void weatherTick(uint32_t now) {
+  if (!wifiOn || !wxOn || wifiSsid.length() == 0) return;
+  if (wifiState != WS_CONNECTED) return;
+  if (!wxForceRefresh && (int32_t)(now - wxNextDueAt) < 0) return;
+
+  wxForceRefresh = false;
+  wxLastAttemptAt = now;
+  char err[32] = "";
+  if (fetchWifiWeather(err, sizeof(err))) {
+    wxFetchCount++;
+    wxFailCount = 0;
+    wxLastOkAt = millis();
+    wxNextDueAt = millis() + (uint32_t)wxInterval * 60000UL;
+    wxLastError[0] = '\0';
+  } else {
+    wxFailCount++;
+    strlcpy(wxLastError, err, sizeof(wxLastError));
+    wxNextDueAt = millis() + 30000UL;
+  }
+  disp.dirty = true;
+  menuNeedsRedraw = true;
 }
 
 // ---------- 屏幕相关串口命令实现 ----------
@@ -2902,7 +4248,7 @@ void cmdPcQuery() {
 
 void cmdWeatherQuery() {
   String j;
-  j.reserve(260);
+  j.reserve(360);
   j = "{\"valid\":";
   j += weatherInfo.valid ? "true" : "false";
   j += ",\"city\":\""; j += jsonEscape(weatherInfo.city);
@@ -2911,8 +4257,12 @@ void cmdWeatherQuery() {
   j += ",\"tmin\":";   j += String((int)weatherInfo.tmin);
   j += ",\"tmax\":";   j += String((int)weatherInfo.tmax);
   j += ",\"hum\":";    j += String((int)weatherInfo.humidity);
+  j += ",\"wind\":";   j += String((int)weatherInfo.wind);
+  j += ",\"aqi\":";    j += String((int)weatherInfo.aqi);
+  j += ",\"pm25\":";   j += String((int)weatherInfo.pm25);
   j += ",\"code\":";   j += String((int)weatherInfo.code);
-  j += ",\"age\":";
+  j += ",\"source\":\""; j += jsonEscape(weatherInfo.source);
+  j += "\",\"age\":";
   j += weatherInfo.valid ? String((unsigned long)((millis() - weatherInfo.lastUpdate) / 1000UL)) : String(0);
   j += "}";
   txJson(j);
@@ -2924,16 +4274,20 @@ void cmdDispQuery() {
     case DPAGE_PC:      pn = "pc"; break;
     case DPAGE_WEATHER: pn = "weather"; break;
     case DPAGE_ANIM:    pn = "anim"; break;
+    case DPAGE_NET:     pn = "net"; break;
     default: break;
   }
+  char tbuf[24] = "";
+  formatLocalTime("%Y-%m-%d %H:%M:%S", tbuf, sizeof(tbuf));
+
   String j;
-  j.reserve(300);
+  j.reserve(460);
   j = "{\"present\":"; j += disp.present ? "true" : "false";
   j += ",\"page\":";   j += String((int)disp.page);
   j += ",\"pageName\":\""; j += pn;
   j += "\",\"auto\":"; j += disp.autoRotate ? "true" : "false";
   j += ",\"bright\":"; j += String((int)disp.brightness);
-  j += ",\"width\":160,\"height\":128,\"pages\":4";
+  j += ",\"width\":160,\"height\":128,\"pages\":5";
   j += ",\"sprite\":"; j += disp.canvasReady ? "true" : "false";
   j += ",\"psram\":";  j += psramFound() ? "true" : "false";
   j += ",\"pc\":";     j += pcStats.valid ? "true" : "false";
@@ -2942,7 +4296,12 @@ void cmdDispQuery() {
   j += ",\"stream\":"; j += animStreamActive ? "true" : "false";
   j += ",\"frames\":"; j += String((unsigned long)animFramesReceived);
   j += ",\"dropped\":"; j += String((unsigned long)animFramesDropped);
-  j += "}";
+  j += ",\"wifi\":\""; j += wifiStateKey();
+  j += "\",\"wx\":";   j += wxOn ? "true" : "false";
+  j += ",\"menu\":";   j += (uiMode != UI_NORMAL) ? "true" : "false";
+  j += ",\"tz\":\"";   j += jsonEscape(tzRule.c_str());
+  j += "\",\"time\":\""; j += tbuf;
+  j += "\"}";
   txJson(j);
 }
 
@@ -3008,25 +4367,28 @@ void cmdPcStats(const String& args) {
   txOk();
 }
 
-// WEA city=..;temp=<C>;desc=..;hum=<0-100>;tmin=<C>;tmax=<C>;code=<WMO>
+// WEA city=..;temp=<C>;desc=..;hum=<0-100>;tmin=<C>;tmax=<C>;code=<WMO>[;wind=<km/h>;aqi=<0-500>;pm25=<ug/m3>]
+// 与设备端在线天气共用 weatherInfo（后写覆盖），source 标记为 "pc"
 void cmdWeather(const String& args) {
-  KvPair kv[10];
-  const int n = parsePairs(args, kv, 10);
+  KvPair kv[12];
+  const int n = parsePairs(args, kv, 12);
   if (!n) { txErr("empty"); return; }
 
-  char city[24], desc[24];
+  char city[24], desc[32];
   city[0] = '\0';
   desc[0] = '\0';
   bool hasTemp = false, hasTmin = false, hasTmax = false, hasHum = false, hasCode = false;
+  bool hasWind = false, hasAqi = false, hasPm25 = false;
   int temp = 0, tmin = 0, tmax = 0, hum = -1, code = 0;
+  int wind = -1, aqi = -1, pm25 = -1;
 
   for (int i = 0; i < n; i++) {
     const String& k = kv[i].key;
     const String& val = kv[i].value;
     if (k == "city") {
-      copyAscii(val.c_str(), city, sizeof(city));
+      fitUtf8(city, sizeof(city), val.c_str(), 11, true);
     } else if (k == "desc") {
-      copyAscii(val.c_str(), desc, sizeof(desc));
+      fitUtf8(desc, sizeof(desc), val.c_str(), 15, true);
     } else if (k == "temp" || k == "tmin" || k == "tmax") {
       int v = 0;
       if (!parseIntStrict(val, v) || v < -90 || v > 70) { txErr("bad temp"); return; }
@@ -3043,6 +4405,21 @@ void cmdWeather(const String& args) {
       if (!parseIntStrict(val, v) || v < 0 || v > 99) { txErr("bad code"); return; }
       code = v;
       hasCode = true;
+    } else if (k == "wind") {
+      int v = 0;
+      if (!parseIntStrict(val, v) || v < -1 || v > 300) { txErr("bad wind"); return; }
+      wind = v;
+      hasWind = true;
+    } else if (k == "aqi") {
+      int v = 0;
+      if (!parseIntStrict(val, v) || v < -1 || v > 500) { txErr("bad aqi"); return; }
+      aqi = v;
+      hasAqi = true;
+    } else if (k == "pm25") {
+      int v = 0;
+      if (!parseIntStrict(val, v) || v < -1 || v > 2000) { txErr("bad pm25"); return; }
+      pm25 = v;
+      hasPm25 = true;
     } else {
       txErr("unknown field");
       return;
@@ -3058,14 +4435,19 @@ void cmdWeather(const String& args) {
   weatherInfo.tmin = (int16_t)tmin;
   weatherInfo.tmax = (int16_t)tmax;
   weatherInfo.humidity = hasHum ? (int8_t)hum : -1;
+  weatherInfo.wind = hasWind ? (int16_t)wind : -1;
+  weatherInfo.aqi = hasAqi ? (int16_t)aqi : -1;
+  weatherInfo.pm25 = hasPm25 ? (int16_t)pm25 : -1;
   weatherInfo.code = hasCode ? (uint16_t)code : 0;
+  strlcpy(weatherInfo.source, "pc", sizeof(weatherInfo.source));
   weatherInfo.valid = true;
   weatherInfo.lastUpdate = millis();
-  if (disp.page == DPAGE_WEATHER) disp.dirty = true;
+  if (disp.page == DPAGE_WEATHER || disp.page == DPAGE_NET) disp.dirty = true;
+  menuNeedsRedraw = true;
   txOk();
 }
 
-// DISP page=<0-3|status|pc|weather|anim|next|prev>;auto=<0|1>;bright=<0-100>
+// DISP page=<0-4|status|pc|weather|anim|net|next|prev>;auto=<0|1>;bright=<0-100>
 void cmdDisp(const String& args) {
   KvPair kv[8];
   const int n = parsePairs(args, kv, 8);
@@ -3089,6 +4471,7 @@ void cmdDisp(const String& args) {
       else if (lv == "pc") newPage = (int)DPAGE_PC;
       else if (lv == "weather") newPage = (int)DPAGE_WEATHER;
       else if (lv == "anim") newPage = (int)DPAGE_ANIM;
+      else if (lv == "net") newPage = (int)DPAGE_NET;
       else {
         int pv = 0;
         if (!parseIntStrict(v, pv) || pv < 0 || pv >= (int)DPAGE_COUNT) { txErr("bad page"); return; }
@@ -3119,6 +4502,278 @@ void cmdDisp(const String& args) {
   }
   disp.dirty = true;
   displaySaveSettings();
+  txOk();
+}
+
+// ---------- v5.0 WiFi / 在线天气配置命令 ----------
+static bool parseOnOff(const String& raw, bool& out) {
+  String v = raw;
+  v.trim();
+  v.toLowerCase();
+  if (v == "1" || v == "true" || v == "on") { out = true; return true; }
+  if (v == "0" || v == "false" || v == "off") { out = false; return true; }
+  return false;
+}
+
+// WIFI? → 当前 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）
+void cmdWifiQuery() {
+  const bool conn = (wifiState == WS_CONNECTED);
+  char tbuf[24] = "";
+  formatLocalTime("%Y-%m-%d %H:%M:%S", tbuf, sizeof(tbuf));
+
+  String j;
+  j.reserve(560);
+  j = "{\"enabled\":";     j += wifiOn ? "true" : "false";
+  j += ",\"configured\":"; j += (wifiSsid.length() > 0) ? "true" : "false";
+  j += ",\"state\":\"";    j += wifiStateKey(); j += "\"";
+  j += ",\"ssid\":\"";     j += jsonEscape(wifiSsid.c_str()); j += "\"";
+  j += ",\"ip\":\"";
+  if (conn) j += WiFi.localIP().toString();
+  j += "\"";
+  j += ",\"rssi\":";       j += String(conn ? (int)WiFi.RSSI() : 0);
+  j += ",\"city\":\"";     j += jsonEscape(wxCity.c_str()); j += "\"";
+  j += ",\"lat\":\"";      j += jsonEscape(wxLat.c_str()); j += "\"";
+  j += ",\"lon\":\"";      j += jsonEscape(wxLon.c_str()); j += "\"";
+  j += ",\"wx\":";         j += wxOn ? "true" : "false";
+  j += ",\"wxInterval\":"; j += String(wxInterval);
+  j += ",\"tz\":\"";       j += jsonEscape(tzRule.c_str()); j += "\"";
+  j += ",\"timeSynced\":"; j += (time(nullptr) >= 1700000000) ? "true" : "false";
+  j += ",\"time\":\"";     j += tbuf; j += "\"";
+  j += ",\"weather\":";    j += weatherInfo.valid ? "true" : "false";
+  j += ",\"source\":\"";   j += jsonEscape(weatherInfo.source); j += "\"";
+  j += ",\"weatherAge\":";
+  j += weatherInfo.valid ? String((unsigned long)((millis() - weatherInfo.lastUpdate) / 1000UL)) : String(0);
+  j += ",\"err\":\"";      j += jsonEscape(wxLastError); j += "\"";
+  j += ",\"led\":";        j += ledEnabled ? "true" : "false";
+  j += ",\"bootAnim\":";   j += bootAnimEnabled ? "true" : "false";
+  j += ",\"connects\":";   j += String((unsigned long)wifiConnects);
+  j += ",\"failures\":";   j += String((unsigned long)wifiFailures);
+  j += ",\"disconnects\":"; j += String((unsigned long)wifiDisconnects);
+  j += ",\"wxFetches\":";  j += String((unsigned long)wxFetchCount);
+  j += ",\"wxFails\":";    j += String((unsigned long)wxFailCount);
+  j += "}";
+  txJson(j);
+}
+
+// WIFI on=<0|1>;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=<0|1>;wxinterval=<5-120>;tz=..;refresh=1
+// 语义：
+//   - 传 pass 键（即使为空）才修改密码，空密码 = 开放网络；不传 pass 保留原密码
+//   - 修改 SSID / 密码 / 开关后立即重连；修改城市 / 经纬度 / 天气开关后立即重新获取天气
+//   - refresh=1 触发一次立即刷新（等同 WIFI refresh）
+void cmdWifi(const String& args) {
+  KvPair kv[16];
+  const int n = parsePairs(args, kv, 16);
+  if (!n) { txErr("empty"); return; }
+
+  bool newWifiOn = wifiOn;
+  bool newWxOn = wxOn;
+  bool newRefresh = false;
+  String newSsid = wifiSsid;
+  String newPass = wifiPass;
+  String newCity = wxCity;
+  String newLat = wxLat;
+  String newLon = wxLon;
+  String newTz = tzRule;
+  int newInterval = wxInterval;
+  bool anyConfig = false;
+  bool passGiven = false;
+
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    const String& val = kv[i].value;
+    if (k == "on" || k == "enabled" || k == "wifi") {
+      bool bv = false;
+      if (!parseOnOff(val, bv)) { txErr("bad on"); return; }
+      newWifiOn = bv;
+      anyConfig = true;
+    } else if (k == "ssid") {
+      if (val.length() > 32) { txErr("ssid too long"); return; }
+      newSsid = val;
+      anyConfig = true;
+    } else if (k == "pass" || k == "password") {
+      if (val.length() > 64) { txErr("pass too long"); return; }
+      newPass = val;
+      passGiven = true;
+      anyConfig = true;
+    } else if (k == "city") {
+      if (val.length() > 32) { txErr("city too long"); return; }
+      newCity = val;
+      anyConfig = true;
+    } else if (k == "lat" || k == "lon") {
+      float fv = 0;
+      if (val.length()) {
+        if (!parseFloatStrict(val, fv)) { txErr(k == "lat" ? "bad lat" : "bad lon"); return; }
+        if (k == "lat") {
+          if (fv < -90.0f || fv > 90.0f) { txErr("bad lat"); return; }
+        } else {
+          if (fv < -180.0f || fv > 180.0f) { txErr("bad lon"); return; }
+        }
+      }
+      if (k == "lat") newLat = val; else newLon = val;
+      anyConfig = true;
+    } else if (k == "wx" || k == "weather") {
+      bool bv = false;
+      if (!parseOnOff(val, bv)) { txErr("bad wx"); return; }
+      newWxOn = bv;
+      anyConfig = true;
+    } else if (k == "wxinterval" || k == "interval") {
+      int iv = 0;
+      if (!parseIntStrict(val, iv) || iv < 5 || iv > 120) { txErr("bad interval"); return; }
+      newInterval = iv;
+      anyConfig = true;
+    } else if (k == "tz") {
+      String tv = val;
+      tv.trim();
+      if (tv.length() < 1 || tv.length() > 40) { txErr("bad tz"); return; }
+      newTz = tv;
+      anyConfig = true;
+    } else if (k == "refresh") {
+      bool bv = false;
+      if (!parseOnOff(val, bv)) { txErr("bad refresh"); return; }
+      newRefresh = bv;
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+
+  const bool onChanged     = (newWifiOn != wifiOn);
+  const bool ssidChanged   = (newSsid != wifiSsid);
+  const bool passChanged   = passGiven && (newPass != wifiPass);
+  const bool wxChanged     = (newWxOn != wxOn);
+  const bool locChanged    = (newCity != wxCity) || (newLat != wxLat) || (newLon != wxLon);
+  const bool tzChanged     = (newTz != tzRule);
+  const bool intervalChanged = (newInterval != wxInterval);
+
+  wifiOn = newWifiOn;
+  wxOn = newWxOn;
+  wifiSsid = newSsid;
+  wifiPass = newPass;
+  wxCity = newCity;
+  wxLat = newLat;
+  wxLon = newLon;
+  tzRule = newTz;
+  wxInterval = newInterval;
+
+  if (anyConfig) saveNetSettings();
+
+  if (locChanged) {
+    wxGeoResolved = false;
+    wxNextDueAt = 0;
+    wxLastError[0] = '\0';
+  }
+  if ((intervalChanged || (wxChanged && wxOn)) && wxOn) wxNextDueAt = 0;
+  if (tzChanged && wifiState == WS_CONNECTED) startNtpSync();
+
+  if (!wifiOn || wifiSsid.length() == 0) {
+    wifiReconnectReq = false;
+    wifiTick(millis());          // 立即断开射频并进入 OFF
+  } else if (onChanged || ssidChanged || passChanged) {
+    wifiReconnectReq = true;
+    wifiTick(millis());          // 立即按新配置重连
+  }
+
+  if (newRefresh) weatherRequestRefresh();
+  disp.dirty = true;
+  menuNeedsRedraw = true;
+  txOk();
+}
+
+// WIFI scan → 阻塞扫描附近网络（按信号强度排序、去重、最多 24 个，不返回隐藏网络）
+void cmdWifiScan() {
+  const wifi_mode_t prevMode = WiFi.getMode();
+  if (prevMode == WIFI_OFF) WiFi.mode(WIFI_STA);
+  const int n = WiFi.scanNetworks(false, true);
+
+  static String scanSsid[32];
+  static int32_t scanRssi[32];
+  static uint8_t scanEnc[32];
+  int m = 0;
+  if (n > 0) {
+    const int lim = (n < 128) ? n : 128;
+    for (int i = 0; i < lim; i++) {
+      String s = WiFi.SSID(i);
+      if (s.length() == 0) continue;          // 隐藏网络跳过
+      const int32_t r = (int32_t)WiFi.RSSI(i);
+      const uint8_t e = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? 0 : 1;
+      int found = -1;
+      for (int k = 0; k < m; k++) {
+        if (scanSsid[k] == s) { found = k; break; }
+      }
+      if (found >= 0) {
+        if (r > scanRssi[found]) { scanRssi[found] = r; scanEnc[found] = e; }
+      } else if (m < 32) {
+        scanSsid[m] = s;
+        scanRssi[m] = r;
+        scanEnc[m] = e;
+        m++;
+      }
+    }
+  }
+  WiFi.scanDelete();
+  if (prevMode == WIFI_OFF && !wifiOn) WiFi.mode(WIFI_OFF);
+
+  for (int i = 0; i < m; i++) {
+    for (int k = i + 1; k < m; k++) {
+      if (scanRssi[k] > scanRssi[i]) {
+        String ts = scanSsid[i]; scanSsid[i] = scanSsid[k]; scanSsid[k] = ts;
+        int32_t tr = scanRssi[i]; scanRssi[i] = scanRssi[k]; scanRssi[k] = tr;
+        uint8_t te = scanEnc[i]; scanEnc[i] = scanEnc[k]; scanEnc[k] = te;
+      }
+    }
+  }
+
+  String j;
+  j.reserve(64 + m * 48);
+  j = "{\"networks\":[";
+  int shown = 0;
+  for (int i = 0; i < m && shown < 24; i++) {
+    if (shown) j += ',';
+    j += "{\"ssid\":\""; j += jsonEscape(scanSsid[i].c_str());
+    j += "\",\"rssi\":"; j += String((int)scanRssi[i]);
+    j += ",\"enc\":";    j += String((int)scanEnc[i]);
+    j += "}";
+    shown++;
+  }
+  j += "]}";
+  txJson(j);
+}
+
+// WIFI connect → 强制重新连接已保存的网络（已关闭 WiFi 时同时打开总开关）
+void cmdWifiConnect() {
+  if (wifiSsid.length() == 0) { txErr("no ssid"); return; }
+  wifiOn = true;
+  prefs.putBool("wifiOn", true);
+  wifiReconnectReq = true;
+  wxNextDueAt = 0;
+  wifiTick(millis());
+  disp.dirty = true;
+  menuNeedsRedraw = true;
+  txOk();
+}
+
+// WIFI reset → 清除已保存的 SSID / 密码并断开射频（其它设置保持不变）
+void cmdWifiReset() {
+  wifiSsid = "";
+  wifiPass = "";
+  prefs.putString("wifiSsid", "");
+  prefs.putString("wifiPass", "");
+  if (wifiState != WS_OFF || WiFi.getMode() != WIFI_OFF) {
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+  }
+  wifiReconnectReq = false;
+  wifiSetState(WS_OFF, millis());
+  wxGeoResolved = false;
+  wxLastError[0] = '\0';
+  disp.dirty = true;
+  menuNeedsRedraw = true;
+  txOk();
+}
+
+// WIFI refresh → 立即刷新一次在线天气（需 WiFi 已连接且在线天气开启）
+void cmdWifiRefresh() {
+  weatherRequestRefresh();
   txOk();
 }
 
@@ -3222,43 +4877,95 @@ void handleAnimStream(uint32_t now) {
   }
 }
 
-// ================= 开机效果 =================
-// 上电自检动画：两颗 LED 交替闪烁，随后蜂鸣器规律响几声。
-// 时长可通过下面的常量调整；不依赖按键声音开关，开机时始终执行。
-const uint16_t BOOT_LED_STEP_MS = 150;   // LED 每步持续时间
-const uint8_t  BOOT_LED_ROUNDS  = 3;     // LED 交替轮数（每轮亮两颗各一次）
-const uint16_t BOOT_BEEP_FREQ   = 2000;  // 蜂鸣器频率
-const uint16_t BOOT_BEEP_MS     = 70;    // 每声持续时间
-const uint16_t BOOT_BEEP_GAP_MS = 140;   // 每声之间的间隔
-const uint8_t  BOOT_BEEP_COUNT  = 3;     // 蜂鸣器响声次数
+// ================= v5.0 开机动画（约 5 秒：LED 节奏 + 蜂鸣器旋律 + 中文进度条） =================
+const uint32_t BOOT_ANIM_TOTAL_MS = 5000;
+const uint32_t BOOT_ANIM_STEP_MS  = 20;
 
-void bootAnimation() {
-  // 1. 两颗 LED 交替闪烁
-  for (uint8_t i = 0; i < BOOT_LED_ROUNDS; i++) {
-    digitalWrite(LED_MACRO, HIGH);
-    digitalWrite(LED_GAMEPAD, LOW);
-    delay(BOOT_LED_STEP_MS);
+// 开机动画期间也遵守“LED 指示灯”开关；关闭时只保留蜂鸣器与屏幕进度
+static void bootLedWrite(bool macroOn, bool gamepadOn) {
+  if (!ledEnabled) {
     digitalWrite(LED_MACRO, LOW);
-    digitalWrite(LED_GAMEPAD, HIGH);
-    delay(BOOT_LED_STEP_MS);
+    digitalWrite(LED_GAMEPAD, LOW);
+    return;
   }
-  digitalWrite(LED_MACRO, LOW);
-  digitalWrite(LED_GAMEPAD, LOW);
-  delay(80);
+  digitalWrite(LED_MACRO, macroOn ? HIGH : LOW);
+  digitalWrite(LED_GAMEPAD, gamepadOn ? HIGH : LOW);
+}
 
-  // 2. 蜂鸣器规律响几声
-  for (uint8_t i = 0; i < BOOT_BEEP_COUNT; i++) {
-    tone(BUZZER_PIN, BOOT_BEEP_FREQ, BOOT_BEEP_MS);
-    delay(BOOT_BEEP_GAP_MS);
+// 非阻塞蜂鸣：tone() 自带时长，主循环继续跑 LED 与进度条
+static void bootBeep(uint16_t freq, uint16_t durMs) {
+  tone(BUZZER_PIN, freq, durMs);
+}
+
+// 开机自检动画：总时长 5 秒，每 20ms 一步更新 LED 节奏与进度条，
+// 蜂鸣器按预排旋律发声；可在系统菜单“开机动画”中关闭。
+void bootAnimation() {
+  if (!bootAnimEnabled) {
+    displaySplashProgress(100, "跳过开机动画");
+    delay(350);
+    return;
   }
+
+  static const uint16_t BEEP_AT[18]   = {200, 600, 1000, 1350, 1600, 1850, 2150, 2500, 2720,
+                                         2940, 3160, 3420, 3700, 3900, 4100, 4300, 4550, 4700};
+  static const uint16_t BEEP_FREQ[18] = {784, 988, 1175, 1319, 1319, 1568, 1976, 1568, 1319,
+                                         1047, 1319, 1568, 1047, 1319, 1568, 2093, 1568, 2093};
+  static const uint16_t BEEP_DUR[18]  = {70, 70, 90, 80, 80, 90, 120, 70, 70,
+                                         70, 90, 120, 80, 80, 80, 100, 100, 220};
+  static const char* STAGES[4] = {"LED 指示灯自检", "蜂鸣器自检", "加载配置", "准备就绪"};
+
+  const uint32_t start = millis();
+  int nextBeep = 0;
+  int lastStage = -1;
+  uint32_t lastUi = 0xFFFFFFFFUL;
+
+  for (;;) {
+    const uint32_t t = millis() - start;
+    if (t >= BOOT_ANIM_TOTAL_MS) break;
+
+    // LED 节奏：交替 -> 同时方波 -> 加快交替 -> 长亮 + 快速交替 + 常亮收尾
+    uint8_t pat = 0;   // bit0 = LED_MACRO, bit1 = LED_GAMEPAD
+    if (t < 1200) {
+      pat = (((t / 120) & 1) == 0) ? 0x01 : 0x02;
+    } else if (t < 2400) {
+      if (t < 1800) pat = ((((t - 1200) / 200) & 1) == 0) ? 0x03 : 0x00;
+      else pat = ((((t - 1800) / 100) & 1) == 0) ? 0x01 : 0x02;
+    } else if (t < 3600) {
+      if (t < 3000) pat = ((((t - 2400) / 120) & 1) == 0) ? 0x01 : 0x02;
+      else pat = ((((t - 3000) / 60) & 1) == 0) ? 0x01 : 0x02;
+    } else {
+      if (t < 4300) pat = 0x03;
+      else if (t < 4700) pat = ((((t - 4300) / 40) & 1) == 0) ? 0x01 : 0x02;
+      else pat = 0x03;
+    }
+    bootLedWrite((pat & 0x01) != 0, (pat & 0x02) != 0);
+
+    while (nextBeep < 18 && t >= BEEP_AT[nextBeep]) {
+      bootBeep(BEEP_FREQ[nextBeep], BEEP_DUR[nextBeep]);
+      nextBeep++;
+    }
+
+    int stage = 0;
+    if (t >= 3600) stage = 3;
+    else if (t >= 2400) stage = 2;
+    else if (t >= 1200) stage = 1;
+
+    const int pct = (int)((t * 100UL) / BOOT_ANIM_TOTAL_MS);
+    if (stage != lastStage || lastUi == 0xFFFFFFFFUL || (uint32_t)(t - lastUi) >= 60UL) {
+      lastStage = stage;
+      lastUi = t;
+      displaySplashProgress(pct, STAGES[stage]);
+    }
+    delay(BOOT_ANIM_STEP_MS);
+  }
+
   noTone(BUZZER_PIN);
-
-  // 3. 两颗同时亮一下表示自检完成，随后熄灭交给模式指示
-  digitalWrite(LED_MACRO, HIGH);
-  digitalWrite(LED_GAMEPAD, HIGH);
+  bootLedWrite(false, false);
+  displaySplashProgress(100, "准备就绪");
+  delay(180);
+  bootLedWrite(true, true);
   delay(120);
-  digitalWrite(LED_MACRO, LOW);
-  digitalWrite(LED_GAMEPAD, LOW);
+  bootLedWrite(false, false);
 }
 
 // ================= Setup =================
@@ -3294,29 +5001,36 @@ void setup() {
 
   prefs.begin("macropad", false);
   loadConfig();
+  loadSystemSettings();   // v5.0：WiFi / 在线天气 / 时区 / 开关（NVS）
 
-  // 屏幕：先初始化并显示启动画面，再执行 LED/蜂鸣器开机动画
+  // 屏幕：初始化并显示启动画面，再执行与 LED / 蜂鸣器同步的开机动画
   displayInit();
   displayLoadSettings();
-  displaySplash();
-  bootAnimation();
+  drawSplashFrame();
+  displaySplashProgress(0, "正在启动...");
 
+  // USB HID：在开机动画之前就绪，电脑可在动画期间完成枚举
   Keyboard.begin();
   Consumer.begin();
   Gamepad.begin();
   Mouse.begin();
   USB.begin();
-
   hidLocked = false;   // 上电默认解锁；网页连接后会自动 LOCK 1
+
+  bootAnimation();
 
   updateMode(true);
 
+  // WiFi：用 NVS 中保存的凭据自动连接（首次需先用配置工具经 USB 写入），之后无需再配置
+  wifiRetryAt = millis();
+  wifiTick(millis());
+
   Serial.println();
   Serial.println("====================================");
-  Serial.println("ESP32-S3 MacroPad ready (USB HID)");
-  Serial.printf("Firmware: %s (%s)\n", FW_VERSION, FW_BUILD);
-  Serial.println("WiFi: disabled");
-  Serial.printf("Display: ST7735S 160x128, pages=4, hold knob to switch\n");
+  Serial.println("ESP32-S3 MacroPad ready (USB HID + WiFi)");
+  Serial.printf("Firmware: %s (%s) protocol %d\n", FW_VERSION, FW_BUILD, FW_PROTOCOL);
+  Serial.printf("WiFi: %s, state=%s\n", wifiOn ? "enabled" : "disabled", wifiStateKey());
+  Serial.println("Display: ST7735S 160x128, pages=5, Chinese UI, hold knob for menu");
   Serial.println("Config: USB serial, type HELP? for commands");
   Serial.println("====================================");
 }
@@ -3378,16 +5092,16 @@ void loop() {
     if (anyPressed) resetHIDStates();
   }
 
-  int mIdx = modeIndex(currentMode);
-  if (mIdx >= 0) {
-    processEncoderRotation(now);
-    scanEncoderSwitch(mIdx, now);
-  }
+  // 编码器：常态下旋转输出 HID、短按执行配置动作、长按打开系统菜单；
+  // 菜单打开时旋转只移动光标 / 调值，短按确认，长按返回 / 取消。
+  const int mIdx = modeIndex(currentMode);
+  processEncoderRotation(now);
+  scanEncoderSwitch(mIdx, now);
   processEncoderSwitchLong(now);
 
+  wifiTick(now);
+  if (!animStreamActive) weatherTick(now);   // 推流期间不做阻塞 HTTP，避免打断动画
   displayTick(now);
 
   serialPump();
 }
-
-

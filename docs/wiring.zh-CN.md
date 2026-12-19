@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "4.0.0"`）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.0.0"`，`FW_PROTOCOL 4`）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -8,10 +8,12 @@
 > - 所有按键、模式开关、编码器都是 **一端接 GPIO、另一端接 GND**，使用芯片内部上拉，**按下为低电平**。
 > - 两个 LED 是 **高电平点亮**，必须串限流电阻。
 > - 蜂鸣器接 **无源蜂鸣器**，由 `tone()` 驱动。
-> - v4.0.0 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
->   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128。
+> - v4.0.0 / v5.0.0 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
+>   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128，5 页中文界面（v5）。
+> - v5.0.0 的 **WiFi 使用 ESP32-S3 模组内置天线（2.4GHz）**，**不需要额外接线，也不占用任何 GPIO**；不配置 WiFi 也能离线使用。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
->   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 的 TFT 引脚已避开）。
+>   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 / v5 的 TFT 引脚已避开）。
+> - v5.0.0 固件约 1.36MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）。
 
 ---
 
@@ -36,7 +38,7 @@
 | 蜂鸣器 | `BUZZER_PIN` | **GPIO21** | 输出 | — | `tone()`，建议无源蜂鸣器 |
 | 编码器 A 相 / CLK | `ENC_CLK_PIN` | **GPIO2** | 输入 | 低 | 内部上拉 |
 | 编码器 B 相 / DT | `ENC_DT_PIN` | **GPIO3** | 输入 | 低 | 内部上拉，见第 12 节注意事项 |
-| 编码器按键 | `ENC_SW_PIN` | **GPIO14** | 输入 | 低 | 内部上拉，另一端接 GND；短按执行动作，长按切屏 |
+| 编码器按键 | `ENC_SW_PIN` | **GPIO14** | 输入 | 低 | 内部上拉，另一端接 GND；短按执行动作，长按 ≥0.65s 打开屏幕系统菜单（v5.0.0；v4 为切页） |
 | TFT SCL / SCK | `TFT_SCLK_PIN` | **GPIO39** | 输出 | — | SPI 时钟（SPI2），接模块 `SCL`/`SCK` |
 | TFT SDA / MOSI | `TFT_MOSI_PIN` | **GPIO40** | 输出 | — | SPI 数据，接模块 `SDA`/`MOSI` |
 | TFT CS | `TFT_CS_PIN` | **GPIO41** | 输出 | 低 | 片选，接模块 `CS` |
@@ -142,8 +144,9 @@ gamepadOn = digitalRead(GPIO9)  == LOW;
 - 编码器每转一格（一个 detent）固件按 **4 次电平跳变**计算。
 - 如果旋转方向相反，把 A/B 两根线对调，或对调固件里的
   `ENC_CLK_PIN` / `ENC_DT_PIN`。
-- 编码器中间按键：**短按**执行配置的动作（松开时触发）；**长按约 0.65 秒**切换 TFT 屏幕页面，
-  长按松手后不会再触发短按动作。
+- 编码器中间按键：**短按**执行配置的动作（松开时触发）；**长按约 0.65 秒（≥650ms）**打开 TFT 屏幕的**中文系统菜单**（v5.0.0；
+  v4.0.0 为直接切换屏幕页面），长按松手后不会再触发短按动作。菜单内：**旋转**移动光标 / 调值，**短按**确认，**长按**返回 / 取消 / 退出；
+  菜单里选“显示页面”切换 5 个页面，确认时上报 `DISP:PAGE=n`。菜单打开期间自动轮播暂停、编码器不输出 HID（详见 `usage.zh-CN.md` 5.3）。
 
 ### 5.2 KY-040 模块（带板上电阻）
 
@@ -157,7 +160,7 @@ gamepadOn = digitalRead(GPIO9)  == LOW;
 
 - 模块自带 10k 上拉，固件再开内部上拉也不会冲突。
 - 如果模块没有 `SW` 引脚，说明不带按键，`ENC_SW_PIN` 可以悬空，
-  但配置里的“编码器按下”动作不会触发，也无法用长按切屏。
+  但配置里的“编码器按下”动作不会触发，也无法用长按打开系统菜单（v4 则是无法长按切页）；屏幕仍会显示当前页，用配置工具或 `DISP` 命令可切页。
 
 ---
 
@@ -208,10 +211,12 @@ GPIO21 ── 1kΩ ── B  (NPN)
 
 ---
 
-## 8. ST7735S 1.8 寸 TFT 屏幕（v4.0.0）
+## 8. ST7735S 1.8 寸 TFT 屏幕（v4.0.0+ / v5.0.0）
 
-v4.0.0 支持一块 **1.8 寸 ST7735S SPI TFT 模块（128×160，8 脚）**，固件以横屏 **160×128** 显示。
+v4.0.0 起支持一块 **1.8 寸 ST7735S SPI TFT 模块（128×160，8 脚）**，固件以横屏 **160×128** 显示。
+v5.0.0 使用同一接线与初始化，界面升级为 **5 页中文界面**（设备状态 / 电脑状态 / 天气 / 动画 / 网络信息）+ 编码器系统菜单 + 约 5 秒开机动画。
 屏幕是可选的：不接屏幕时固件仍可作为宏键盘 / 手柄正常使用，`DISP?` 会返回 `present:false`。
+v5 的 WiFi 使用模组内置天线，与 TFT 无关，不需要任何额外接线。
 
 ### 8.1 模块与接线
 
@@ -247,13 +252,20 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 ### 8.2 编译要求
 
 - **LovyanGFX 库必需**（`#include <LovyanGFX.hpp>`）：Arduino IDE 库管理器搜索安装 **LovyanGFX by lovyan03**（本项目在 **v1.2.28** 上验证）。
+  v5.0.0 的中文 12px 字库也来自 LovyanGFX 内置的 `lgfx::fonts::efontCN_12`（约 213KB Flash；ASCII 约 6px、汉字约 12px）。
 - **PSRAM 选项**：N16R8 / N8R8 等 8MB Octal PSRAM 模组在 Arduino IDE 选择 **`PSRAM = OPI PSRAM`**（命令行 FQBN `PSRAM=opi`）。
   离屏画布（160×128 RGB565，约 40KB）优先分配到 PSRAM；无 PSRAM 模组保持 `Disabled` 也能运行（回退内部 RAM，或直接绘制到屏幕）。
+  选错常见表现为反复重启、白屏或黑屏。
+- **分区选项（v5.0.0 必需）**：Arduino IDE 选择 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 FQBN `PartitionScheme=huge_app`）。
+  v5 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP 代码，编译结果约 **1,363,879 字节**，占 3MB（3,145,728 字节）应用分区的 **43%**，
+  全局变量 91,660 字节（27%）；默认 1.25MB 分区上限只有 1,310,720 字节，会溢出（约 104%）并报 `Sketch too big`。v4 固件约 502KB，也兼容该分区。
+- 完整命令行编译参数：
+  `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
 - 详细烧录步骤见 `usage.zh-CN.md` 第 3 节和根目录 `README.md`。
 
 ### 8.3 屏幕微调宏
 
-不同批次 ST7735S 模块的方向、颜色顺序、反相和偏移可能不同。出现下列现象时，改固件开头（约第 74–78 行）的宏后重新编译烧录：
+不同批次 ST7735S 模块的方向、颜色顺序、反相和偏移可能不同。出现下列现象时，改固件开头（约第 80–92 行，TFT 引脚与宏）的宏后重新编译烧录：
 
 | 宏 | 默认值 | 作用 | 何时修改 |
 | --- | --- | --- | --- |
@@ -268,6 +280,7 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 - TFT 使用的 GPIO39、GPIO40、GPIO41、GPIO42、GPIO47、GPIO1 已避开
   GPIO26–37（Flash / Octal PSRAM）、GPIO19/20（USB）、GPIO0/3/45/46（Strapping）与 GPIO43/44（UART0）。
 - 如果要把 TFT 改到别的引脚，请同步检查第 12 节的 GPIO 注意事项，并避免与按键、编码器、蜂鸣器冲突。
+- v5.0.0 的 WiFi 使用模组内置天线，不需要外接天线，也不占用任何 GPIO；GPIO38 等剩余引脚保持空闲。
 
 ---
 
@@ -317,6 +330,7 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
                  └──────────────────────────┘
 
    所有按键 / 开关 / 编码器按键的另一端统一接 GND。
+   v5.0.0 的 WiFi 使用模组内置天线（2.4GHz），无需额外接线。
 ```
 
 ---
@@ -332,7 +346,7 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 | 2 | LED | 3mm / 5mm，颜色自选 |
 | 2 | 电阻 | 220Ω–330Ω，LED 限流 |
 | 1 | 无源蜂鸣器 | 3.3V 无源压电式 |
-| 1 | **1.8 寸 ST7735S SPI TFT 模块** | 128×160，8 脚（GND/VCC/SCL/SDA/RES/DC/CS/BLK），3.3V；v4.0.0 可选 |
+| 1 | **1.8 寸 ST7735S SPI TFT 模块** | 128×160，8 脚（GND/VCC/SCL/SDA/RES/DC/CS/BLK），3.3V；v4.0.0 / v5.0.0 可选（不接也能用，但看不到屏幕界面） |
 | 8 | 杜邦线（母对母或按需） | 接 TFT 模块 8 个引脚，建议 ≤ 15cm |
 | 1 | USB 数据线 | 能传数据，不是纯充电线 |
 | — | 杜邦线 / 洞洞板 / PCB | 按需 |
@@ -354,8 +368,11 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
    `DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；再次确认 `VCC` 没有接到 5V。
 8. 用万用表检查 **3V3 与 GND 之间没有短路**，并检查 TFT 的 `VCC`/`GND` 没有接反。
 9. 插 USB，确认电脑识别到 HID 键盘/手柄和 `COMx`。
-10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `DISP?` 看 `present` 是否为 `true`。
-11. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应；若接了 TFT，确认启动画面与 4 个页面正常切换。
+10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `INFO?` 应看到 `"protocol":4`、`"wifi":true`、`"pages":5`；发 `DISP?` 看 `present` 是否为 `true`。
+11. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应；若接了 TFT，确认中文启动画面、约 5 秒开机动画（LED + 蜂鸣器 + 进度条）与 5 个页面正常显示，
+    长按编码器 ≥0.65 秒能打开系统菜单（旋转选择 / 短按确认 / 长按返回）。
+12. （可选）在配置工具“设备 / 备份”页“WiFi 与在线数据”卡片填写 WiFi 与城市并点“保存并应用 WiFi”，发 `WIFI?` 确认 `state` 变为 `connected`；
+    NET 页应显示 IP、NTP 时间与天气来源。WiFi 走模组内置天线，不需要接线。
 
 ---
 
@@ -367,11 +384,11 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | --- | --- | --- |
 | **GPIO19 / GPIO20** | 原生 USB D− / D+ | **绝对不要接外设** |
 | GPIO26–GPIO32 | 多数模组接 SPI Flash / PSRAM | 不要使用 |
-| **GPIO33–GPIO37** | N16R8 / N8R8 等 8MB Octal PSRAM 模组被 Octal PSRAM 占用 | 不要使用（v4 的 TFT 已避开） |
+| **GPIO33–GPIO37** | N16R8 / N8R8 等 8MB Octal PSRAM 模组被 Octal PSRAM 占用 | 不要使用（v4 / v5 的 TFT 已避开） |
 | GPIO0 | BOOT 按键 / 启动模式 | 不要接外设，避免上电拉低 |
 | GPIO45 / GPIO46 | 启动 strapping 引脚 | 不建议接外设 |
 | GPIO43 / GPIO44 | UART0 TX / RX（调试串口） | 尽量留给调试 |
-| GPIO1、GPIO39–42、GPIO47 | v4.0.0 TFT 屏幕（BLK / SCL / MOSI / CS / DC / RST） | 接 TFT 后不要再接其他外设 |
+| GPIO1、GPIO39–42、GPIO47 | v4.0.0 / v5.0.0 TFT 屏幕（BLK / SCL / MOSI / CS / DC / RST） | 接 TFT 后不要再接其他外设 |
 | **GPIO3** | 启动 strapping（JTAG 信号源） | 本工程用于编码器 B 相，见下 |
 
 ### 关于 GPIO3（编码器 B 相）
@@ -390,7 +407,9 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 不要用引脚直接驱动电机、继电器、大功率 LED 或喇叭。
 - 长线、多设备共地时，确保所有 GND 可靠连接。
 - 如果使用带 PSRAM 的模组，确认 Arduino IDE 里 `PSRAM` 选项与实际板子一致：
-  v4 的离屏画布优先使用 PSRAM，N16R8 / N8R8 请选 `OPI PSRAM`（`PSRAM=opi`）。
+  v4 / v5 的离屏画布优先使用 PSRAM，N16R8 / N8R8 请选 `OPI PSRAM`（`PSRAM=opi`）。
+- v5.0.0 还必须把 Arduino IDE 的 `Partition Scheme` 选为 **`Huge APP (3MB No OTA/1MB SPIFFS)`**（`PartitionScheme=huge_app`），否则固件约 1.36MB 超出默认 1.25MB 应用分区上限，编译报 `Sketch too big`。
+- v5.0.0 的 WiFi 只用芯片内置 2.4GHz 射频与模组自带天线，不需要外接天线，也不占用 GPIO；离路由器太远 / 金属遮挡会表现为信号弱或连接失败。
 
 ---
 
@@ -406,12 +425,13 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | LED 很暗或板子发热 | 限流电阻过小 / 短路 | 立即断电，检查电阻与焊接 |
 | 编码器方向相反 | A/B 接反 | 对调 GPIO2/GPIO3 两根线 |
 | 编码器转很多格才动一次 | 编码器类型/跳变数不匹配 | 本固件按 4 次跳变一格；确认是 EC11 类编码器 |
-| 编码器短按没动作 / 长按不切页 | 按键脚没接 GPIO14 与 GND、模块没有 SW | 检查 GPIO14 接线；长按需持续 ≥ 0.65 秒 |
+| 编码器短按没动作 / 长按不打开系统菜单（v4 不切页） | 按键脚没接 GPIO14 与 GND、模块没有 SW、按住不足 0.65 秒 | 检查 GPIO14 接线；持续按住 ≥ 0.65 秒；v5 切页在系统菜单“显示页面”里（旋转选页、短按确认） |
 | 蜂鸣器不响 | 接成了有源蜂鸣器、极性反、GPIO 错 | 换无源蜂鸣器，确认 GPIO21 |
 | 蜂鸣器一直响 | 引脚短路到 GND / 固件未启动 | 断电检查接线 |
 | 插 USB 电脑不识别 | 充电线、USB 口选错、GPIO19/20 被占用 | 换数据线，插原生 USB 口，检查 19/20 |
 | 能打字但没有 COM 口 | Arduino USB Mode 选错 | 见 `usage.zh-CN.md` 第 3.1 节 |
 | 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库 | 库管理器安装 **LovyanGFX by lovyan03**（v1.2.28 验证） |
+| 编译报 `Sketch too big` / 固件占约 104% | 分区选成了默认 1.25MB（v5 固件约 1.36MB） | `Partition Scheme` 改为 `Huge APP (3MB No OTA/1MB SPIFFS)`（`PartitionScheme=huge_app`）后重新编译 |
 | 屏幕完全不亮 / 白屏 | `VCC`/`GND` 接错或接了 5V、SPI 线接错、`BLK` 悬空 | 确认 3.3V 供电、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1，`DISP?` 看 `present` |
 | 屏幕亮但一直重启 / 花屏 | `PSRAM` 选项与模组不符（N16R8 / N8R8 必须 `OPI PSRAM`）、杜邦线过长 | 改 `PSRAM = OPI PSRAM`，缩短排线；检查是否误用了 GPIO33–37 |
 | 画面上下颠倒或竖屏 | `TFT_ROTATION` 不匹配 | 改 `TFT_ROTATION`（默认 `1`，颠倒试 `3`）后重新编译 |
@@ -419,20 +439,34 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 红色和蓝色互换 | 模块 RGB/BGR 顺序不同 | 改 `TFT_RGB_ORDER 1` |
 | 屏幕边缘有花屏 / 画面偏移 | 模块显存偏移不同 | 微调 `TFT_OFFSET_X`（常见 0 或 2）、`TFT_OFFSET_Y`（常见 0 或 1） |
 | 背光不能调 / 亮度 0 后全黑 | PWM 背光或亮度设为 0 | 用配置工具或 `DISP bright=80` 恢复；不用调光时 BLK 接 3V3 并设 `TFT_BL_PIN -1` |
-| 电脑状态 / 天气 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 第 5 节） |
+| 电脑状态 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 5.4） |
+| 屏幕不显示 WiFi / 天气 / 时间，NET 页提示未配置 | 未在配置工具填写 WiFi，或连接失败 | 在“WiFi 与在线数据”卡片填写 SSID / 密码并点“保存并应用 WiFi”；发 `WIFI?` 看 `state` / `err`（详见 `usage.zh-CN.md` 5.2） |
+| WiFi 一直“连接失败” | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 仅支持 2.4GHz；重新扫描并核对密码；看 `WIFI?` 的 `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
+| 在线天气不刷新 / AQI 显示 `--` | WiFi 未连接、在线天气开关关闭、正在推 GIF，或空气质量接口失败 | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；失败 30 秒后自动重试；推流期间暂停刷新；空气质量失败只影响 AQI / PM2.5 |
+| 时间显示 `--` / 时间不对 | NTP 未同步，或 `tz` 不是合法 POSIX 规则 | 连上 WiFi 后等几秒；`WIFI?` 看 `timeSynced`；`tz` 用 `CST-8` 这类 POSIX 写法（不是 `UTC+8`） |
 
 ---
 
 ## 14. 与固件/文档的对应关系
 
-- 引脚定义：`ESP32-S3-MacroPad.ino` 开头第 49–80 行（TFT 引脚与微调宏在第 62–80 行）。
+- 引脚定义：`ESP32-S3-MacroPad.ino` 开头第 62–72 行（按键 / 模式 / LED / 蜂鸣器 / 编码器）与第 74–92 行（TFT 引脚与微调宏）。
 - 模式判断：`readModeFromPins()` / `updateMode()`。
-- 编码器：`encoderISR()` / `processEncoderRotation()`；中间按键短按 / 长按切页：`processEncoderSwitchLong()`（长按阈值 `ENC_SW_LONG_PRESS_MS = 650`）。
-- 蜂鸣器：`beepKey()`，频率 `2200Hz`，时长 `28ms`。
-- TFT 驱动：`MacroPadDisplay` 类（约第 89–146 行，LovyanGFX `Panel_ST7735S` + `Bus_SPI` + `Light_PWM`）；
+- 编码器：`encoderISR()` / `processEncoderRotation()`；中间按键：短按在 `scanEncoderSwitch()` 内处理（常态执行配置动作，菜单内调用 `menuShortPress()`），
+  长按打开菜单 / 菜单返回：`processEncoderSwitchLong()`（长按阈值 `ENC_SW_LONG_PRESS_MS = 650`）。
+- 蜂鸣器：`beepKey()`，频率 `2200Hz`，时长 `28ms`；开机动画旋律在 `bootAnimation()` 内。
+- TFT 驱动：`MacroPadDisplay` 类（约第 103–155 行，LovyanGFX `Panel_ST7735S` + `Bus_SPI` + `Light_PWM`）；
   初始化与设置：`displayInit()` / `displayLoadSettings()` / `displaySaveSettings()` / `displayApplyBrightness()`；
-  页面绘制：`drawCurrentPage()`、`drawStatusPage()`、`drawPcPage()`、`drawWeatherPage()`、`drawAnimPage()`、`drawBuiltinAnim()`；
-  刷新与启动画面：`displayTick()` / `displaySplash()`。
+  页面绘制：`drawCurrentPage()`、`drawStatusPage()`、`drawPcPage()`、`drawWeatherPage()`、`drawAnimPage()`、`drawBuiltinAnim()`、`drawNetPage()`；
+  刷新与启动画面：`displayTick()` / `drawSplashFrame()` / `displaySplashProgress()`；
+  中文绘制与截断：`cnFont()`（`lgfx::fonts::efontCN_12`）/ `fitUtf8()`。
+- 系统菜单：`menuOpen()` / `menuRotate()` / `menuShortPress()` / `menuLongPress()` / `menuActivate()` / `drawMenuScreen()`
+  （UI 状态 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_EDIT / UI_CONFIRM`）。
+- 开机动画：`bootAnimation()`（`BOOT_ANIM_TOTAL_MS = 5000`，LED 节奏 + 18 音蜂鸣器旋律 + 中文进度条，受 `bootAnimEnabled` 控制）。
+- WiFi / 在线数据：`wifiTick()`（非阻塞状态机：25 秒连接超时 / 15 秒重试 / 2 秒掉线重连）、`startNtpSync()`、`weatherTick()`、
+  `fetchWifiWeather()` / `fetchAirQuality()` / `resolveLocation()`、`loadSystemSettings()` / `saveNetSettings()`；
+  串口命令：`cmdWifiQuery()` / `cmdWifi()` / `cmdWifiScan()` / `cmdWifiConnect()` / `cmdWifiReset()` / `cmdWifiRefresh()`，
+  以及 `cmdDisp()` / `cmdDispQuery()` / `cmdWeather()` / `cmdWeatherQuery()` / `cmdInfo()`。
 - 烧录与 USB 设置：`usage.zh-CN.md` 第 3 节。
-- TFT 屏幕、编码器长按切页与 `pc-agent.py`：`usage.zh-CN.md` 第 5 节。
+- TFT 屏幕、系统菜单、开机动画、设备端 WiFi 与 `pc-agent.py`：`usage.zh-CN.md` 第 5 节。
+- 串口协议（`DISP?` / `WIFI?` / `WIFI ...` / `WEA` 等）：`usage.zh-CN.md` 第 8 节。
 - 配置工具使用：`usage.zh-CN.md` 第 7 节。

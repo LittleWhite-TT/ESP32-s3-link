@@ -1,14 +1,17 @@
-# ESP32-S3 按键项目 · USB 免 WiFi 配置版
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.0.0）
 
-本目录是“增高架按键项目”的新版本：**功能与原来一致，但完全不再依赖 WiFi。**
-插上 USB 线就能直接用键盘/手柄，需要改键时也用同一根 USB 线。
+本目录是“增高架按键项目”的最新版本（**v5.0.0**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5 在 v4 的 1.8 寸 ST7735S 彩色屏幕基础上新增**可选的设备端 WiFi 在线天气 / 空气质量 / NTP 校时**、
+**全中文 12px 界面**、**第 5 页“网络信息”**、**约 5 秒开机动画**与**编码器驱动的屏幕系统菜单**。
+不配置 WiFi 时设备仍可完全离线作为键盘 / 手柄使用。
 
 > 开源仓库：<https://github.com/LittleWhite-TT/ESP32-s3-link>
 >
 > 在线配置工具：
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 >
-> 在线工具只有一个链接；默认展示 **v4.0.0** 界面（对应 4.x 带屏幕固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到 `v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面。
+> 在线工具只有一个链接；默认展示 **v5.0.0** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
+> `v4.0.0`（4.x，带屏幕、无 WiFi）、`v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面。
 
 ---
 
@@ -16,41 +19,73 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v4.0.0（离线 USB，无 WiFi；支持 ST7735S 彩色屏幕） |
-| `pc-tool/config-tool.html` | 电脑端配置界面（v4.0.0），用 Chrome/Edge 打开，通过 USB 串口读写设备 |
-| `pc-tool/pc-agent.py` | **v4.0.0 新增**：电脑端伴侣（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气 / GIF 动画 |
-| `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
-| `docs/usage.zh-CN.md` | 本文件（烧录、连接、配置、屏幕与 `pc-agent.py`、协议、排障） |
+| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.0.0（USB HID + 可选设备端 WiFi 在线数据 / NTP + ST7735S 5 页中文界面 + 系统菜单） |
+| `pc-tool/config-tool.html` | 电脑端配置界面（v5.0.0），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 5 页屏幕显示与 WiFi 配置卡片） |
+| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.0.0（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画 |
+| `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v4.0.0` 带屏幕离线版、`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
+| `docs/usage.zh-CN.md` | 本文件（烧录、连接、配置、屏幕 / 菜单 / WiFi / `pc-agent.py`、协议、排障） |
 | `docs/wiring.zh-CN.md` | 完整引脚表、按键/开关/编码器/LED/蜂鸣器/TFT 接法、微调宏、BOM 与故障速查 |
 | `docs/VERSIONS.md` | 版本策略：归档位置、界面版本对应关系、回滚方法 |
 | `CHANGELOG.md` | 每个大版本的更新记录 |
 
-> 原来的 WiFi 版固件 `可用代码（2026-8-28）.ino` **没有改动**，
-> 仍保留在作者本地，方便随时对照或回退；本仓库只收录 USB 免 WiFi 版本。
+> 原来的 WiFi 版固件 `可用代码（2026-8-28）.ino` **没有改动**，仍保留在作者本地。
+> 本仓库的配置始终走 USB 串口（不启动 HTTP 服务器）；v5.0.0 的 WiFi 只用于设备端在线天气 / 空气质量 / NTP 校时，不配置也能离线使用。
 
 ---
 
 ## 2. 这一版改了什么
 
-### v4.0.0 新增
+### v5.0.0 新增
+
+1. **设备端 WiFi（可选，NVS 持久化，上电自动重连）**
+   - SSID / 密码由配置工具经 USB 串口写入 NVS `"macropad"` 命名空间（`wifiOn` / `wifiSsid` / `wifiPass`），
+     之后每次上电自动连接，不需要重新配置；不配置时设备照常离线工作。
+   - 非阻塞状态机：连接超时 25 秒，失败后每 15 秒重试，掉线 2 秒后重连；`WIFI?` 查看状态（永不回传密码）。
+   - 仅使用模组内置天线（2.4GHz），不占额外 GPIO。
+2. **在线天气 + 空气质量 + NTP 校时**
+   - 连上 WiFi 后自动 `configTzTime()` 校时（阿里云 / 腾讯 / pool.ntp.org，默认时区 `CST-8` 北京时间）。
+   - 明文 HTTP 访问 Open-Meteo（无需 TLS / API Key）：当前温度、湿度、天气代码、风速、今日最高 / 最低温，
+     以及空气质量（欧洲 AQI + PM2.5）；可按城市名解析或直接填经纬度。
+   - 默认每 15 分钟刷新（5–120 分钟可调）；失败 30 秒后重试；空气质量失败只显示 `--`；二进制推流期间暂停刷新。
+3. **第 5 页“网络信息（NET）”**：WiFi 状态 / SSID / IP / 信号强度与质量、NTP 本地时间、天气来源、AQI / PM2.5。
+4. **全中文 12px 界面 + 系统菜单**
+   - 使用 LovyanGFX 内置 `efontCN_12` 中文字库，所有页面 / 启动画面 / 菜单中文化；UTF-8 安全截断不会截坏汉字。
+   - 长按编码器 **≥0.65 秒**打开屏幕系统菜单（不再直接切页）：旋转选项 / 调值，短按确认，长按返回 / 取消。
+     可切换显示页面（5 页）、自动轮播、背光亮度、WiFi 开关、在线天气、立即刷新天气、开机动画、按键声音、
+     LED 指示灯、清除自定义动画、恢复出厂设置。菜单打开时暂停自动轮播、不输出 HID。
+   - 正常状态下短按编码器仍执行原配置动作。
+5. **约 5 秒开机动画**：两颗 LED 节奏 + 18 音蜂鸣器旋律 + 中文进度条同步，可在菜单关闭（`bootAnim`，默认开启）。
+6. **配置工具 v5.0.0**
+   - “设备 / 备份”页新增 **“WiFi 与在线数据”** 卡片（扫描 / SSID / 密码 / 城市 / 经纬度 / 刷新间隔 / 时区 / 开关 /
+     立即刷新 / 清除 / 状态），**“屏幕显示”** 卡片升级为 5 页并显示 WiFi / NTP / 菜单状态。
+   - **界面版本**：`v5.0.0`（默认）/ `v4.0.0`（归档 iframe）/ `v3.0.0` / `v2.0-usb`；连接 v4 固件时 WiFi 卡片自动隐藏。
+   - 演示模式（`?demo=1`）升级为 v5（模拟 WiFi 扫描 / 连接 / 刷新 / 校验与 5 页屏幕）。
+7. **电脑端伴侣 `pc-agent.py` v5.0.0**：天气追加风速、欧洲 AQI、PM2.5；自动识别 v4 固件并省略新字段；仍为可选工具。
+8. **串口协议（protocol 4）**：新增 `WIFI?` 与 `WIFI ...` / `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset`；
+   `INFO?` 新增 `"wifi":true`、`display.pages:5` 与 `wifi` / `ntp` / `aqi` / `screen-menu` / `utf8` 能力位；
+   `DISP?` / `WEA?` / `DISP` / `WEA` 扩展字段；事件 `DISP:PAGE=n` 改为在系统菜单确认切页时上报（`n` 为 0–4）。详见第 8 节。
+9. **编译要求**：安装 **LovyanGFX**、`PSRAM = OPI PSRAM`、**`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**
+   （固件约 1.36MB / 3MB 分区的 43%，默认 1.25MB 分区会溢出）。
+
+### v4.0.0 新增（历史）
 
 1. **1.8 寸 ST7735S 彩色屏幕（可选，横屏 160×128）**
    - 4 个页面：**设备状态 / 电脑状态 / 天气 / 动画**；开机显示版本号与自检进度启动画面。
-   - 编码器中间按键：**短按**执行原配置动作；**长按约 0.65 秒**切换下一页（写入 NVS）；可开启每 8 秒自动轮播；背光亮度 0–100 可调。
+   - 编码器中间按键：**短按**执行原配置动作；**长按约 0.65 秒**切换下一页（写入 NVS；v5 改为打开系统菜单）；可开启每 8 秒自动轮播；背光亮度 0–100 可调。
    - 电脑状态 / 天气 / 自定义 GIF 动画由电脑端伴侣 `pc-agent.py` 经同一根 USB 串口推送；
-     未收到自定义帧时动画页播放内置动画。**固件本身仍然完全离线，不连 WiFi。**
+     未收到自定义帧时动画页播放内置动画。（v4 固件离线不连 WiFi；v5 已加入可选设备端 WiFi。）
    - 需要安装 **LovyanGFX** 库（驱动）；N16R8 / N8R8 等 8MB Octal PSRAM 模组在 Arduino IDE 选 `PSRAM = OPI PSRAM`。
    - 不接屏幕也能照常当键盘 / 手柄使用（`DISP?` 返回 `present:false`）。
 2. **电脑端伴侣 `pc-tool/pc-agent.py`**
    - Python 3 + `pyserial` + `psutil`；推 GIF/图片另需 `Pillow`；天气走 Open-Meteo 免费接口（可选 `--city` 或 `--lat/--lon`）；GPU 数据可选（NVIDIA + `nvidia-smi`）。
    - 自动探测 ESP32 串口（原生 USB 优先）；只支持 v4.0.0+ 固件；详见第 5 节。
-3. **配置工具 v4.0.0**
+3. **配置工具 v4.0.0**（v4.0.0 界面已归档到 `pc-tool/archive/v4.0.0/config-tool.html`）
    - “设备 / 备份”页新增 **“屏幕显示”** 卡片：当前页 0–3、背光亮度、8 秒自动轮播开关、屏幕与数据接收状态；连接 v3 及更早固件时自动隐藏。
    - 演示模式（`?demo=1`）同步支持屏幕状态、`DISP?`、`PC`/`WEA` 与 `ANIMCLEAR`。
-   - **界面版本** 下拉框：`v4.0.0`（默认，带屏幕）/ `v3.0.0`（归档无屏幕界面）/ `v2.0-usb`（归档原始界面）。
+   - **界面版本** 下拉框：`v4.0.0`（带屏幕）/ `v3.0.0`（归档无屏幕界面）/ `v2.0-usb`（归档原始界面）。
 4. **串口协议（protocol 3）**
    - 新增 `DISP?` / `DISP ...`、`PC?` / `PC ...`、`WEA?` / `WEA ...`、`ANIMSTREAM`（二进制 RGB565 推帧）、`ANIMCLEAR` 与事件 `DISP:PAGE=n`；
-     `INFO?` 新增 `display` 字段与 `display` / `pc-stats` / `weather` / `anim-stream` 能力位。详见第 8 节。
+     `INFO?` 新增 `display` 字段与 `display` / `pc-stats` / `weather` / `anim-stream` 能力位。详见第 8 节（v5 已升为 protocol 4）。
 
 ### v2 / v3 已有功能
 
@@ -116,7 +151,7 @@
 
 安装完成后，`Tools → Board` 里才会出现 **ESP32S3 Dev Module**。
 
-> **v4.0.0 还必须安装 LovyanGFX 库：**
+> **v4.0.0 / v5.0.0 还必须安装 LovyanGFX 库：**
 >
 > 1. Arduino IDE 左侧 **库管理器（Library Manager）** 或菜单 **Tools → Manage Libraries…**。
 > 2. 搜索 `LovyanGFX`，安装 **LovyanGFX by lovyan03**（本项目在 **v1.2.28** 上构建；不安装会报 `LovyanGFX.hpp: No such file or directory`）。
@@ -202,7 +237,7 @@
 
 - [ ] 已安装 Arduino IDE 2.x
 - [ ] 已安装 **ESP32 by Espressif Systems**（3.3.x）
-- [ ] 已安装 **LovyanGFX** 库（v4.0.0 必需；v1.2.28 验证）
+- [ ] 已安装 **LovyanGFX** 库（v4 / v5 必需；v1.2.28 验证）
 - [ ] CH340 / CP2102 板已安装对应驱动
 - [ ] 使用的是 **USB 数据线**，不是纯充电线
 - [ ] 设备管理器能看到 `COMx`
@@ -211,8 +246,9 @@
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
 - [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 `Disabled`）
+- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.0.0 必需；固件约 1.36MB，默认分区放不下）
 - [ ] 上传成功
-- [ ] 串口监视器发 `PING` 能返回 `PONG`（接了屏幕再发 `DISP?` 看 `present` 是否为 `true`）
+- [ ] 串口监视器发 `PING` 能返回 `PONG`（接了屏幕再发 `DISP?` 看 `present` 是否为 `true`；发 `INFO?` 看 `protocol:4`；发 `WIFI?` 看 WiFi 状态）
 
 ### 3.1 必选的板子设置
 
@@ -225,8 +261,8 @@ Arduino IDE → **Tools** 菜单：
 | **USB CDC On Boot** | **Enabled** | 让同一个 USB 口额外出现配置串口 |
 | Upload Speed | 921600（不稳定就改 115200） | 上传失败时优先降到 115200 |
 | Flash Size | 4MB（按板子实际容量） | 不要选超过实际 Flash 的容量 |
-| Partition Scheme | 默认即可；本工程当前使用 Huge APP | 固件约 502KB（v4.0.0，含 LovyanGFX 与屏幕绘制代码），默认分区也放得下 |
-| **PSRAM** | **OPI PSRAM**（N16R8 / N8R8 等 8MB Octal PSRAM 模组）；无 PSRAM 模组保持 `Disabled` | v4.0.0 屏幕离屏画布约 40KB 优先放 PSRAM；选错可能反复重启或屏幕不亮 |
+| **Partition Scheme** | **Huge APP (3MB No OTA/1MB SPIFFS)** | **v5.0.0 必需**：固件约 1.3MB（含 LovyanGFX、`efontCN_12` 中文字库、WiFi / HTTP / NTP），默认 1.25MB 应用分区会报 `Sketch too big`；v4 固件约 502KB 也兼容 |
+| **PSRAM** | **OPI PSRAM**（N16R8 / N8R8 等 8MB Octal PSRAM 模组）；无 PSRAM 模组保持 `Disabled` | v4 / v5 屏幕离屏画布约 40KB 优先放 PSRAM；选错可能反复重启或屏幕不亮 |
 
 > **关键：必须同时满足**
 >
@@ -239,20 +275,26 @@ Arduino IDE → **Tools** 菜单：
 > 反过来，**单 USB 口板子**只选 TinyUSB、CDC 设成 Disabled，
 > 则只有 HID，也没有 COM 口。
 
-> **v4.0.0 额外要求**
+> **v4.0.0 / v5.0.0 额外要求**
 >
 > - 已安装 **LovyanGFX by lovyan03** 库（本项目在 v1.2.28 验证），否则编译报 `LovyanGFX.hpp: No such file or directory`。
+>   v5 的中文字库（`efontCN_12`，约 213KB Flash）也来自 LovyanGFX。
 > - N16R8 / N8R8 等 8MB Octal PSRAM 模组必须选 **`PSRAM = OPI PSRAM`**（命令行对应的 FQBN 选项是 `PSRAM=opi`）。
+> - **v5.0.0 必须把 `Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 `PartitionScheme=huge_app`）：
+>   v5 编译结果约 **1,363,879 字节（3MB 分区的 43%）** + 91,660 字节全局变量（27%）；
+>   默认分区应用区上限只有 1,310,720 字节，会报 `Sketch too big`（约 104%）。
 > - 命令行编译等价于：
->   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi" ...`
+>   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
 > - 不接屏幕、或模组没有 PSRAM 也能运行：离屏画布会回退内部 RAM，再不行就直接绘制到屏幕。
+> - WiFi 使用 ESP32-S3 模组内置天线（2.4GHz），不需要额外接线或外置天线引脚。
 
 > **这些选项不会自动跟着固件走**：换电脑、重新选开发板、或打开另一个
-> Arduino 项目后，都要重新检查一遍 USB Mode、USB CDC On Boot 和 PSRAM。
+> Arduino 项目后，都要重新检查一遍 USB Mode、USB CDC On Boot、PSRAM 和 Partition Scheme。
 >
 > 想核对上次编译到底用了什么：打开 Arduino 构建目录里的
 > `build.options.json`，看 `USBMode=default`（TinyUSB）还是
-> `USBMode=hwcdc`（Hardware CDC and JTAG），以及 `PSRAM=opi`（N16R8 / N8R8）。
+> `USBMode=hwcdc`（Hardware CDC and JTAG）、`PSRAM=opi`（N16R8 / N8R8），
+> 以及 `PartitionScheme=huge_app`（3MB 应用分区）。
 
 ### 3.2 单 USB 口 / 双 USB 口怎么接
 
@@ -304,9 +346,15 @@ Arduino IDE → **Tools** 菜单：
 按键映射、自定义快捷键、声音设置都保存在 NVS 里，
 正常烧录 `ESP32-S3-MacroPad.ino` 不会清空；只有执行“恢复出厂”才会重置。
 
-v4.0.0 新增的屏幕设置也保存在同一个 `"macropad"` 命名空间里（`dispPage` / `dispAuto` / `dispBright`），
-升级 / 重刷固件会保留；执行 `FACTORY` 恢复出厂会一并清除并回到默认值（第 0 页设备状态、亮度 80、不自动轮播）。
-从 v3 / v2 升级到 v4 时已有按键配置自动保留；回滚到 v3 / v2 固件时这些屏幕键会被旧固件忽略（不会被清掉）。
+屏幕、WiFi 与系统开关也保存在同一个 `"macropad"` 命名空间里：
+
+- v4.0.0 屏幕键：`dispPage`（0–4）/ `dispAuto` / `dispBright`；
+- v5.0.0 网络与系统键：`wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` /
+  `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`。
+
+升级 / 重刷固件会保留；执行 `FACTORY` 恢复出厂（或系统菜单“恢复出厂设置”）会执行 `prefs.clear()` 清除全部键并重启：
+WiFi 账号密码、在线天气、屏幕页面 / 亮度 / 轮播、开机动画、LED 开关都会回到默认值，WiFi 需要重新配置。
+从 v3 / v2 升级到 v4 / v5 时已有按键配置自动保留；回滚到旧固件时这些新增键会被旧固件忽略（不会被清掉）。
 
 ---
 
@@ -340,7 +388,8 @@ v4.0.0 新增的屏幕设置也保存在同一个 `"macropad"` 命名空间里�
 > 所有按键、模式开关、编码器按键都是 **一端接 GPIO、一端接 GND**，
 > 固件使用内部上拉，**不要外接上拉到 3.3V**。按下 = 低电平。
 >
-> TFT 屏幕（v4.0.0，可选）的接线细节与微调宏见 4.6；不接屏幕固件照常工作。
+> TFT 屏幕（v4.0.0+ / v5.0.0，可选）的接线细节与微调宏见 4.6；不接屏幕固件照常工作。
+> v5.0.0 的 WiFi 使用模组内置天线（2.4GHz），不需要额外接线，也不占用任何 GPIO。
 
 ### 4.2 模式开关（三档）
 
@@ -382,16 +431,16 @@ v4.0.0 新增的屏幕设置也保存在同一个 `"macropad"` 命名空间里�
 
 - **GPIO19 / GPIO20**：ESP32-S3 原生 USB 的 D− / D+，接外设会导致 USB 失效。
 - **GPIO26–GPIO32**：多数模组用于 SPI Flash / PSRAM。
-- **GPIO33–GPIO37**：N16R8 / N8R8 等 8MB Octal PSRAM 模组被 Octal PSRAM 占用，不要接外设（v4.0.0 的 TFT 引脚已避开）。
+- **GPIO33–GPIO37**：N16R8 / N8R8 等 8MB Octal PSRAM 模组被 Octal PSRAM 占用，不要接外设（v4.0.0+ 的 TFT 引脚已避开）。
 - **GPIO0**：BOOT 启动模式，不要接外设。
 - **GPIO45 / GPIO46**：启动 strapping 引脚，不建议接外设。
 - **GPIO3**：本工程用作编码器 B 相，同时是 strapping 引脚；
   正常使用没问题，但**上电/复位瞬间不要按住编码器或让 DT 持续拉低**。
-- **GPIO1、GPIO39–GPIO42、GPIO47**：v4.0.0 用于 TFT 屏幕（BLK / SCL / MOSI / CS / DC / RST），接屏幕后不要再接其他外设。
+- **GPIO1、GPIO39–GPIO42、GPIO47**：v4.0.0 / v5.0.0 用于 TFT 屏幕（BLK / SCL / MOSI / CS / DC / RST），接屏幕后不要再接其他外设。
 
 > 接线前先拔掉 USB，接完用万用表确认 3V3 与 GND 没有短路，再上电。
 
-### 4.6 ST7735S TFT 接线与微调宏（v4.0.0）
+### 4.6 ST7735S TFT 接线与微调宏（v4.0.0+ / v5.0.0）
 
 1.8 寸 ST7735S SPI TFT 模块（128×160，8 脚：`GND` / `VCC` / `SCL` / `SDA` / `RES` / `DC` / `CS` / `BLK`）按 4.1 节表格接线：
 
@@ -404,6 +453,7 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 - `BLK` 不想占用 GPIO1 时可直接接 **3V3**（背光常亮最亮），并把固件里的 `TFT_BL_PIN` 改成 **`-1`**。
 - 杜邦线尽量短（≤ 15cm）；线太长可能出现花屏、颜色错乱或偶发不亮。
 - 不接屏幕固件照常工作：`DISP?` 返回 `"present":false`，其余功能不受影响。
+- v5.0.0 的 5 页中文界面、系统菜单与开机动画在相同接线、相同初始化下工作；只需额外把 `Partition Scheme` 设为 `Huge APP`（见 3.1）。
 
 不同批次模块的方向、颜色、反相可能不同，出现以下现象时改固件开头的宏后重新编译烧录：
 
@@ -419,37 +469,156 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 
 ---
 
-## 5. 屏幕显示与电脑端 pc-agent.py（v4.0.0）
+## 5. 屏幕显示、系统菜单、设备端 WiFi 与电脑端 pc-agent.py（v5.0.0）
 
-### 5.1 屏幕 4 个页面
+### 5.1 屏幕 5 个页面与中文界面
 
 | 页 | 名称 | 显示内容 | 数据来源 |
 | --- | --- | --- | --- |
 | 0 | 设备状态（STATUS） | 当前模式与锁定状态、运行时间、堆内存 / 最低内存、编码器动作 | 固件自身（离线即可用） |
 | 1 | 电脑状态（PC） | CPU / 内存 / GPU 占用、CPU / GPU 温度、网络上下行、CPU 频率、数据年龄 | `pc-agent.py` 发送的 `PC ...` 命令 |
-| 2 | 天气（WEATHER） | 城市、天气图标与描述、当前温度、最低 / 最高温、湿度、数据年龄 | `pc-agent.py --city/--lat/--lon` 发送的 `WEA ...` 命令 |
+| 2 | 天气（WEATHER） | 城市、天气图标与描述、当前温度、最高 / 最低温、湿度、风速、AQI 等级 + PM2.5、数据来源（`WiFi 在线` / `电脑推送`）、数据年龄 | 设备端 WiFi 在线获取（Open-Meteo）或 `pc-agent.py` 发送的 `WEA ...` 命令 |
 | 3 | 动画（ANIM） | 未收到自定义帧：内置动画（15 fps）；收到帧后：全屏显示电脑推送的 GIF / 图片 | 固件内置 / `pc-agent.py --gif` 的 `ANIMSTREAM` 二进制帧 |
+| 4 | 网络信息（NET） | WiFi 状态（已关闭 / 未配置 / 连接中 / 已连接 / 连接失败）、SSID、IP 地址、信号强度与质量、NTP 本地时间、天气来源、AQI / PM2.5、底部长按提示 | 固件自身（WiFi / NTP / 在线天气） |
 
-- 开机时显示启动画面（`MACROPAD`、`V4.0.0`、分辨率与自检进度条）；未接屏幕或初始化失败时其余功能不受影响。
-- **不运行 `pc-agent.py` 时**：电脑状态页与天气页显示等待提示（`WAITING FOR PC` / `NO WEATHER DATA`），
-  动画页播放内置动画；固件仍然完全离线，不连 WiFi。
-- **切页方式**：
-  - 长按编码器中间按键 **≥ 0.65 秒**切换到下一页，并写入 NVS；短按仍是原来的配置动作（长按松手不会补发短按）。
-    长按切页时固件主动上报事件 `DISP:PAGE=n`，配置工具“屏幕显示”卡片会同步当前页。
-  - 串口命令：`DISP page=next` / `DISP page=prev`，或直接 `DISP page=0..3` / `status|pc|weather|anim`（`DISP` 命令不上报 `DISP:PAGE` 事件，配置工具通过 `DISP?` 刷新）。
-- **8 秒自动轮播**：默认关闭；在配置工具“屏幕显示”卡片勾选，或发 `DISP auto=1` 开启。开启后每 8 秒自动切到下一页，
-  正在二进制推流动画时暂停；自动切页不写回 NVS（固定切页才持久化）。
-- **背光亮度 0–100**：默认 80，可用卡片滑杆或 `DISP bright=60` 调整；调到 0 时背光 PWM 占空比为 0，屏幕可能完全看不见。
+- **全中文 12px 界面**：使用 LovyanGFX 内置 `efontCN_12` 中文字库（约 213KB Flash；ASCII 约 6px、汉字约 12px）；
+  所有文字用 `fitUtf8()` 按列宽做 UTF-8 安全截断，不会把汉字截成半个。页码显示为 `n/5`。
+- **开机画面**：显示 `ESP32-S3 宏键盘`、`V5.0.0`、`ST7735S 160X128  LovyanGFX` 与进度条，随后播放约 5 秒开机动画（见 5.3）；
+  未接屏幕或初始化失败时其余功能不受影响。
+- **不运行 `pc-agent.py` 且未配置 WiFi 时**：电脑状态页显示等待提示，天气页无数据时显示等待提示，动画页播放内置动画；
+  设备状态页与网络信息页照常显示（网络信息页会提示 WiFi 未配置 / 已关闭）。WiFi 与在线天气见 5.2。
+- **切页方式（v5.0.0 变更）**：
+  - **长按编码器中间按键 ≥ 0.65 秒**不再直接切页，而是打开屏幕**系统菜单**；在菜单里选“显示页面” → 旋转选择 5 个页面之一 → 短按确认。
+    确认后写入 NVS 并主动上报事件 `DISP:PAGE=n`（`n` 为 0–4），长按返回则不切换。
+  - 正常状态下短按编码器仍执行原来的配置动作（菜单内不会触发 HID，见 5.3）。
+  - 串口命令：`DISP page=next` / `DISP page=prev`，或直接 `DISP page=0..4` / `status|pc|weather|anim|net`
+    （`DISP` 命令不上报 `DISP:PAGE` 事件，配置工具通过 `DISP?` 刷新）。
+  - 配置工具“屏幕显示”卡片可直接选 0–4 页，并监听 `DISP:PAGE` 事件同步当前页。
+- **8 秒自动轮播**：默认关闭；可在系统菜单“自动轮播”、配置工具“屏幕显示”卡片勾选，或发 `DISP auto=1` 开启。
+  开启后每 8 秒自动切到下一页（5 页循环）；**二进制推流动画期间或系统菜单打开期间暂停**；自动切页不写回 NVS（固定切页才持久化）。
+- **背光亮度 0–100**：默认 80，可在系统菜单“背光亮度”编辑（旋转 ±5 实时预览，短按保存，长按取消并恢复原值），
+  也可用配置工具滑杆或 `DISP bright=60` 调整；调到 0 时背光 PWM 占空比为 0，屏幕可能完全看不见。
   `BLK` 直接接 3V3 且 `TFT_BL_PIN=-1` 时不可调光。
-- **设置保存**：NVS `"macropad"` 命名空间的 `dispPage`（0–3）、`dispAuto`（bool）、`dispBright`（0–100）；
-  `FACTORY` 恢复出厂会清除并回到默认值（第 0 页、亮度 80、不自动轮播）。
-- **状态查看**：串口发 `DISP?`，返回是否检测到屏幕（`present`）、当前页 / 页名、自动轮播、亮度、离屏画布与 PSRAM、
-  是否收到电脑状态 / 天气 / 自定义动画、推流状态、收帧数与丢帧数。完整字段见第 8 节。
+- **设置保存**：NVS `"macropad"` 命名空间的 `dispPage`（0–4）、`dispAuto`（bool）、`dispBright`（0–100）；
+  `FACTORY` / 菜单“恢复出厂设置”会清除并回到默认值（第 0 页、亮度 80、不自动轮播）。
+- **状态查看**：串口发 `DISP?`，返回是否检测到屏幕（`present`）、当前页 / 页名（`status|pc|weather|anim|net`）、自动轮播、亮度、
+  离屏画布与 PSRAM、是否收到电脑状态 / 天气 / 自定义动画、推流状态、收帧数与丢帧数，以及 `wifi`（`off|noconfig|connecting|connected|failed`）、
+  `wx`、`menu`（系统菜单是否打开）、`tz`、`time`（本地时间，未校时为空串）。完整字段见第 8 节。
 
-### 5.2 电脑端伴侣 pc-agent.py
+### 5.2 设备端 WiFi、在线天气与 NTP 校时（v5.0.0）
 
-`pc-tool/pc-agent.py` 是一个 Python 3 脚本：只通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+v5.0.0 的 WiFi **只用于设备端在线数据**（天气 / 空气质量 / NTP 校时），不会启动 HTTP 服务器；配置仍走 USB 串口。
+不配置 WiFi 时设备照常作为离线键盘 / 手柄使用。WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
+
+#### 首次配置（配置工具“设备 / 备份”页 → “WiFi 与在线数据”卡片）
+
+1. **WiFi 名称（SSID）**：直接输入，或点 **“扫描附近 WiFi”** 从列表选择（扫描阻塞约 2–4 秒，最多列出 24 个按信号强度排序的网络；
+   选择后自动填入 SSID 并把光标移到密码框）。SSID 最多 32 字节。
+2. **WiFi 密码**：最多 64 字节，密码只写不读（设备 `WIFI?` 永不回传密码，页面密码框始终为空）。
+   - 首次配置（或勾选 **“清除密码（开放网络 / 不再使用已保存密码）”**）：必须填写密码，或保持留空并勾选“清除密码”以连接开放网络。
+   - 已保存过网络、**SSID 不变**且密码留空（未勾选清除）：保留设备上已保存的密码。
+   - 已保存过网络、**SSID 改变**且密码留空（未勾选清除）：拒绝提交并提示输入密码或勾选“清除密码”，避免误把空密码发给新网络。
+   - 勾选“清除密码”的同时又输入了密码：拒绝提交并提示。
+3. **城市 / 纬度 / 经度**：
+   - 城市用于地理编码与屏幕显示（可为中文，例如 `北京`，最多 32 字节）；不填城市且无经纬度时，天气默认显示“当前位置”。
+   - 同时填写**纬度**与**经度**（严格十进制，纬度 -90..90、经度 -180..180）时直接按坐标查询，跳过地理编码；留空则按城市名解析。
+   - 经纬度必须成对填写（只填一个会拒绝提交）。
+4. **天气刷新间隔**：5–120 分钟的整数，默认 15。
+5. **时区 TZ**：POSIX 时区规则，默认 `CST-8`（北京时间 UTC+8）；例如 `CST-8`、`JST-9`、`UTC0`、`EST5EDT`，最多 40 字节。
+6. **启用设备 WiFi** / **启用在线天气与校时** 两个开关（`wifiOn` / `wxOn`，默认都开启）。
+7. 点 **“保存并应用 WiFi”**：配置工具通过 USB 串口发送 `WIFI ...` 命令，固件写入 NVS 并立即应用（修改 SSID / 密码 / 开关会立即重连；
+   修改城市 / 经纬度 / 天气开关 / 间隔会立即重新获取天气；修改时区且已连接时重新 NTP 校时）。
+8. 其余按钮：**“重新连接”**（`WIFI connect`，强制重连已保存网络；WiFi 总开关关闭时会同时打开）、
+   **“立即刷新天气”**（`WIFI refresh`）、**“清除 WiFi 配置”**（`WIFI reset`，清除已保存的 SSID 与密码并关闭射频，其它设置不变）、**“刷新”**（读取 `WIFI?`）。
+9. 卡片下方实时显示 WiFi 状态 / IP / RSSI / 时间同步 / 天气来源 / 错误信息（连接设备时每 5 秒轮询一次，表单有未保存修改时暂停刷新，
+   避免覆盖正在填写的内容）；SSID / 密码 / 城市 / 时区含 `;` 或回车换行时会被拒绝。
+
+> 首次保存后，SSID 与密码保存在 NVS（`wifiOn` / `wifiSsid` / `wifiPass`），**之后每次上电自动连接，不需要重新配置**。
+> 换了路由器或密码时，在配置工具里重新填写并保存即可。恢复出厂（`FACTORY` 或菜单“恢复出厂设置”）会清除 WiFi 配置。
+
+#### NVS 键
+
+`"macropad"` 命名空间：`wifiOn`（默认 `true`）、`wifiSsid`（默认空）、`wifiPass`（默认空）、`wxOn`（默认 `true`）、
+`wxCity`、`wxLat`、`wxLon`、`wxInterval`（5–120，默认 15）、`tz`（默认 `CST-8`）。`WIFI?` 可查看 `enabled/configured/state/...`，不含密码。
+
+#### 连接与重试行为
+
+- 非阻塞状态机（主循环里的 `wifiTick`）：上电后若已保存 SSID 且 `wifiOn=true` 自动开始连接；无 SSID 或总开关关闭时射频关闭（`state` 为 `off` / `noconfig`）。
+- 单次连接超时 **25 秒**；失败后每 **15 秒**自动重试；已连接期间掉线 **2 秒**后重连（连续失败同样按 15 秒间隔）。
+- `WIFI?` 的 `state`：`off`（关闭）/ `noconfig`（未配置）/ `connecting`（连接中）/ `connected`（已连接）/ `failed`（连接失败，等待重试）；
+  另返回 `connects` / `failures` / `disconnects` 计数与 `err`（最近一次天气错误）。
+- 修改 SSID / 密码 / 开关后立即重连；`WIFI connect` 立即重连；`WIFI reset` 清除 SSID / 密码并断开。
+- 仅支持 **2.4GHz** 普通家用路由器（WPA/WPA2/WPA3-PSK 或开放网络）；不支持 5GHz-only 网络与企业级认证（802.1X），设备需能正常获取 DHCP / DNS 并访问外网。
+
+#### NTP 校时
+
+- 连上 WiFi 后立即调用 `configTzTime(tz, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org")` 在后台 SNTP 校时（不阻塞主循环）；
+  修改时区且当前已连接时会重新启动校时。
+- 系统时间有效（≥ 2023-11-14）时 `WIFI?` 的 `timeSynced` 为 `true`，`time` 为按 TZ 规则格式化的本地时间 `YYYY-MM-DD HH:MM:SS`；
+  未同步时 `time` 为空串，天气页 / 网络信息页的时间显示 `--`。
+- `tz` 采用 POSIX 规则（`CST-8` 表示 UTC+8，不是 `UTC+8` 写法），填错会导致时间偏差。
+
+#### 在线天气与空气质量（Open-Meteo）
+
+- 全部使用**明文 HTTP** 访问 Open-Meteo 免费接口，无需 TLS、无需 API Key：
+  - 地理编码（仅在未填经纬度时）：`http://geocoding-api.open-meteo.com/v1/search?name=<城市>&count=1&language=zh&format=json`
+  - 天气：`http://api.open-meteo.com/v1/forecast?...&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`
+  - 空气质量：`http://air-quality-api.open-meteo.com/v1/air-quality?...&current=european_aqi,pm2_5&timezone=auto`
+- 天气字段：当前温度、最高 / 最低温、湿度、风速（km/h，Open-Meteo 默认单位）、WMO 天气代码转中文描述（晴 / 多云 / 小雨 / 雷雨冰雹…）、
+  欧洲 AQI（0–500）与 PM2.5（µg/m³，0–2000）；空气质量请求失败时只把 `aqi` / `pm25` 记为 `-1`（页面显示 `--`），不影响天气主体。
+- 刷新时机：WiFi 连上后立即拉取一次；之后按 `wxInterval` 分钟周期刷新；失败 **30 秒后重试**（`err` 记录错误如 `wx connect` / `wx http 404` / `geo connect` / `city not found` / `wx parse`）；
+  系统菜单“立即刷新天气”、配置工具“立即刷新天气”、`WIFI refresh` 或 `WIFI ...;refresh=1` 可强制立即刷新（需 `wifiOn`、`wxOn`、已保存 SSID 且当前已连接）。
+- 天气刷新在主循环内**同步执行**：一次刷新最多依次发起 3 个 HTTP 请求（地理编码 6 秒、天气 6 秒、空气质量 5 秒超时），期间按键 / 屏幕 / 串口处理会有短暂延迟；
+  二进制推流（`ANIMSTREAM`）期间跳过天气刷新，避免阻塞推流导致 3 秒超时。
+- **天气来源**：设备端在线获取成功后 `source` 为 `wifi`，天气页显示绿色的“WiFi 在线”；`pc-agent.py` 推送的 `WEA` 会覆盖天气数据并把 `source` 改为 `pc`，
+  天气页显示青色的“电脑推送”，直到下一次设备端 WiFi 天气刷新才恢复为 `wifi`。两者二选一即可，也可同时使用（以后写入者为准）。
+
+### 5.3 系统菜单与开机动画（v5.0.0）
+
+#### 编码器手势与菜单操作
+
+- **正常状态**：旋转 / 短按仍按配置输出 HID（与以前一致）；**按住编码器中间按键 ≥ 0.65 秒**打开屏幕系统菜单。
+- **菜单打开时**：屏幕切换到中文菜单界面；`DISP?` 的 `menu` 为 `true`；自动轮播暂停、普通页面暂停刷新；
+  编码器的旋转 / 短按 / 长按只用于菜单操作，**不会产生任何编码器 HID 输出**（旋转每格一步、不做加速；物理按键 K1–K10 仍按原配置工作）。
+- **通用操作**：旋转 = 移动光标 / 调整数值 / 切换选项；短按 = 确认 / 执行 / 进入；长按 ≥ 0.65 秒 = 返回 / 取消 / 退出菜单。
+  主菜单底栏提示 `短按确认 长按返回`，子页面底栏提示 `短按切换 长按返回`。列表一次显示 6 行，随光标滚动。
+- 按键声音开启时，菜单短按 / 长按有蜂鸣提示音（长按 1500Hz 与短按区分）。
+
+#### 菜单项（共 12 项，按顺序）
+
+| 序号 | 菜单项 | 操作 |
+| --- | --- | --- |
+| 1 | 显示页面 | 短按进入子页面：旋转选择 0 设备状态 / 1 电脑状态 / 2 天气 / 3 动画 / 4 网络信息；短按确认（写入 NVS 并上报 `DISP:PAGE=n`）/ 长按返回不切换 |
+| 2 | 自动轮播 | 短按切换开 / 关（写入 NVS，重置轮播计时，toast 提示） |
+| 3 | 背光亮度 | 短按进入编辑：旋转每次 ±5（0–100）并**实时预览**；短按保存（写入 NVS）；长按取消并恢复进入前的亮度 |
+| 4 | WiFi 开关 | 短按切换 `wifiOn`（写入 NVS）；关闭立即断开射频，开启立即按已保存配置连接；toast 提示 |
+| 5 | 在线天气 | 短按切换 `wxOn`（写入 NVS）；开启后立即重新获取天气 |
+| 6 | 立即刷新天气 | 短按触发一次立即刷新；若在线天气关闭 / WiFi 关闭 / 未配置 SSID / WiFi 未连接，会用 toast 提示对应原因（`在线天气已关闭` / `WiFi 已关闭` / `请先在配置工具设置WiFi` / `WiFi 未连接，无法刷新`） |
+| 7 | 开机动画 | 短按切换 `bootAnim`（开 / 关，写入 NVS） |
+| 8 | 按键声音 | 短按切换按键蜂鸣（与 `SOUND 0/1` 同一设置） |
+| 9 | LED 指示灯 | 短按切换 `ledOn`（开 / 关，写入 NVS，立即应用到当前模式 LED） |
+| 10 | 清除自定义动画 | 显示“执行”/“--”；短按清除已收到的自定义动画帧（等同 `ANIMCLEAR`），无自定义帧时 toast 提示“没有自定义动画” |
+| 11 | 恢复出厂设置 | 短按进入确认框：旋转在“取消 / 确定”间切换，**默认停在“取消”**；短按执行当前选项，长按取消返回。选“确定”会执行 `prefs.clear()` 清除全部 NVS 配置（按键 / 映射 / 自定义 / 声音 / 屏幕 / WiFi / 在线天气 / 开机动画 / LED 开关）并重启 |
+| 12 | 退出菜单 | 短按退出菜单回到普通页面（重置自动轮播计时） |
+
+- 退出菜单（或长按返回）后，若当前页是动画页且已有自定义帧，会重新推送整帧。
+- 在确认框中选“取消”或长按返回，都会回到主菜单并停在“恢复出厂设置”项。
+
+#### 约 5 秒开机动画
+
+- 默认开启（`bootAnim=true`），总时长 **5000ms**；开机先显示中文启动画面，再由 `bootAnimation()` 同步驱动：
+  - **LED 节奏**：两颗 LED 交替 → 同时闪 → 加快交替 → 长亮 + 快速交替 → 常亮收尾（每 20ms 更新一步）；遵守“LED 指示灯”开关（`ledOn=false` 时两颗 LED 保持熄灭）。
+  - **蜂鸣器旋律**：18 个音符（200ms–4700ms 之间依次发声，频率 784–2093Hz，末音 220ms）；旋律在开机动画开启时总会播放。
+  - **屏幕进度条**：0–100% 进度条 + 中文阶段文字，每 60ms 或阶段切换时刷新：`LED 指示灯自检`（0–1.2s）→ `蜂鸣器自检`（1.2–2.4s）→ `加载配置`（2.4–3.6s）→ `准备就绪`（3.6–5s）；结束时两颗 LED 短亮后熄灭。
+- 在系统菜单把“开机动画”设为关（`bootAnim=false`）后，开机只显示“跳过开机动画”约 350ms 即进入正常界面；`FACTORY` / 恢复出厂会恢复默认开启。
+- USB HID 在开机动画开始前就已初始化，电脑可在动画期间完成枚举；WiFi 在开机动画结束后才开始连接。
+
+### 5.4 电脑端伴侣 pc-agent.py
+
+`pc-tool/pc-agent.py`（v5.0.0）是一个 Python 3 脚本：只通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
+v5.0.0 的天气数据额外包含**风速、欧洲 AQI 与 PM2.5**；屏幕天气也可由 v5 固件的设备端 WiFi 直接在线获取（见 5.2），
+`pc-agent.py` 的 `--city/--lat/--lon` 天气是可选替代方案，不运行本脚本时电脑状态页之外的页面不受影响。
 
 **安装依赖（Python 3.9+）：**
 
@@ -486,31 +655,37 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 | `--fps` | `10` | GIF 推流帧率，1–15 |
 | `--once` | — | 只推一轮状态 / 天气并完整推一遍 GIF 后退出，适合脚本 / 开机自启 |
 | `--no-stats` | — | 不推送电脑状态（只推天气 / GIF；此时至少要有 `--gif` 或天气参数） |
-| `--version` | — | 显示 `pc-agent.py 4.0.0` |
+| `--version` | — | 显示 `pc-agent.py 5.0.0` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
 
 **握手与固件要求**：启动时先发 `PING` 等 `PONG`，再发 `INFO?`；要求 `protocol >= 3` 且 `caps` 含 `display`
-（即 **v4.0.0+ 固件**）。旧固件会明确提示需要升级并以**退出码 2** 退出。本脚本只随 v4.0.0+ 提供，没有旧版本。
+（即 **v4.0.0+ 固件**；v5.0.0 固件为 `protocol 4`）。旧固件会明确提示需要升级并以**退出码 2** 退出。本脚本只随 v5.0.0 提供。
+脚本会自动适配固件版本：连接 v4.0.0 固件（`protocol 3`、无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段
+（省略 `wind` / `aqi` / `pm25`，因为 v4 对未知字段返回 `ERR:unknown field`）；连接 v5.0.0 固件时才带上风速 / AQI / PM2.5。
 
 **运行行为：**
 
 - 常驻运行时如果 USB 断开 / 设备复位，会每隔 2 秒尝试重新连接；`Ctrl+C` 退出时若正在推流，会先发结束帧让屏幕停留在最后一帧。
 - 推 GIF 时：进入 `ANIMSTREAM` → 按 `--fps` 发帧 → 每 `--telemetry-every` 秒发结束帧、回文本模式刷新一次电脑状态 / 天气 → 再继续推流。
 - 单帧图片（PNG/JPG）每轮刷新一次；多帧 GIF 按设定帧率循环；`--once` 时完整推一遍后发结束帧并退出。
-- 控制台会打印连接到的固件版本、推送的状态摘要（CPU / 内存 / GPU / 网络）、天气摘要与推流帧数。
+- 控制台会打印连接到的固件版本、推送的状态摘要（CPU / 内存 / GPU / 网络）、天气摘要（含风速 / AQI / PM2.5，仅 v5 固件）与推流帧数。
 
 **数据来源与限制：**
 
 - CPU / 内存 / 网络速率 / CPU 频率来自 `psutil`；GPU 占用与温度来自 `nvidia-smi`（仅 NVIDIA 显卡，没有则显示 `--`）；
 - Windows 上 `psutil` 通常拿不到 CPU 温度（屏幕对应项显示 `--`），Linux 可读取 `sensors_temperatures()`；
-- 天气来自 Open-Meteo 免费接口（无需 API Key，电脑需能联网）；失败时只提示警告，约 30–60 秒后重试，不影响电脑状态推送；
+- 天气来自 Open-Meteo 免费接口（无需 API Key，电脑需能联网）：预报追加 `wind_speed_10m`（风速），空气质量单独请求
+  `air-quality-api.open-meteo.com`（`european_aqi` / `pm2_5`），空气质量失败时这两项记为 `-1`（屏幕显示 `--`），不影响天气主体；
+  天气失败时只提示警告，约 30–60 秒后重试，不影响电脑状态推送；
+- `pc-agent.py` 推送的 `WEA` 会把天气页的数据来源标为“电脑推送”（`source: "pc"`）并覆盖设备端在线天气显示，
+  直到下一次 WiFi 天气刷新（按间隔或菜单“立即刷新天气”/ `WIFI refresh`）才恢复“WiFi 在线”；
 - **GIF 带宽**：每帧 `160×128×2 = 40960` 字节；ESP32 原生 USB 口不受 115200 波特率限制，可流畅推流；
   CH340 / CP2102 等 UART 桥接口在 115200 下实际约 11KB/s，一帧需要数秒，动画会非常慢（电脑状态 / 天气不受影响）；
 - **自定义动画帧不写入 Flash**：断电或重启后动画页回到内置动画。**Phase 2（规划中）**：使用 LittleFS 分区在设备本地保存自定义动画，
   并通过配置工具网页上传后离线播放。
-- 本脚本是**可选**的：不运行它时屏幕显示设备状态页与内置动画，按键 / 手柄 / 配置功能完全不受影响。
+- 本脚本是**可选**的：不运行它时设备端 WiFi 在线天气（若已配置）、设备状态页、网络信息页与内置动画照常工作，按键 / 手柄 / 配置功能完全不受影响。
 
 **注意事项：**
 
@@ -527,8 +702,11 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 - 插 USB → 设备作为键盘/手柄工作。
 - 三个模式由模式开关决定：宏按键 / 手柄 / 键盘映射。
 - 蜂鸣器、编码器、双击/长按都照常工作。
+- 接了屏幕会播放约 5 秒开机动画；之后可用屏幕系统菜单（长按编码器 ≥ 0.65 秒）切换页面、自动轮播、背光亮度、
+  WiFi / 在线天气开关、立即刷新天气、开机动画、按键声音、LED 指示灯，或清除自定义动画 / 恢复出厂设置（见 5.3）。
 
-**不需要打开任何网页，也不需要连 WiFi。**
+**不需要打开任何网页；不配置 WiFi 也能完全离线使用。**
+配置过 WiFi 后，每次上电会自动连接已保存的网络并刷新在线天气 / 时间，不需要重新配置（见 5.2）。
 
 ---
 
@@ -558,12 +736,13 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
    - 也可以直接双击本地 `pc-tool/config-tool.html`；如果浏览器提示
      不支持 Web Serial，可在该目录执行 `python -m http.server 8000`，
      然后访问 `http://localhost:8000/config-tool.html`。
-   - **选择界面版本**：在线工具默认是 `v4.0.0` 界面（对应 4.x 带屏幕固件）。
-     如果设备烧录的是 `v3.0.0`（无屏幕）或 `v2.0-usb` 原始固件，在标题下方的 **“界面版本”** 下拉框切到对应版本，
-     页面会在同一链接内载入归档的旧版界面（地址栏出现 `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新后保持）；
-     切回 `v4.0.0` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
-   - 也可以用 `v4.0.0` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
-     点 **“切换到对应界面”** 按钮即可。旧固件下“屏幕显示”卡片自动隐藏。
+   - **选择界面版本**：在线工具默认是 `v5.0.0` 界面（对应 5.x 固件）。
+     如果设备烧录的是 `v4.0.0`（带屏幕、无 WiFi）、`v3.0.0`（无屏幕）或 `v2.0-usb` 原始固件，在标题下方的 **“界面版本”** 下拉框切到对应版本，
+     页面会在同一链接内载入归档的旧版界面（地址栏出现 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新后保持）；
+     切回 `v5.0.0` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
+   - 也可以用 `v5.0.0` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
+     点 **“切换到对应界面”** 按钮即可。连接 v4.0.0 固件时“WiFi 与在线数据”卡片自动隐藏、屏幕卡片按 4 页显示；
+     v3 及更早固件下“屏幕显示”与“WiFi 与在线数据”卡片都自动隐藏。
 2. 点击右上角 **“连接设备”**。
 3. 在弹窗里选择带 USB 标识的 `COMx`，**不要选 `COM1`**。
 4. 连接成功后右上角会显示“已连接 USB”。
@@ -587,7 +766,8 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 
 1. 关闭配置工具页面（串口是独占的，同时停掉 `pc-agent.py`）。
 2. Arduino IDE → 工具 → 串口监视器，波特率 **115200**，换行选 **Newline**。
-3. 发送 `PING`，正常应返回 `PONG`；接了屏幕可再发 `DISP?`，看返回 JSON 里 `"present":true`。
+3. 发送 `PING`，正常应返回 `PONG`；可再发 `INFO?`（v5 应有 `"protocol":4`、`"pages":5`、`"wifi":true`）、
+   `DISP?`（接了屏幕看 `"present":true`、`"pages":5`）和 `WIFI?`（查看 WiFi / 在线天气 / NTP 状态，`"state":"connected"` 表示已连上）。
 4. 如果返回 `PONG`，说明固件和串口正常；关闭串口监视器后再打开配置工具连接（或改跑 `pc-agent.py`）。
 5. 如果没有返回，检查烧录设置（3.1）、是否烧录了 `ESP32-S3-MacroPad.ino`、按一下复位。
 
@@ -597,8 +777,8 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
   可用上方按钮在宏按键 / 手柄 / 键盘映射之间切换预览；按下实体键时对应格子实时高亮；
   下面同时显示编码器旋转 / 按下的动作。
 - **预设模板**：办公 / 媒体 / 游戏三套布局，一键写入按键、键盘映射、手柄按钮和编码器。
-- **演示模式**：在网址后加 `?demo=1`，不连接设备也能预览和操作整套界面（v4 演示模式包含屏幕状态与 `PC` / `WEA` 示例数据）；
-  页面顶部会显示“演示模式”提示条。
+- **演示模式**：在网址后加 `?demo=1`，不连接设备也能预览和操作整套界面（v5 演示模式包含 5 页屏幕状态、WiFi 状态 / 扫描 / 连接 / 刷新示例数据、
+  `PC` / `WEA`（含风速 / AQI / PM2.5）与 `INFO?` `protocol:4` 等）；页面顶部会显示“演示模式”提示条。
 - **宏按键**：给 10 个实体按键分别选功能；设置编码器旋转/按下。
 - **手柄**：把每个实体按键映射成任意 HID 手柄按钮（A/B/X/Y、Start、Select、L3/R3 等），
   也可以设为“不映射”；编码器可选左摇杆左右、十字键左右。
@@ -611,10 +791,13 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
   重复的组合键会提示确认，已保存列表会显示它被绑定到了哪些按键。
 - **高级触发**：给按键配置双击动作、长按动作。
 - **声音**：开关蜂鸣器、测试。
-- **设备 / 备份**：查看设备状态、**屏幕显示**（v4.0.0：当前页 0–3、背光亮度滑杆 0–100、8 秒自动轮播开关；
-  显示屏幕是否就绪、离屏画布 / PSRAM、是否已收到电脑状态 / 天气 / 自定义动画、已收帧数 / 丢帧数；
-  长按编码器切页时自动同步页面。连接 v3 及更早固件时该卡片自动隐藏）、导出 / 导入配置 JSON、恢复出厂。
-  每 5 秒自动刷新状态与屏幕状态，也可点卡片上的“刷新”。
+- **设备 / 备份**：查看设备状态与按键布局总览、**屏幕显示**（v5.0.0：当前页 0–4 含网络信息、背光亮度滑杆 0–100、8 秒自动轮播开关；
+  显示屏幕是否就绪、离屏画布 / PSRAM、是否已收到电脑状态 / 天气 / 自定义动画、已收帧数 / 丢帧数、WiFi / NTP / 菜单状态；
+  在系统菜单里切换页面时会通过 `DISP:PAGE` 事件自动同步当前页。连接 v3 及更早固件时该卡片自动隐藏，v4.0.0 固件按 4 页显示）、
+  **WiFi 与在线数据**（v5.0.0：SSID / 扫描 / 密码 / 清除密码 / 城市 / 经纬度 / 刷新间隔 / 时区 / 开关 / 保存并应用 / 重新连接 / 立即刷新天气 /
+  清除 WiFi 配置 / 状态；连接 v4 及更早固件时该卡片自动隐藏，详见 5.2）、导出 / 导入配置 JSON、预设模板、恢复出厂。
+  每 5 秒自动刷新设备状态、屏幕状态与 WiFi 状态（WiFi 表单有未保存修改时暂停刷新该卡片），也可点卡片上的“刷新”。
+  “恢复出厂配置”发送 `FACTORY`，会清除全部配置并重启（包括屏幕与 WiFi / 在线天气 / 开机动画 / LED 开关）。
 
 ### 7.5 连接失败提示怎么处理
 
@@ -633,7 +816,7 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 如果你想把配置功能合并进自己的 Windows 辅助程序，可以直接发文本命令。
 串口参数：**115200, 8N1**，每条命令以 `\n` 结尾。
 
-> 固件 `INFO?` 返回的 `protocol` 当前为 **3**（v4.0.0+）；v3.0.0 及更早为 2。
+> 固件 `INFO?` 返回的 `protocol` 当前为 **4**（v5.0.0+）；v4.0.0 为 3；v3.0.0 及更早为 2。
 > 每条文本命令回 `OK` / `ERR:原因` / `JSON:{...}` 之一；设备也可能主动上报事件行（见下文）。
 
 ### 读取命令
@@ -654,26 +837,49 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
 | `LOCK?` | `JSON:{"lock":true}`（v3.0.0+） |
-| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象 |
+| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5 为 4）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5 |
 | `HELP?` | 一行命令帮助 |
-| `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped` |
+| `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`，`pages` 为 5 |
 | `PC?` | 最近一次电脑状态 JSON（v4.0.0+）：`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age` |
-| `WEA?` | 最近一次天气 JSON（v4.0.0+）：`valid/city/desc/temp/tmin/tmax/hum/code/age` |
+| `WEA?` | 最近一次天气 JSON（v4.0.0+）：`valid/city/desc/temp/tmin/tmax/hum/code/age`；v5.0.0 另含 `wind/aqi/pm25/source` |
+| `WIFI?` | WiFi / 在线天气 / NTP / 系统开关状态 JSON（v5.0.0+）：`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`（**永不回传密码**） |
 
 `DISP?` 字段说明：
 
 | 字段 | 含义 |
 | --- | --- |
 | `present` | 屏幕驱动是否初始化成功（没接屏幕 / 初始化失败为 `false`，其余功能仍正常） |
-| `page` / `pageName` | 当前页 0–3 / `status`、`pc`、`weather`、`anim` |
+| `page` / `pageName` | 当前页 0–4 / `status`、`pc`、`weather`、`anim`、`net`（v4.0.0 只有 0–3，无 `net`） |
 | `auto` / `bright` | 是否开启 8 秒自动轮播 / 背光亮度 0–100 |
-| `width` / `height` / `pages` | 固定为 `160` / `128` / `4` |
-| `sprite` / `psram` | 是否成功分配离屏画布 / 画布是否位于 PSRAM |
-| `pc` / `weather` / `anim` | 是否已收到电脑状态 / 天气 / 自定义动画帧 |
+| `width` / `height` / `pages` | 固定为 `160` / `128` / `5`（v4.0.0 为 `4`） |
+| `sprite` / `psram` | 是否成功分配离屏画布 / 是否检测到 PSRAM |
+| `pc` / `weather` / `anim` | 是否已收到电脑状态 / 天气 / 自定义动画帧（`weather` 在 v5 也包含设备端在线天气） |
 | `stream` | 当前是否处于二进制推帧模式 |
 | `frames` / `dropped` | 已收到的自定义动画帧数 / 因处理不过来丢弃的帧数 |
+| `wifi` | v5.0.0：WiFi 状态 `off`（关闭）/ `noconfig`（未配置）/ `connecting` / `connected` / `failed` |
+| `wx` | v5.0.0：在线天气开关 `wxOn` 是否开启 |
+| `menu` | v5.0.0：屏幕系统菜单（含子页面）当前是否打开 |
+| `tz` | v5.0.0：当前 POSIX 时区规则（默认 `CST-8`） |
+| `time` | v5.0.0：NTP 已校时时的本地时间 `YYYY-MM-DD HH:MM:SS`，未校时为空串 `""` |
+
+`WIFI?` 字段说明（v5.0.0+）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `enabled` / `configured` | WiFi 总开关 `wifiOn` / 是否已保存 SSID |
+| `state` | `off` / `noconfig` / `connecting` / `connected` / `failed`（含义同 `DISP?` 的 `wifi`） |
+| `ssid` / `ip` / `rssi` | 已保存的 SSID / 连接后的 IPv4 地址（未连接为空串）/ 信号强度 dBm（未连接为 0） |
+| `city` / `lat` / `lon` | 天气地点（城市名 / 经纬度字符串，可为空串） |
+| `wx` / `wxInterval` | 在线天气开关 / 刷新间隔（分钟，5–120） |
+| `tz` / `timeSynced` / `time` | POSIX 时区规则 / 是否已 NTP 校时 / 本地时间字符串（未同步为空串） |
+| `weather` / `source` / `weatherAge` | 是否有天气数据 / 最近来源 `wifi` 或 `pc` / 距上次更新的秒数（无数据为 0） |
+| `err` | 最近一次在线天气失败原因（成功或未尝试时为空串） |
+| `led` / `bootAnim` | LED 指示灯开关 `ledOn` / 开机动画开关 `bootAnim` |
+| `connects` / `failures` / `disconnects` | WiFi 累计连接成功 / 失败 / 掉线次数 |
+| `wxFetches` / `wxFails` | 在线天气累计成功 / 连续失败次数（成功后 `wxFails` 清零） |
 
 `PC?` / `WEA?` 的 `age` 为距上次写入的秒数（未收到数据时 `valid:false`、`age:0`）。
+`WEA?` 的 `source` 为 `wifi`（设备在线获取）或 `pc`（`pc-agent.py` 或串口 `WEA` 写入）；`wind`（km/h）、`aqi`（欧洲 AQI）、`pm25`（µg/m³）未知时为 `-1`。
 
 ### 写入命令
 
@@ -696,12 +902,14 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 | `SOUND 1` / `SOUND 0` | 开/关蜂鸣器 |
 | `SOUNDTEST` | 测试蜂鸣器 |
 | `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v3.0.0+） |
-| `DISP page=0..3\|status\|pc\|weather\|anim\|next\|prev;auto=0\|1;bright=0..100` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS；未知字段返回 `ERR:unknown field`（v4.0.0+） |
+| `DISP page=0..4\|status\|pc\|weather\|anim\|net\|next\|prev;auto=0\|1;bright=0..100` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS；未知字段返回 `ERR:unknown field`；非法页返回 `ERR:bad page`（v4.0.0+；v5.0.0 起支持 0–4 与 `net`） |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态并显示到 PC 页；`cpu`/`mem` 必填（0–100），`gpu` 为 -1 或 0–100，温度 -999 或 -100–200，`up`/`down` 0–1000000，`clock` 0–10000（v4.0.0+） |
-| `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..` | 写入天气并显示到 WEATHER 页；`temp` 必填（-90–70），`hum` 为 -1 或 0–100，`code` 为 WMO 天气代码 0–99（v4.0.0+） |
+| `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..][;source=pc]` | 写入天气并显示到 WEATHER 页（来源标为 `pc`，覆盖在线天气）；`temp` 必填（-90–70），`hum` 为 -1 或 0–100，`code` 为 WMO 天气代码 0–99；v5.0.0 可选 `wind`（-1–300 km/h）、`aqi`（-1–500）、`pm25`（-1–2000），`city` 按 11 列、`desc` 按 15 列 UTF-8 截断（v4.0.0+） |
+| `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=0\|1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；可只传部分字段；`on`/`ssid`/`pass` 变化立即重连，`city`/`lat`/`lon`/`wx`/`wxinterval` 变化立即重新获取天气，`tz` 变化且已连接时重新校时；`refresh=1` 立即刷新天气）；字段别名与错误见 8.2（v5.0.0+） |
+| `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset` | 扫描附近网络（阻塞约 2–4 秒，返回 JSON，最多 24 个）/ 强制重连已保存网络（无 SSID 返回 `ERR:no ssid`）/ 立即刷新在线天气 / 清除已保存 SSID 与密码并关闭射频；均回复 `OK`（scan 为 JSON）（v5.0.0+，见 8.2） |
 | `ANIMSTREAM` | 自动切到动画页并持久化；回复 `OK` 后进入二进制推帧模式（见 8.1；固件无屏幕 / 画布时返回 `ERR:no display` / `ERR:no anim buffer`）（v4.0.0+） |
 | `ANIMCLEAR` | 清除已收到的自定义动画帧，动画页回到内置动画（v4.0.0+） |
-| `FACTORY` | 恢复出厂并重启（清空全部配置：按键、映射、自定义、声音以及 v4 的 `dispPage` / `dispAuto` / `dispBright`） |
+| `FACTORY` | 恢复出厂并重启（执行 `prefs.clear()` 清空全部配置：按键、映射、自定义、声音、`dispPage` / `dispAuto` / `dispBright` 以及 v5 的 WiFi / 在线天气 / 时区 / `ledOn` / `bootAnim`） |
 
 返回约定：
 
@@ -710,7 +918,8 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 - 数据：`JSON:{...}`（单行）
 - 事件：
   - `SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`（旧辅助程序使用的这几类输出保持原样）
-  - `DISP:PAGE=n`（v4.0.0+）：长按编码器按键切页后主动上报，`n` 为 0–3（`DISP` 命令与自动轮播不上报）
+  - `DISP:PAGE=n`：v4.0.0 在长按编码器切页时上报；**v5.0.0 改为在屏幕系统菜单“显示页面”里短按确认时主动上报**，`n` 为 0–4
+    （`DISP` 命令、自动轮播与配置工具设置页面都不上报；配置工具通过 `DISP?` 刷新）
 
 名称最长 63 字节（约 21 个汉字），名称里不要使用 `;` 和 `=`。
 
@@ -724,6 +933,11 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 > `caps` 追加 `display` / `pc-stats` / `weather` / `anim-stream`。
 > `caps` 含 `display` 并不代表屏幕一定接好（没接屏幕也会列出该能力位），以 `DISP?` 的 `present` 为准；
 > 旧固件没有 `display` 能力位，配置工具与 `pc-agent.py` 据此拒绝发送屏幕命令。
+>
+> **v5.0.0 追加**：`protocol` 升为 `4`，`INFO?` 新增 `"wifi":true`，`display.pages` 改为 `5`，
+> `caps` 追加 `wifi` / `ntp` / `aqi` / `screen-menu` / `utf8`。
+> 自己写上位机时可用 `caps` 含 `wifi`（或 `protocol>=4`）判断是否支持 `WIFI` 命令与 `WEA` 的 `wind`/`aqi`/`pm25` 字段
+> （`pc-agent.py` 即按 `aqi` 能力位 / `protocol` 自动裁剪 `WEA`）。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 
@@ -743,6 +957,78 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 - 自定义帧只保存在内存中，`ANIMCLEAR` 清除后回到内置动画；断电 / 重启后同样回到内置动画（Phase 2 计划用 LittleFS 持久化）。
 - 参考实现见 `pc-tool/pc-agent.py`（`Agent.enter_stream` / `_send_frame` / `leave_stream`）。
 
+### 8.2 设备端 WiFi / 在线天气 / NTP 命令（v5.0.0+）
+
+#### `WIFI ...` 参数与校验
+
+命令格式：`WIFI key=value;key=value;...`（`key=value` 以 `;` 分隔，值不能包含 `;`，首尾空白会被去掉）。
+可只传需要修改的字段；没有配置字段（例如只有 `refresh=1`）时不会写 NVS。
+
+| 字段（别名） | 取值 / 限制 | 说明 |
+| --- | --- | --- |
+| `on`（`enabled` / `wifi`） | `1/0`、`true/false`、`on/off` | WiFi 总开关 `wifiOn`；关闭立即断开射频，开启立即连接 |
+| `ssid` | 最多 32 字节，可为空串 | 网络名称；为空时视为未配置（射频关闭，`state:"noconfig"`） |
+| `pass`（`password`） | 最多 64 字节，可为空串 | **只有出现 `pass` 键（即使为空）才更新密码**；空密码 = 开放网络；省略 `pass` 保留已保存密码 |
+| `city` | 最多 32 字节，可为空串 | 天气城市名（地理编码 + 显示）；为空且无经纬度时显示“当前位置” |
+| `lat` / `lon` | 严格十进制，纬度 -90..90、经度 -180..180；空串表示清除 | 二者都非空时直接按坐标查询；只填一个会导致天气报错 `latlon incomplete` |
+| `wx`（`weather`） | `1/0`、`true/false`、`on/off` | 在线天气开关 `wxOn` |
+| `wxinterval`（`interval`） | 整数 5–120 | 在线天气刷新间隔（分钟） |
+| `tz` | 1–40 字节（去掉首尾空白后） | POSIX 时区规则，默认 `CST-8`（北京时间） |
+| `refresh` | `1/0`、`true/false`、`on/off` | `refresh=1` 等同 `WIFI refresh`，立即请求刷新在线天气 |
+
+- 校验失败返回：`ERR:empty`（没有任何 `key=value`）、`ERR:bad on` / `bad wx` / `bad refresh`、`ERR:ssid too long`、`ERR:pass too long`、
+  `ERR:city too long`、`ERR:bad lat` / `bad lon`、`ERR:bad interval`、`ERR:bad tz`、`ERR:unknown field`。任一字段失败整条命令不生效。
+- 成功回复 `OK`，写入 NVS 并立即应用：
+  - `on` / `ssid` / `pass` 变化，或 `on=0` / `ssid=` 为空：立即重连或断开射频；
+  - `city` / `lat` / `lon` 变化：清空地理编码缓存并立即重新获取天气；`wx` 打开或 `wxinterval` 变化：重新计时并尽快获取；
+  - `tz` 变化且当前已连接：重新启动 NTP 校时；
+  - `refresh=1`：设置强制刷新标志（真正拉取需 WiFi 已连接且在线天气开启）。
+- `WIFI?` 永不回传密码；`pass=` 只能由上位机显式发送。
+
+```text
+WIFI on=1;ssid=MyWiFi;pass=secret;city=北京;lat=39.90;lon=116.40;wx=1;wxinterval=15;tz=CST-8
+WIFI on=1;ssid=OpenWiFi;pass=            # 开放网络（或清除已保存密码）
+WIFI on=1;ssid=MyWiFi                    # OK：省略 pass → 保留已保存密码
+WIFI city=上海;wx=1                       # 只改城市并打开在线天气 → 立即重新获取
+WIFI refresh=1                           # 立即刷新在线天气
+```
+
+#### `WIFI scan`
+
+阻塞扫描附近 WiFi（约 2–4 秒；期间不处理按键 / 屏幕），按信号强度从强到弱排序并去重（同名保留最强），**最多返回 24 个**，跳过隐藏网络（空 SSID）。
+返回一行 JSON：
+
+```json
+JSON:{"networks":[{"ssid":"MyWiFi","rssi":-52,"enc":1},{"ssid":"Guest","rssi":-71,"enc":0}]}
+```
+
+`rssi` 为 dBm；`enc` 为 `1` 表示加密网络，`0` 表示开放网络。配置工具“扫描附近 WiFi”使用 15 秒超时等待该 JSON。
+
+#### `WIFI connect` / `WIFI refresh` / `WIFI reset`
+
+- `WIFI connect`：强制重新连接已保存的网络（若 WiFi 总开关为关会同时把 `wifiOn` 置为 `true` 并写 NVS），同时重置在线天气刷新计时；没有已保存 SSID 时返回 `ERR:no ssid`。
+- `WIFI refresh`：请求立即刷新在线天气（等同 `WIFI ...;refresh=1`），总是回复 `OK`；实际刷新需要 `wifiOn=true`、`wxOn=true`、已保存 SSID 且 `state=connected`。
+- `WIFI reset`：清除已保存的 `wifiSsid` 与 `wifiPass` 并断开射频（`state` 变为 `off`/`noconfig`）；城市、经纬度、刷新间隔、时区、开关等其它设置保持不变；回复 `OK`。
+
+#### `WEA` 扩展字段（v5.0.0）
+
+`WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..][;source=pc]`
+
+- `wind`：-1 或 0–300（km/h，-1 = 未知），越界返回 `ERR:bad wind`；
+- `aqi`：-1 或 0–500（欧洲 AQI，-1 = 未知），越界返回 `ERR:bad aqi`；
+- `pm25`：-1 或 0–2000（µg/m³，-1 = 未知），越界返回 `ERR:bad pm25`；
+- `source=pc`：把来源标为电脑推送（固件对 `WEA` 命令默认即写为 `pc`）；未知字段返回 `ERR:unknown field`。
+- v4.0.0 固件不认识这些可选字段（返回 `ERR:unknown field`），v5.0.0 的 `pc-agent.py` 检测到 v4 固件时会自动省略它们。
+
+#### 在线天气 / NTP 的行为要点
+
+- 非阻塞 WiFi 状态机：连接超时 25 秒 → 失败后 15 秒重试；已连接掉线 2 秒后重连；无 SSID 或 `wifiOn=false` 时射频关闭。
+- 连上后启动 NTP（`ntp.aliyun.com` / `ntp.tencent.com` / `pool.ntp.org`，`configTzTime(tz,...)`）并立即拉取一次在线天气。
+- 在线天气拉取顺序：解析经纬度（填了经纬度直接用，否则 `geocoding-api.open-meteo.com`）→ `api.open-meteo.com` 预报 → `air-quality-api.open-meteo.com` 空气质量（失败只把 AQI / PM2.5 置 `-1`）。
+- 成功后 `wxFetches++`、`wxFails=0`、下次刷新 = 当前 + `wxinterval` 分钟；失败 `wxFails++`、`err` 记录原因、30 秒后重试。
+- 二进制推流（`ANIMSTREAM` 激活）期间不执行在线天气刷新，避免 HTTP 阻塞导致 3 秒推流超时。
+- 在线天气成功时 `source="wifi"`；收到 `WEA` 命令后 `source="pc"` 并覆盖天气字段，直到下一次在线刷新。
+
 ---
 
 ## 9. 关于“让改键更简单”的几种方案
@@ -751,10 +1037,10 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 
 | 方案 | 体验 | 成本 | 说明 |
 | --- | --- | --- | --- |
-| **USB 串口 + 电脑网页（本方案）** | 插线 → 打开网页 → 点“学习”按键 | 低 | 不用装软件、不用 WiFi，界面和原来网页几乎一样 |
+| **USB 串口 + 电脑网页（本方案）** | 插线 → 打开网页 → 点“学习”按键 | 低 | 不用装软件、不用 WiFi 也能改键，界面和原来网页几乎一样 |
 | 合并进现有 Windows 辅助程序 | 最好（一个程序全搞定） | 中 | 你已有辅助程序，把本文第 8 节的协议接进去即可 |
-| 设备上直接改（编码器 + 蜂鸣器/LED/小屏） | 不用电脑 | 中 | v4 的状态屏能显示当前页，但没有按键编辑器，仍要靠蜂鸣器“滴滴”和 LED 提示，容易按错 |
-| 自定义动画离线存储（v4 Phase 2 规划） | 不接电脑也能播自定义动画 | 中 | 用 LittleFS 分区存帧，配置工具网页上传，断电不丢 |
+| 设备上直接改（编码器 + 蜂鸣器/LED/小屏） | 不用电脑 | 中 | v5 的屏幕系统菜单可直接切换页面、轮播、亮度、WiFi / 在线天气 / 开机动画 / 声音 / LED 等开关；但**改键仍然要靠电脑网页**，没有按键编辑器 |
+| 自定义动画离线存储（Phase 2 规划） | 不接电脑也能播自定义动画 | 中 | 用 LittleFS 分区存帧，配置工具网页上传，断电不丢 |
 | USB 模拟 U 盘，改 `config.ini` | 像改文本文件一样 | 高 | 需要 USB MSC + 文件系统，代码量较大 |
 | 自定义 HID 接口 + 网页 WebHID | 不用 COM 口，和辅助程序不冲突 | 高 | 需要自己写 HID 描述符和上位机协议 |
 
@@ -773,7 +1059,8 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 | 开发板菜单里没有 `ESP32S3 Dev Module` | ESP32 开发板包没装 / URL 填错 | 按 **3.0.2** 安装 **ESP32 by Espressif Systems** |
 | 端口菜单是灰的 / 只有 `COM1` | USB 转串口驱动没装、线不对、USB 口不对 | 按 **3.0.3** 装 CH340 / CP210x 驱动，换数据线 |
 | 设备管理器有黄色感叹号 / “未知设备” | 缺少 USB 转串口驱动 | 装对应驱动后拔插 USB |
-| 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库（v4.0.0 必需） | 库管理器安装 **LovyanGFX by lovyan03**（v1.2.28 验证），重新打开工程编译 |
+| 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库（v4 / v5 必需） | 库管理器安装 **LovyanGFX by lovyan03**（v1.2.28 验证），重新打开工程编译 |
+| 编译报 `Sketch too big` / 固件占约 104% | 分区选成了默认 1.25MB 应用分区（v5 固件约 1.36MB） | `Tools → Partition Scheme` 选 **Huge APP (3MB No OTA/1MB SPIFFS)**（`PartitionScheme=huge_app`）后重新编译 |
 | 上传报 `Failed to connect` / `No serial data received` | 板子没进下载模式 | BOOT + RESET 后重试，速度降到 115200 |
 | 上传报 `Access denied` / 端口被占用 | 串口监视器、`pc-agent.py` 或配置工具正占用 COM | 关闭占用程序后重试 |
 | 设备管理器只有 HID 键盘/手柄，没有 `COMx` | `USB Mode` 选成了 `Hardware CDC and JTAG`，或 `USB CDC On Boot` 没开 | 按 **3.1** 重设两项并重新烧录 |
@@ -786,9 +1073,16 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 | 屏幕不亮 / 白屏 / 花屏 / 一直重启 | TFT 接线、供电、PSRAM 选项不对 | 确认 `VCC` 接 **3.3V**、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1；`PSRAM = OPI PSRAM`；发 `DISP?` 看 `present`（见 4.6、`wiring.zh-CN.md` 第 13 节） |
 | 画面颠倒 / 颜色反相 / 红蓝互换 / 边缘偏移 | 模块批次差异 | 改 `TFT_ROTATION` / `TFT_INVERT_COLOR` / `TFT_RGB_ORDER` / `TFT_OFFSET_X` / `TFT_OFFSET_Y` 后重新编译（见 4.6） |
 | 亮度调到 0 后屏幕全黑 | 背光 PWM 占空比为 0 | 发 `DISP bright=80` 或用配置工具滑杆恢复；不用调光时 BLK 接 3V3 并设 `TFT_BL_PIN=-1` |
-| 长按编码器不切页 | 按住时间不足 / 编码器按键没接 | 持续按住 ≥ 0.65 秒；检查按键接 GPIO14 与 GND |
-| 电脑状态 / 天气 / 动画页一直显示等待提示 | 没运行 `pc-agent.py`，或数据未推送 | 运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`，见第 5 节） |
-| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 固件；`INFO?` 需含 `protocol>=3` 与 `display` |
+| 长按编码器没打开系统菜单 | 按住时间不足 0.65 秒 / 编码器按键没接 / 菜单内手势不同 | 持续按住 ≥ 0.65 秒；检查按键接 GPIO14 与 GND；菜单里旋转选择 / 调值、短按确认、长按返回（见 5.3） |
+| 电脑状态 / 动画页一直显示等待提示 | 没运行 `pc-agent.py`，或数据未推送 | 运行 `python pc-tool/pc-agent.py`（GIF 加 `--gif`，见 5.4）；天气页可改用设备端在线 WiFi（见下） |
+| 屏幕不显示 WiFi / 天气 / 时间，NET 页提示未配置 | 还没在配置工具填写 WiFi，或连接失败 | “设备 / 备份”页“WiFi 与在线数据”卡片填 SSID / 密码并点“保存并应用 WiFi”；发 `WIFI?` 看 `state` 与 `err`（见 5.2） |
+| WiFi 保存后一直连不上 | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 重新扫描选择网络并核对密码；看 `WIFI?` 的 `state` / `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
+| 在线天气 / AQI 不更新 | WiFi 未连上、在线天气开关关闭，或正在推 GIF | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；系统菜单“在线天气”打开；失败 30 秒后自动重试；推流期间暂停刷新 |
+| 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh` / 配置工具按钮），或停掉带 `--city/--lat/--lon` 的 `pc-agent.py` |
+| 时间显示 `--` / `WIFI?` 的 `timeSynced:false` | NTP 尚未同步（刚连上 WiFi），或 `tz` 不是合法 POSIX 规则 | 等几秒后重发 `WIFI?`；确认 `tz` 为 `CST-8` 这类 POSIX 写法（不是 `UTC+8`） |
+| 开机动画想跳过 / 想关掉 | 默认约 5 秒（LED + 蜂鸣器 + 进度条） | 系统菜单把“开机动画”设为关（或 `bootAnim=false`）；`FACTORY` / 恢复出厂会恢复默认开启 |
+| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0 固件并把“界面版本”切到 `v5.0.0` |
+| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.0.0）；`INFO?` 需含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具或串口监视器占着 COM 口 | 关闭占用程序；用 `--list-ports` 确认端口，`--port COMx` 指定 |
 | 电脑状态页 CPU / GPU 温度显示 `--` | Windows 上 psutil 无 CPU 温度；GPU 非 NVIDIA 或缺 `nvidia-smi` | 正常现象，其余数据不受影响 |
 | 推 GIF 很慢 / 几乎不动 | 板子走 CH340/CP2102 等 UART 口，115200 带宽不足 | 改用板子的原生 USB 口（VID `0x303A`，`pc-agent.py` 自动优先） |
@@ -796,18 +1090,27 @@ python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF�
 
 ### 10.2 详细说明
 
-**Q：v4.0.0 必须接屏幕才能用吗？**
+**Q：v5.0.0 必须接屏幕 / 必须配置 WiFi 才能用吗？**
 
-A：不必须。不接屏幕时固件照常作为 3 模式键盘 / 手柄与 USB 串口配置工具工作，
+A：都不必须。不接屏幕时固件照常作为 3 模式键盘 / 手柄与 USB 串口配置工具工作，
 只是 `DISP?` 返回 `"present":false`，屏幕相关页面看不到；配置工具“屏幕显示”卡片会提示未检测到屏幕。
 不接屏幕但仍想少占引脚时，可把 `TFT_BL_PIN` 设为 `-1`，并把 TFT 相关引脚留空。
+不配置 WiFi 时设备完全离线可用：设备状态页、动画页（内置动画）、电脑状态（`pc-agent.py`）、系统菜单与所有配置功能照常工作；
+配置 WiFi 后才会启用在线天气 / 空气质量 / NTP 校时与第 5 页网络信息。
 
 **Q：编译报 `LovyanGFX.hpp: No such file or directory`？**
 
-A：v4.0.0 的 ST7735S 驱动使用 LovyanGFX。用 Arduino IDE 库管理器搜索安装 **LovyanGFX by lovyan03**
+A：v4.0.0 起的 ST7735S 驱动与 v5.0.0 的中文字库（`efontCN_12`）都使用 LovyanGFX。用 Arduino IDE 库管理器搜索安装 **LovyanGFX by lovyan03**
 （本项目在 v1.2.28 验证），或从 <https://github.com/lovyan03/LovyanGFX> 下载 ZIP 用
 **Sketch → Include Library → Add .ZIP Library…** 导入；装完重新打开 `ESP32-S3-MacroPad.ino` 编译。
 旧版 v3 / v2 固件不需要这个库。
+
+**Q：编译报 `Sketch too big`（固件占约 104%）？**
+
+A：v5.0.0 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP，编译约 **1,363,879 字节**；
+默认 1.25MB 应用分区上限只有 1,310,720 字节，放不下。在 Arduino IDE 把
+**Tools → Partition Scheme** 改成 **`Huge APP (3MB No OTA/1MB SPIFFS)`** 后重新编译即可（约占 3MB 分区的 43%，全局变量 91,660 字节 / 27%）。
+命令行编译用 `PartitionScheme=huge_app`。v4 固件约 502KB，也兼容这个分区设置。
 
 **Q：烧录后屏幕不亮 / 白屏 / 花屏 / 设备反复重启？**
 
@@ -832,19 +1135,27 @@ A：不同批次 ST7735S 模块的初始化参数不同。改固件开头的宏�
 
 **Q：电脑状态 / 天气 / 动画页不更新？**
 
-A：屏幕的这三页需要电脑运行 `pc-agent.py` 经 USB 串口推送（固件不联网）：
+A：分两类数据来源：
 
-1. 确认固件是 v4.0.0+（发 `INFO?`，应有 `"protocol":3` 和 `"display"`）。
-2. 关闭配置工具网页和 Arduino 串口监视器（串口独占）。
-3. 电脑状态：`python pc-tool/pc-agent.py`（自动探测串口；必要时 `--list-ports` 后再 `--port COMx`）。
-4. 天气：追加 `--city Beijing`（建议英文/拼音）或 `--lat 39.90 --lon 116.40 --city-label Beijing`；电脑需能联网。
-5. 动画：追加 `--gif cat.gif`（需要 `pip install Pillow`）；未推流时显示内置动画。
-6. 用配置工具“屏幕显示”卡片或 `DISP?` 查看 `pc` / `weather` / `anim` 是否已收到。
+- **电脑状态页与自定义 GIF 动画**由电脑运行 `pc-agent.py` 经 USB 串口推送（固件自身不采集电脑数据）：
+
+  1. 确认固件是 v4.0.0+（发 `INFO?`，应有 `"display"`；v5.0.0 还应有 `"protocol":4`、`"wifi":true`、`"pages":5`）。
+  2. 关闭配置工具网页和 Arduino 串口监视器（串口独占）。
+  3. 电脑状态：`python pc-tool/pc-agent.py`（自动探测串口；必要时 `--list-ports` 后再 `--port COMx`）。
+  4. 动画：追加 `--gif cat.gif`（需要 `pip install Pillow`）；未推流时显示内置动画。
+  5. 用配置工具“屏幕显示”卡片或 `DISP?` 查看 `pc` / `anim` 是否已收到。
+
+- **天气页（v5.0.0）**有两种来源，二选一或同时使用（以后写入者为准）：
+
+  1. **设备端在线天气（不需要电脑常开）**：在配置工具“WiFi 与在线数据”卡片填写 SSID / 密码与城市（或经纬度）并点“保存并应用 WiFi”；
+     确认 `WIFI?` 的 `state` 为 `connected`、`wx` 为 `true`、`weather` 为 `true`，失败时看 `err`；也可用系统菜单“立即刷新天气”。
+  2. **电脑推送**：`python pc-tool/pc-agent.py --city Beijing`（建议英文 / 拼音）或 `--lat 39.90 --lon 116.40 --city-label Beijing`；电脑需能联网。
+     此时天气来源显示“电脑推送”（`source:"pc"`），会覆盖在线天气，直到下一次设备端 WiFi 天气刷新才恢复“WiFi 在线”。
 
 **Q：`pc-agent.py` 报错“固件过旧”或直接退出（退出码 2）？**
 
 A：`pc-agent.py` 启动时会发 `PING` + `INFO?`，要求 `protocol >= 3` 且 `caps` 含 `display`，即 **v4.0.0+ 固件**。
-请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v4.0.0），并确认已安装 LovyanGFX 库。
+请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.0.0），并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Partition Scheme = Huge APP`。
 旧固件无法接收 `DISP` / `PC` / `WEA` / `ANIMSTREAM` 命令，配置工具请切到对应的旧界面版本。
 
 **Q：`pc-agent.py` 报 `PermissionError` / 串口被占用？**
@@ -866,17 +1177,48 @@ ESP32-S3 **原生 USB 口**（VID `0x303A`）的 CDC 吞吐不受 115200 波特�
 如果板子通过 CH340 / CP2102 等 UART 桥接（115200 实际约 11KB/s），一帧需要数秒，动画会非常慢。
 优先使用原生 USB 口（`pc-agent.py` 自动探测时也会优先选它）；电脑状态 / 天气推送数据量小，不受影响。
 
-**Q：重刷固件 / 从 v3 升级到 v4，原来的按键配置还在吗？**
+**Q：重刷固件 / 从旧版升级到 v5，原来的配置还在吗？**
 
-A：在。NVS 里的按键、映射、自定义快捷键、声音配置会保留并自动迁移；
-v4 新增的 `dispPage` / `dispAuto` / `dispBright` 也存在同一个命名空间，恢复出厂才会清除。
-从 v4 回滚到 v3 / v2 只需烧录 `firmware/archive/v3.0.0/...` 或 `v2.0-usb/...` 的 `.ino`，
-旧固件会忽略屏幕键；详见 `docs/VERSIONS.md`。
+A：在。NVS 里的按键、映射、自定义快捷键、声音配置会保留并自动迁移（`CONFIG_VERSION` 保持 5）；
+v4 的 `dispPage` / `dispAuto` / `dispBright` 与 v5 新增的 `wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` /
+`wxInterval` / `tz` / `ledOn` / `bootAnim` 都存在同一个 `"macropad"` 命名空间，只有恢复出厂（`FACTORY` / 菜单“恢复出厂设置”）才会清除。
+从 v5 回滚到 v4 只需烧录 `firmware/archive/v4.0.0/...` 的 `.ino`（v4 需要 LovyanGFX + `PSRAM = OPI PSRAM`；v4 不连 WiFi、没有第 5 页与系统菜单），
+回滚到 v3 / v2 则烧录 `v3.0.0/...` 或 `v2.0-usb/...`；旧固件会忽略不认识的键，再次烧回 v5 后设置仍在；详见 `docs/VERSIONS.md`。
+
+**Q：怎么配置 WiFi？每次重启都要重新配吗？**
+
+A：不需要重复配置。首次在配置工具“设备 / 备份”页“WiFi 与在线数据”卡片填写 SSID / 密码（或扫描选择）、城市 / 经纬度、刷新间隔、时区，
+点“保存并应用 WiFi”；固件把 `wifiSsid` / `wifiPass` 等写入 NVS `"macropad"` 命名空间，之后每次上电自动连接已保存的网络（断线也会自动重试）。
+`WIFI?` 可查看 `state`（`off|noconfig|connecting|connected|failed`）、`ip`、`rssi`、`err` 等，永不回传密码。
+换网络或改密码时重新填写并保存即可；“清除 WiFi 配置”（`WIFI reset`）会清除已保存的 SSID 与密码并关闭射频。
+
+**Q：在线天气 / 空气质量 / 时间不显示或不对？**
+
+A：按顺序检查：
+
+1. `WIFI?` 的 `state` 是否为 `connected`、`wx` 是否为 `true`、`enabled` / `configured` 是否为 `true`；不是的话看 `err` 与路由器（仅 2.4GHz）。
+2. 城市 / 经纬度是否填写正确（经纬度必须成对；只填城市时设备会用 Open-Meteo 地理编码解析，中文城市名如 `北京` 可用）。
+3. 在线天气只在 WiFi 已连接、在线天气开关开启时刷新；失败 30 秒后自动重试；二进制推流 GIF 期间暂停刷新。
+4. 时间为空或显示 `--`：刚连上 WiFi 时 NTP 需要几秒同步，确认 `WIFI?` 的 `timeSynced:true`；`tz` 必须是 POSIX 规则（默认 `CST-8`，不是 `UTC+8`）。
+5. 天气来源显示“电脑推送”：说明最后一条 `WEA` 来自 `pc-agent.py`，用系统菜单“立即刷新天气”/ `WIFI refresh` 可让设备端在线天气重新覆盖。
+6. 空气质量单独请求失败时只把 AQI / PM2.5 显示为 `--`，不影响天气主体。
+
+**Q：屏幕系统菜单怎么用？为什么长按编码器不再切页？**
+
+A：v5.0.0 起长按编码器中间按键 **≥ 0.65 秒**打开系统菜单（v4 是直接切页）；页面切换移到了菜单第一项“显示页面”。
+菜单内：旋转移动 / 调值，短按确认 / 进入，长按返回 / 取消 / 退出。可切换显示页面（5 页）、自动轮播、背光亮度（±5 实时预览，短按保存、长按取消）、
+WiFi 开关、在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置。菜单打开时暂停自动轮播，
+编码器旋转 / 按下只操作菜单、不输出 HID；正常状态下短按编码器仍执行原配置动作。详见 5.3。
+
+**Q：开机动画怎么关掉？关掉后还能恢复吗？**
+
+A：开机动画默认开启（约 5 秒：LED 节奏 + 18 音蜂鸣器旋律 + 中文进度条）。长按编码器打开系统菜单，把“开机动画”切到关（写入 NVS `bootAnim=false`），
+下次开机只显示“跳过开机动画”约 350ms；在菜单里再打开即可恢复。恢复出厂设置会把它恢复为默认开启。
 
 **Q：自定义 GIF 动画断电后还在吗？**
 
-A：目前不在。v4.0.0 的自定义动画由电脑经 USB 推流并只保存在内存，断电或重启后动画页回到内置动画；
-需要看自定义动画时重新运行 `python pc-tool/pc-agent.py --gif ...`。
+A：目前不在。v4.0.0 起（含 v5.0.0）的自定义动画仍由电脑经 USB 推流并只保存在内存，断电或重启后动画页回到内置动画；
+需要看自定义动画时重新运行 `python pc-tool/pc-agent.py --gif ...`（注意在线天气刷新不会在推流期间执行）。
 **Phase 2（规划中）**：用 LittleFS 分区在设备本地保存自定义动画，并通过配置工具网页上传后离线播放。
 
 **Q：设备管理器里只有 HID 键盘/手柄，没有 COM 口？**
@@ -973,10 +1315,13 @@ A：正常烧录 `ESP32-S3-MacroPad.ino` 不会清空 NVS 里的配置；
 
 **Q：原来 WiFi 版的网页还能用吗？**
 
-A：不能了。本固件不再启动 HTTP 服务，配置只能用 USB 串口 + `config-tool.html`。
+A：不能。本固件不启动 HTTP 服务器，也不开热点；配置仍然只能用 USB 串口 + `config-tool.html`。
+不过 v5.0.0 重新加入了**设备端 WiFi**——只用于在线天气 / 空气质量 / NTP 校时，账号密码由配置工具经 USB 写入 NVS，不会开放任何网络服务。
 原版 WiFi 固件仍保留在作者本地，需要时可以刷回去；本仓库的历史版本归档见 `docs/VERSIONS.md`。
 
-**Q：恢复出厂后连不上？**
+**Q：恢复出厂后连不上 WiFi / 屏幕设置变了？**
 
-A：设备会重启并重新枚举 USB，等 2 秒后再点“连接设备”即可；
-按键配置、映射、自定义快捷键以及屏幕设置（当前页 / 亮度 / 自动轮播）都会回到默认值。
+A：设备会重启并重新枚举 USB，等 2 秒后再点“连接设备”即可。
+恢复出厂（`FACTORY` / 配置工具“恢复出厂配置” / 系统菜单“恢复出厂设置”）执行 `prefs.clear()`，
+按键配置、映射、自定义快捷键、声音设置、屏幕设置（当前页 / 亮度 / 自动轮播）、WiFi 账号密码、在线天气、时区、开机动画与 LED 开关都会回到默认值；
+WiFi 需要在配置工具里重新填写并保存。

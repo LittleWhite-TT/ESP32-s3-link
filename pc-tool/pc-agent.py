@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v4.0.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.0.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
     - 电脑状态：CPU / 内存 / GPU 占用、CPU / GPU 温度、网络速率、CPU 频率
-    - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询
+    - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询；
+            含风速与空气质量（欧洲 AQI + PM2.5，获取失败不影响天气主体）
     - 动画：把 GIF / 图片缩放到 160x128 后以 RGB565 二进制帧推流到「动画」页
 
 设计：
-  - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出；固件本身仍然完全离线（不连 WiFi）
+  - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
+  - 固件 v5.0.0 起设备端自带 WiFi + 在线天气/NTP（在配置工具网页或屏幕菜单里设置），
+    不运行本程序也能显示在线天气 / 网络信息页；本程序仍可推送电脑状态、GIF 与电脑端天气
   - 同一时间只能有一个程序占用串口：运行本程序时请关闭配置工具网页、Arduino 串口监视器
-  - 设备固件要求 v4.0.0+（INFO? 含 display 能力位、protocol >= 3），旧固件会给出明确提示
+  - 设备固件要求 v4.0.0+（INFO? 含 display 能力位、protocol >= 3；v5.0.0 为 protocol 4），旧固件会给出明确提示
+  - 连接 v4.0.0 固件（无 aqi 能力位 / protocol < 4）时，WEA 命令自动只发 v4 认识的字段，
+    省略 wind / aqi / pm25（v4 对未知字段返回 ERR:unknown field）
 
 安装依赖：
   pip install pyserial psutil            # 必需
@@ -29,7 +34,7 @@ ESP32-S3 MacroPad v4.0.0 电脑端伴侣程序（pc-agent.py）
 
 文本协议（详见 docs/usage.zh-CN.md 第 8 节）：
   PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..
-  WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..
+  WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]
   ANIMSTREAM  -> OK 后进入二进制推帧模式：
       [0xA5][0x5A][0x01] + 160*128*2 字节 RGB565 大端像素   = 一帧
       [0xA5][0x5A][0x00]                                   = 结束并回到文本模式，固件回 OK
@@ -51,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "4.0.0"
+AGENT_VERSION = "5.0.0"
 BAUDRATE = 115200
 
 # 推帧协议常量（必须与固件一致）
@@ -355,7 +360,7 @@ def handshake(ser):
         caps = info.get("caps") if isinstance(info.get("caps"), list) else []
         if protocol < 3 or "display" not in caps:
             raise OldFirmwareError(
-                f"设备固件 v{version}（protocol {protocol}）不支持屏幕显示，需要 v4.0.0 固件")
+                f"设备固件 v{version}（protocol {protocol}）不支持屏幕显示，需要 v4.0.0 及以上固件（v5.0.0 为 protocol 4）")
         link.info = info
         return link
     except Exception:
@@ -392,7 +397,7 @@ def connect_auto():
             raise OldFirmwareError(f"{p.device}: {exc}")
         except (PortOpenError, HandshakeError, DeviceError) as exc:
             errors.append(f"{p.device}: {exc}")
-    raise NoDeviceError("没有探测到 v4.0.0 MacroPad（" + "；".join(errors) + "）")
+    raise NoDeviceError("没有探测到 v4.0.0 及以上 MacroPad（" + "；".join(errors) + "）")
 
 
 # ---------------------------------------------------------------------------
@@ -613,8 +618,12 @@ class Weather:
         label = self.label or r.get("name") or self.city
         return {"lat": r["latitude"], "lon": r["longitude"], "label": label}
 
-    def fetch(self):
-        """返回 (WEA 命令行, 摘要 dict)；失败抛 WeatherError。"""
+    def fetch(self, extended=True):
+        """返回 (WEA 命令行, 摘要 dict)；失败抛 WeatherError。
+
+        extended=True 时追加 v5.0.0 的 wind / aqi / pm25 字段；连接 v4.0.0 固件时
+        传 False，只发 v4 固件认识的字段（v4 对未知字段返回 ERR:unknown field）。
+        """
         if self.geo is None:
             if self.lat is not None and self.lon is not None:
                 label = self.label or f"{self.lat:.2f},{self.lon:.2f}"
@@ -623,7 +632,7 @@ class Weather:
                 self.geo = self._geocode()
         params = urllib.parse.urlencode({
             "latitude": self.geo["lat"], "longitude": self.geo["lon"],
-            "current": "temperature_2m,relative_humidity_2m,weather_code",
+            "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
             "daily": "temperature_2m_max,temperature_2m_min",
             "forecast_days": 1, "timezone": "auto",
         })
@@ -642,6 +651,12 @@ class Weather:
                 hum = int(clamp(round(float(cur["relative_humidity_2m"])), 0, 100))
             except (TypeError, ValueError):
                 hum = -1
+        wind = -1
+        if cur.get("wind_speed_10m") is not None:
+            try:
+                wind = int(clamp(round(float(cur["wind_speed_10m"])), 0, 300))
+            except (TypeError, ValueError):
+                wind = -1
         code = 0
         if cur.get("weather_code") is not None:
             try:
@@ -658,12 +673,33 @@ class Weather:
             tmin = int(clamp(round(float(tmin_list[0])), -90, 70))
         except Exception:
             tmin = temp
+
+        # 空气质量（欧洲 AQI + PM2.5）：单独接口，失败只留 -1，不影响天气主体
+        aqi = -1
+        pm25 = -1
+        try:
+            aq_params = urllib.parse.urlencode({
+                "latitude": self.geo["lat"], "longitude": self.geo["lon"],
+                "current": "european_aqi,pm2_5", "timezone": "auto",
+            })
+            aq = http_get_json("https://air-quality-api.open-meteo.com/v1/air-quality?" + aq_params)
+            aq_cur = aq.get("current") or {}
+            if aq_cur.get("european_aqi") is not None:
+                aqi = int(clamp(round(float(aq_cur["european_aqi"])), 0, 500))
+            if aq_cur.get("pm2_5") is not None:
+                pm25 = int(clamp(round(float(aq_cur["pm2_5"])), 0, 2000))
+        except Exception:
+            aqi, pm25 = -1, -1
+
         city = ascify(self.geo["label"], 23, "Local")
         desc = ascify(wmo_desc(code), 23, "Unknown")
         line = (f"WEA city={city};temp={temp};desc={desc};hum={hum};"
                 f"tmin={tmin};tmax={tmax};code={code}")
+        if extended:
+            line += f";wind={wind};aqi={aqi};pm25={pm25}"
         summary = {"city": city, "temp": temp, "desc": desc, "hum": hum,
-                   "tmin": tmin, "tmax": tmax, "code": code}
+                   "tmin": tmin, "tmax": tmax, "code": code,
+                   "wind": wind, "aqi": aqi, "pm25": pm25}
         return line, summary
 
 
@@ -749,11 +785,27 @@ class Agent:
 
     def send_weather(self, link, now):
         """获取并发送天气；返回下一次允许尝试的时间（monotonic）。"""
+        info = getattr(link, "info", None) or {}
+        caps = info.get("caps") if isinstance(info.get("caps"), list) else []
         try:
-            line, s = self.weather.fetch()
+            proto = int(info.get("protocol", 0))
+        except Exception:
+            proto = 0
+        extended = ("aqi" in caps) or (proto >= 4)   # v4.0.0 固件不认识 wind/aqi/pm25，只发基础字段
+        try:
+            if extended:
+                line, s = self.weather.fetch()
+            else:
+                line, s = self.weather.fetch(extended=False)
             link.command_ok(line, timeout=1.5)
             hum = f" 湿度 {s['hum']}%" if s["hum"] >= 0 else ""
-            log(f"天气 {s['city']}: {s['temp']}C {s['desc']}{hum} 低 {s['tmin']}C 高 {s['tmax']}C")
+            wind = f" 风速 {s.get('wind', -1)}km/h" if (extended and s.get("wind", -1) >= 0) else ""
+            aq = ""
+            if extended and s.get("aqi", -1) >= 0:
+                aq = f" AQI {s['aqi']}"
+                if s.get("pm25", -1) >= 0:
+                    aq += f" PM2.5 {s['pm25']}"
+            log(f"天气 {s['city']}: {s['temp']}C {s['desc']}{hum}{wind}{aq} 低 {s['tmin']}C 高 {s['tmax']}C")
             return now + self.args.weather_interval
         except WeatherError as exc:
             warn(f"天气更新失败: {exc}")
@@ -931,7 +983,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v4.0.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画。",
+        description="ESP32-S3 MacroPad v5.0.0 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画（v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -951,6 +1003,9 @@ def parse_args(argv=None):
               pip install Pillow                          # 只有 --gif 需要
 
             提醒:
+              v5.0.0 固件已支持设备端 WiFi 在线天气 / 空气质量 / NTP 校时，
+              可在配置工具网页或屏幕系统菜单中设置；本程序的 --city/--lat 天气推送仍可用，
+              未运行时设备端天气会按配置的间隔自行更新。
               串口是独占的：运行本程序时请关闭配置工具网页、Arduino 串口监视器。
               推流或发状态不会输出任何键盘/手柄按键，也不占用 HID。
         """),
@@ -1028,7 +1083,7 @@ def main(argv=None):
                     link, port = connect_auto()
             except OldFirmwareError as exc:
                 sys.stderr.write(f"[错误] {exc}\n")
-                sys.stderr.write("        请用 Arduino IDE 烧录 v4.0.0 固件（firmware/ESP32-S3-MacroPad/），并先安装 LovyanGFX 库。\n")
+                sys.stderr.write("        请用 Arduino IDE 烧录 v4.0.0 及以上固件（firmware/ESP32-S3-MacroPad/，v5.0.0 需先安装 LovyanGFX 库）。\n")
                 sys.stderr.flush()
                 return 2
             except NoDeviceError as exc:

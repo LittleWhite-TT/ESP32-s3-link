@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>无需 WiFi · USB 直连配置<span id="fwVersion"></span> · 工具 v4.0.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.0.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -747,6 +747,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="1">1 · 电脑状态（PC）</option>
             <option value="2">2 · 天气（Weather）</option>
             <option value="3">3 · 动画（Anim）</option>
+            <option value="4">4 · 网络信息（WiFi / NTP / 在线天气）</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -756,15 +757,90 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <label class="switch" style="margin-top:14px">
         <input type="checkbox" id="dispAuto">
-        每 8 秒自动轮播 4 个页面（正在推流动画时暂停）
+        每 8 秒自动轮播 5 个页面（正在推流动画或屏幕菜单打开时暂停）
       </label>
       <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
       <div class="note">
-        编码器中间按键：<b>短按</b>执行原配置动作；<b>长按约 0.65 秒</b>切换下一个页面。
-        电脑状态 / 天气 / GIF 动画需要电脑运行 <code>pc-tool/pc-agent.py</code> 经 USB 串口推送；固件本身仍然离线。
+        编码器中间按键：<b>短按</b>执行原配置动作；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）。
+        菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消；可切换显示页面、自动轮播、背光亮度、WiFi 开关、
+        在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置。菜单打开时不输出 HID、不自动轮播。
+        电脑状态 / GIF 动画由电脑运行 <code>pc-tool/pc-agent.py</code> 经 USB 串口推送；天气可由设备端 WiFi 直接在线获取，也可由电脑推送。
       </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
+      </div>
+    </div>
+
+    <div class="card" id="wifiCard">
+      <div class="card-head">
+        <h2>WiFi 与在线数据</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshWifi">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="wifiSsid">WiFi 名称（SSID，最多 32 字节）</label>
+          <input type="text" id="wifiSsid" maxlength="32" placeholder="输入名称，或点右侧扫描后选择" autocomplete="off" spellcheck="false" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:140px;max-width:200px;display:flex;align-items:flex-end">
+          <button class="btn-ghost" id="btnWifiScan" style="width:100%">扫描附近 WiFi</button>
+        </div>
+      </div>
+      <select id="wifiScanList" size="5" hidden aria-label="扫描到的 WiFi 网络" style="width:100%;margin-top:8px"></select>
+      <div class="row">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="wifiPass">WiFi 密码（最多 64 字节，设备不会回传已保存密码）</label>
+          <input type="password" id="wifiPass" maxlength="64" placeholder="留空：网络不变则保留已保存密码" autocomplete="new-password" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:200px;display:flex;align-items:flex-end">
+          <label class="switch" style="margin:0">
+            <input type="checkbox" id="wifiClearPass">
+            清除密码（开放网络 / 不再使用已保存密码）
+          </label>
+        </div>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:160px">
+          <label class="field" for="wifiCity">城市（在线天气 / 显示用，最多 32 字节）</label>
+          <input type="text" id="wifiCity" maxlength="32" placeholder="例如 北京" autocomplete="off" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:140px;max-width:180px">
+          <label class="field" for="wifiLat">纬度（可选）</label>
+          <input type="text" id="wifiLat" maxlength="16" placeholder="如 39.90" inputmode="decimal" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:140px;max-width:180px">
+          <label class="field" for="wifiLon">经度（可选）</label>
+          <input type="text" id="wifiLon" maxlength="16" placeholder="如 116.40" inputmode="decimal" style="width:100%">
+        </div>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:150px">
+          <label class="field" for="wifiInterval">天气刷新间隔（分钟，5–120）</label>
+          <input type="number" id="wifiInterval" min="5" max="120" step="1" value="15" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:160px">
+          <label class="field" for="wifiTz">时区 TZ（POSIX 规则，默认 CST-8 = 北京时间）</label>
+          <input type="text" id="wifiTz" maxlength="40" value="CST-8" placeholder="CST-8" spellcheck="false" style="width:100%">
+        </div>
+      </div>
+      <label class="switch" style="margin-top:14px">
+        <input type="checkbox" id="wifiEnabled" checked>
+        启用设备 WiFi（上电自动连接已保存的网络，断线自动重连）
+      </label>
+      <label class="switch" style="margin-top:8px">
+        <input type="checkbox" id="wifiWxEnabled" checked>
+        启用在线天气与校时（Open-Meteo 天气 + 空气质量 AQI / PM2.5 + NTP 时间）
+      </label>
+      <div class="note" id="wifiStatus">尚未读取 WiFi 状态。</div>
+      <div class="note">
+        城市名用于地理编码与显示；也可同时填写纬度 / 经度（留空则按城市名解析）。<b>更改城市 / 经纬度 / 开关</b>后会立即重新获取天气。
+        WiFi 名称与密码经 USB 串口写入设备 NVS（<code>macropad</code> 命名空间），固件永远不会回传密码；
+        首次配置后每次上电自动重连，无需重复配置。在线天气由设备直接访问 Open-Meteo（无需 API Key）。
+      </div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnApplyWifi">保存并应用 WiFi</button>
+        <button class="btn-ghost" id="btnWifiConnect">重新连接</button>
+        <button class="btn-ghost" id="btnWifiRefreshWx">立即刷新天气</button>
+        <button class="btn-ghost" id="btnWifiReset" style="color:#ff9a9a">清除 WiFi 配置</button>
       </div>
     </div>
 
@@ -913,12 +989,22 @@ const state = {
   layoutPreview: null,
   counts: Array(10).fill(0),
   pressed: Array(10).fill(0),
-  // 屏幕显示状态（仅 v4.0.0+ 固件有 display 能力位；旧固件下卡片隐藏）
+  // 屏幕显示状态（v4.0.0+ 有 display 能力位；v5.0.0+ 多网络页 / WiFi / 菜单字段；旧固件下卡片隐藏）
   display: {
     present: false, page: 0, pageName: 'status', auto: false, bright: 80,
-    width: 160, height: 128, pages: 4, sprite: false, psram: false,
-    pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0
+    width: 160, height: 128, pages: 5, sprite: false, psram: false,
+    pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
+    wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
   },
+  // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
+  wifi: {
+    enabled: true, configured: false, state: 'off', ssid: '', ip: '', rssi: 0,
+    city: '', lat: '', lon: '', wx: true, wxInterval: 15, tz: 'CST-8',
+    timeSynced: false, time: '', weather: false, source: '', weatherAge: 0,
+    err: '', led: true, bootAnim: true, connects: 0, failures: 0, disconnects: 0,
+    wxFetches: 0, wxFails: 0
+  },
+  wifiFormDirty: false,
   // 未保存标记：切换页签 / 关闭页面 / 重新读取时提醒，避免改动被静默吞掉
   dirty: { macro:false, neutral:false, advanced:false, custom:false }
 };
@@ -953,9 +1039,10 @@ const demo = { active: false, lock: false, startedAt: 0, changes: 0, pc: null, w
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '4.0.0';
+const TOOL_VERSION = '5.0.0';
 const UI_VERSIONS = [
-  { id: 'v4.0.0', label: 'v4.0.0 · 最新固件（带屏幕）', fwPrefixes: ['4.'], archive: null },
+  { id: 'v5.0.0', label: 'v5.0.0 · 最新固件（WiFi + 中文菜单）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
 ];
@@ -1419,10 +1506,10 @@ function handleLine(line) {
     if (m) pulseKey(Number(m[1]) - 1);
     return;
   }
-  // v4.0.0：长按编码器按键（或 DISP 命令）切页后固件主动上报 DISP:PAGE=n
+  // v5.0.0：长按编码器打开系统菜单 / 菜单内切页后固件主动上报 DISP:PAGE=n（0..4）
   if (line.startsWith('DISP:PAGE=')) {
     const n = Number(line.slice(10));
-    if (Number.isFinite(n) && n >= 0 && n <= 3) {
+    if (Number.isFinite(n) && n >= 0 && n <= 4) {
       state.display.page = n;
       renderDisplay();
     }
@@ -1567,11 +1654,23 @@ function demoSeed() {
   state.pressed = Array(10).fill(0);
   state.display = {
     present: true, page: 0, pageName: 'status', auto: false, bright: 80,
-    width: 160, height: 128, pages: 4, sprite: true, psram: true,
-    pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0
+    width: 160, height: 128, pages: 5, sprite: true, psram: true,
+    pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
+    wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
   };
+  state.wifi = {
+    enabled: true, configured: true, state: 'connected', ssid: 'MacroPad-Demo', pass: 'demo1234',
+    ip: '192.168.1.23', rssi: -52, city: '北京', lat: '', lon: '', wx: true, wxInterval: 15,
+    tz: 'CST-8', timeSynced: true, time: '2026-12-19 13:45:00', weather: true, source: 'wifi',
+    weatherAge: 45, err: '', led: true, bootAnim: true, connects: 1, failures: 0, disconnects: 0,
+    wxFetches: 1, wxFails: 0
+  };
+  state.wifiFormDirty = false;
   demo.pc = { cpu: 23, mem: 54, gpu: 31, cpuTemp: 52, gpuTemp: 47, up: 820, down: 2400, clock: 3600 };
-  demo.weather = { city: 'Beijing', desc: 'Clear sky', temp: 5, tmin: 0, tmax: 8, hum: 35, code: 0 };
+  demo.weather = {
+    city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
+    aqi: 42, pm25: 18, code: 0, source: 'wifi'
+  };
 }
 
 function demoModeKey() {
@@ -1584,12 +1683,13 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '4.0.0-demo', build: 'demo', protocol: 3,
+      version: '5.0.0-demo', build: 'demo', protocol: 4,
       builtinActions: 18, customMax: 20, buttons: 10,
-      transport: 'demo', wifi: false,
-      display: { driver: 'ST7735S', width: 160, height: 128, pages: 4 },
+      transport: 'demo', wifi: true,
+      display: { driver: 'ST7735S', width: 160, height: 128, pages: 5 },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
-             'display', 'pc-stats', 'weather', 'anim-stream'],
+             'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
+             'screen-menu', 'utf8'],
       encActions: 10
     };
   }
@@ -1597,7 +1697,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '4.0.0-demo',
+      version: '5.0.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       lock: demo.lock,
@@ -1632,14 +1732,131 @@ async function demoCommand(cmd) {
   if (cmd === 'LOCK?') return { lock: demo.lock };
   if (cmd === 'DISP?') {
     const d = state.display;
-    const names = ['status', 'pc', 'weather', 'anim'];
+    const names = ['status', 'pc', 'weather', 'anim', 'net'];
     return {
       present: !!d.present, page: d.page, pageName: names[d.page] || 'status',
-      auto: !!d.auto, bright: d.bright, width: 160, height: 128, pages: 4,
+      auto: !!d.auto, bright: d.bright, width: 160, height: 128, pages: 5,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
-      stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0
+      stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0,
+      wifi: (state.wifi || {}).state || 'off', wx: !!(state.wifi && state.wifi.wx),
+      menu: false, tz: (state.wifi || {}).tz || 'CST-8',
+      time: (state.wifi && state.wifi.timeSynced) ? (state.wifi.time || '') : ''
     };
+  }
+  if (cmd === 'WIFI?') {
+    const w = state.wifi || {};
+    return {
+      enabled: w.enabled !== false, configured: !!w.ssid, state: w.state || 'off',
+      ssid: w.ssid || '', ip: w.state === 'connected' ? (w.ip || '') : '',
+      rssi: w.state === 'connected' ? (w.rssi || 0) : 0,
+      city: w.city || '', lat: w.lat || '', lon: w.lon || '',
+      wx: w.wx !== false, wxInterval: w.wxInterval || 15, tz: w.tz || 'CST-8',
+      timeSynced: !!w.timeSynced, time: w.timeSynced ? (w.time || '') : '',
+      weather: !!state.display.weather, source: (demo.weather || {}).source || '',
+      weatherAge: state.display.weather ? (w.weatherAge || 45) : 0,
+      err: w.err || '', led: w.led !== false, bootAnim: w.bootAnim !== false,
+      connects: w.connects || 0, failures: w.failures || 0, disconnects: w.disconnects || 0,
+      wxFetches: w.wxFetches || 0, wxFails: w.wxFails || 0
+    };
+  }
+  if (cmd === 'WIFI scan') {
+    return {
+      networks: [
+        { ssid: 'MacroPad-Demo', rssi: -52, enc: 1 },
+        { ssid: 'Office-5G', rssi: -67, enc: 1 },
+        { ssid: 'Guest', rssi: -74, enc: 0 },
+        { ssid: 'Cafe Free', rssi: -88, enc: 0 }
+      ]
+    };
+  }
+  if (cmd === 'WIFI connect') {
+    const w = state.wifi || (state.wifi = {});
+    if (!w.ssid) throw new Error('no ssid');
+    w.enabled = true;
+    w.state = 'connected';
+    w.connects = (w.connects || 0) + 1;
+    w.err = '';
+    state.display.wifi = 'connected';
+    return 'OK';
+  }
+  if (cmd === 'WIFI reset') {
+    const w = state.wifi || (state.wifi = {});
+    w.ssid = '';
+    w.pass = '';
+    w.state = 'off';
+    w.ip = '';
+    w.err = '';
+    state.display.wifi = 'off';
+    return 'OK';
+  }
+  if (cmd === 'WIFI refresh') {
+    const w = state.wifi || (state.wifi = {});
+    w.wxFetches = (w.wxFetches || 0) + 1;
+    w.weatherAge = 0;
+    w.err = '';
+    w.source = 'wifi';
+    w.weather = true;
+    state.display.weather = true;
+    if (demo.weather) demo.weather.source = 'wifi';
+    return 'OK';
+  }
+  if (cmd.startsWith('WIFI ')) {
+    const k = kvParse(cmd.slice(5));
+    const w = state.wifi || (state.wifi = {});
+    const on = v => {
+      const s = String(v).trim().toLowerCase();
+      if (['1', 'true', 'on'].includes(s)) return true;
+      if (['0', 'false', 'off'].includes(s)) return false;
+      throw new Error('bad on');
+    };
+    if (k.on !== undefined || k.enabled !== undefined || k.wifi !== undefined) {
+      w.enabled = on(k.on !== undefined ? k.on : (k.enabled !== undefined ? k.enabled : k.wifi));
+    }
+    if (k.ssid !== undefined) {
+      if (byteLen(k.ssid) > 32) throw new Error('ssid too long');
+      w.ssid = k.ssid;
+    }
+    if (k.pass !== undefined || k.password !== undefined) {
+      const p = k.pass !== undefined ? k.pass : k.password;
+      if (byteLen(p) > 64) throw new Error('pass too long');
+      w.pass = p;
+    }
+    if (k.city !== undefined) {
+      if (byteLen(k.city) > 32) throw new Error('city too long');
+      w.city = k.city;
+    }
+    for (const key of ['lat', 'lon']) {
+      if (k[key] === undefined) continue;
+      const val = k[key];
+      if (val.length) {
+        if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(val)) throw new Error(key === 'lat' ? 'bad lat' : 'bad lon');
+        const f = Number(val);
+        const lim = key === 'lat' ? 90 : 180;
+        if (!Number.isFinite(f) || Math.abs(f) > lim) throw new Error(key === 'lat' ? 'bad lat' : 'bad lon');
+      }
+      w[key] = val;
+    }
+    if (k.wx !== undefined || k.weather !== undefined) {
+      w.wx = on(k.wx !== undefined ? k.wx : k.weather);
+    }
+    if (k.wxinterval !== undefined || k.interval !== undefined) {
+      const iv = Number(k.wxinterval !== undefined ? k.wxinterval : k.interval);
+      if (!Number.isInteger(iv) || iv < 5 || iv > 120) throw new Error('bad interval');
+      w.wxInterval = iv;
+    }
+    if (k.tz !== undefined) {
+      if (!k.tz.length || byteLen(k.tz) > 40) throw new Error('bad tz');
+      w.tz = k.tz;
+    }
+    if (k.refresh !== undefined) on(k.refresh);
+    w.configured = w.ssid.length > 0;
+    w.state = (w.enabled && w.ssid.length > 0) ? 'connected' : 'off';
+    if (w.state !== 'connected') { w.ip = ''; }
+    else if (!w.ip) { w.ip = '192.168.1.23'; w.rssi = -52; }
+    state.display.wifi = w.state;
+    state.display.wx = w.wx;
+    return 'OK';
   }
   if (cmd === 'PC?') {
     const s = demo.pc || {};
@@ -1652,7 +1869,9 @@ async function demoCommand(cmd) {
     const w = demo.weather || {};
     return {
       valid: !!state.display.weather, city: w.city, desc: w.desc, temp: w.temp,
-      tmin: w.tmin, tmax: w.tmax, hum: w.hum, code: w.code, age: 60
+      tmin: w.tmin, tmax: w.tmax, hum: w.hum, wind: w.wind === undefined ? -1 : w.wind,
+      aqi: w.aqi === undefined ? -1 : w.aqi, pm25: w.pm25 === undefined ? -1 : w.pm25,
+      code: w.code, source: w.source || '', age: 60
     };
   }
   if (cmd === 'SOUNDTEST') return 'OK';
@@ -1670,9 +1889,9 @@ async function demoCommand(cmd) {
     const d = state.display;
     if (k.page !== undefined) {
       const p = String(k.page).trim().toLowerCase();
-      const named = { status: 0, pc: 1, weather: 2, anim: 3, next: (d.page + 1) % 4, prev: (d.page + 3) % 4 };
+      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, next: (d.page + 1) % 5, prev: (d.page + 4) % 5 };
       const n = Object.prototype.hasOwnProperty.call(named, p) ? named[p] : Number(p);
-      if (!Number.isInteger(n) || n < 0 || n > 3) throw new Error('bad page');
+      if (!Number.isInteger(n) || n < 0 || n > 4) throw new Error('bad page');
       d.page = n;
     }
     if (k.auto !== undefined) {
@@ -1709,7 +1928,11 @@ async function demoCommand(cmd) {
       tmin: k.tmin !== undefined ? Number(k.tmin) : Number(k.temp),
       tmax: k.tmax !== undefined ? Number(k.tmax) : Number(k.temp),
       hum: k.hum !== undefined ? Number(k.hum) : -1,
-      code: k.code !== undefined ? Number(k.code) : 0
+      wind: k.wind !== undefined ? Number(k.wind) : -1,
+      aqi: k.aqi !== undefined ? Number(k.aqi) : -1,
+      pm25: k.pm25 !== undefined ? Number(k.pm25) : -1,
+      code: k.code !== undefined ? Number(k.code) : 0,
+      source: 'pc'
     };
     state.display.weather = true;
     return 'OK';
@@ -1843,8 +2066,9 @@ async function demoConnect() {
   demoSeed();
 
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
-                'display', 'pc-stats', 'weather', 'anim-stream'];
-  state.version = '4.0.0-demo';
+                'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
+                'screen-menu', 'utf8'];
+  state.version = '5.0.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -2377,8 +2601,8 @@ function formatUptime(sec) {
   return (h ? h + 'h ' : '') + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
 }
 
-// ===================== v4.0.0 屏幕显示（ST7735S 160x128） =====================
-const DISP_PAGE_NAMES = ['设备状态', '电脑状态', '天气', '动画'];
+// ===================== v4.0.0 屏幕显示（ST7735S 160x128；v5.0.0 起 5 页中文界面） =====================
+const DISP_PAGE_NAMES = ['设备状态', '电脑状态', '天气', '动画', '网络信息'];
 
 function renderDisplay() {
   const card = $('displayCard');
@@ -2388,7 +2612,10 @@ function renderDisplay() {
   card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('display');
 
   const sel = $('dispPage');
-  if (sel) sel.value = String(d.page | 0);
+  if (sel) {
+    const cur = Math.max(0, Math.min(4, d.page | 0));
+    if (document.activeElement !== sel || !sel.options.length) sel.value = String(cur);
+  }
   const br = $('dispBright');
   if (br) br.value = String(d.bright == null ? 80 : d.bright);
   const brv = $('dispBrightVal');
@@ -2406,7 +2633,7 @@ function renderDisplay() {
     st.textContent = '未检测到屏幕：固件未完成 ST7735S 初始化，请检查 TFT 接线与 3.3V 供电后重启设备。';
   } else {
     const parts = [
-      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + ' 横屏（' + (d.pages || 4) + ' 页）',
+      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + ' 横屏（' + (d.pages || 5) + ' 页）',
       '当前第 ' + ((d.page | 0) + 1) + ' 页：' + (DISP_PAGE_NAMES[d.page | 0] || '未知'),
       '离屏画布：' + (d.sprite ? '已启用' : '直接绘制'),
       '电脑状态：' + (d.pc ? '已收到' : '未收到'),
@@ -2414,6 +2641,10 @@ function renderDisplay() {
       '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置动画）'),
       '已收动画帧：' + (d.frames || 0)
     ];
+    if (d.wifi !== undefined) parts.push('WiFi：' + (WIFI_STATE_LABEL[d.wifi] || d.wifi));
+    if (d.wx !== undefined) parts.push('在线天气：' + (d.wx ? '开启' : '关闭'));
+    if (d.menu) parts.push('屏幕系统菜单已打开');
+    if (d.time) parts.push('NTP 时间：' + d.time + (d.tz ? '（TZ ' + d.tz + '）' : ''));
     if (d.psram) parts.push('PSRAM：可用');
     if (d.stream) parts.push('正在推流（串口二进制帧模式）');
     if (d.dropped) parts.push('因串口积压丢弃：' + d.dropped + ' 帧');
@@ -2435,7 +2666,7 @@ async function refreshDisplay() {
         bright: Number.isFinite(Number(r.bright)) ? Number(r.bright) : 80,
         width: Number(r.width) || 160,
         height: Number(r.height) || 128,
-        pages: Number(r.pages) || 4,
+        pages: Number(r.pages) || 5,
         sprite: !!r.sprite,
         psram: !!r.psram,
         pc: !!r.pc,
@@ -2443,7 +2674,12 @@ async function refreshDisplay() {
         anim: !!r.anim,
         stream: !!r.stream,
         frames: Number(r.frames) || 0,
-        dropped: Number(r.dropped) || 0
+        dropped: Number(r.dropped) || 0,
+        wifi: r.wifi || state.display.wifi || 'off',
+        wx: r.wx !== undefined ? !!r.wx : state.display.wx,
+        menu: !!r.menu,
+        tz: r.tz || state.display.tz || 'CST-8',
+        time: r.time || ''
       });
     }
     renderDisplay();
@@ -2467,6 +2703,276 @@ async function applyDisplay() {
     renderDisplay();
     await refreshDisplay();
   }
+}
+
+// ===================== v5.0.0 WiFi / 在线数据（设备端连接 + Open-Meteo + NTP） =====================
+const WIFI_STATE_LABEL = { off: '已关闭', noconfig: '未配置', connecting: '连接中…', connected: '已连接', failed: '连接失败' };
+
+function renderWifi() {
+  const card = $('wifiCard');
+  if (!card) return;
+  const w = state.wifi || {};
+  // 已连接旧固件（v4 及更早，INFO? 能力位里没有 wifi）时隐藏整张卡片
+  card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('wifi');
+
+  // 表单有未应用改动时不覆盖用户正在编辑的输入框
+  if (!state.wifiFormDirty) {
+    const set = (id, v) => {
+      const el = $(id);
+      if (el && document.activeElement !== el) el.value = v == null ? '' : String(v);
+    };
+    const chk = (id, v) => { const el = $(id); if (el) el.checked = !!v; };
+    set('wifiSsid', w.ssid || '');
+    set('wifiCity', w.city || '');
+    set('wifiLat', w.lat || '');
+    set('wifiLon', w.lon || '');
+    set('wifiTz', w.tz || 'CST-8');
+    set('wifiInterval', w.wxInterval == null ? 15 : w.wxInterval);
+    chk('wifiEnabled', w.enabled !== false);
+    chk('wifiWxEnabled', w.wx !== false);
+  }
+
+  const st = $('wifiStatus');
+  if (!st) return;
+  if (!serial.port && !demo.active) {
+    st.textContent = '请先连接设备，再点“刷新”读取 WiFi 与在线数据状态。';
+  } else if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+    st.textContent = '当前固件不支持 WiFi 配置（需要 v5.0.0 及以上固件）。';
+  } else {
+    const parts = [
+      'WiFi 开关：' + (w.enabled ? '开启' : '关闭'),
+      '状态：' + (WIFI_STATE_LABEL[w.state] || WIFI_STATE_LABEL.off)
+    ];
+    if (w.ssid) parts.push('网络：' + w.ssid + (w.pass ? '（演示模式：已保存密码）' : ''));
+    if (w.state === 'connected') parts.push('IP：' + (w.ip || '--') + ' · 信号 ' + (w.rssi || 0) + ' dBm');
+    parts.push('在线天气：' + (w.wx ? '开启' : '关闭') + ' · 每 ' + (w.wxInterval || 15) + ' 分钟刷新');
+    if (w.weather) {
+      const src = w.source === 'wifi' ? '设备端 WiFi 在线获取'
+        : (w.source === 'pc' ? '电脑推送' : (w.source || '--'));
+      parts.push('天气来源：' + src + (w.weatherAge ? '（' + w.weatherAge + ' 秒前更新）' : ''));
+    } else {
+      parts.push('天气：尚未获取');
+    }
+    parts.push('NTP 校时：' + (w.timeSynced ? ('已同步 ' + (w.time || '')) : '尚未同步') + ' · TZ ' + (w.tz || 'CST-8'));
+    parts.push('系统：LED 指示灯 ' + (w.led === false ? '关' : '开') + ' · 开机动画 ' + (w.bootAnim === false ? '关' : '开'));
+    if (w.err) parts.push('最近错误：' + w.err + '（约 30 秒后自动重试）');
+    parts.push('连接 ' + (w.connects || 0) + ' 次 / 失败 ' + (w.failures || 0) + ' 次 / 断线 ' +
+      (w.disconnects || 0) + ' 次 · 天气获取 ' + (w.wxFetches || 0) + ' 次（失败 ' + (w.wxFails || 0) + ' 次）');
+    st.textContent = parts.join(' · ') + '。' + (state.wifiFormDirty ? '（表单有未应用的修改）' : '');
+  }
+}
+
+async function refreshWifi() {
+  if (!serial.port && !demo.active) { renderWifi(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('wifi')) { renderWifi(); return; }
+  try {
+    const r = await send('WIFI?');
+    if (r && typeof r === 'object') {
+      state.wifi = Object.assign({}, state.wifi, {
+        enabled: r.enabled !== false,
+        configured: !!r.configured,
+        state: r.state || 'off',
+        ssid: r.ssid || '',
+        ip: r.ip || '',
+        rssi: Number(r.rssi) || 0,
+        city: r.city || '',
+        lat: r.lat || '',
+        lon: r.lon || '',
+        wx: r.wx !== false,
+        wxInterval: Number(r.wxInterval) || 15,
+        tz: r.tz || 'CST-8',
+        timeSynced: !!r.timeSynced,
+        time: r.time || '',
+        weather: !!r.weather,
+        source: r.source || '',
+        weatherAge: Number(r.weatherAge) || 0,
+        err: r.err || '',
+        led: r.led !== false,
+        bootAnim: r.bootAnim !== false,
+        connects: Number(r.connects) || 0,
+        failures: Number(r.failures) || 0,
+        disconnects: Number(r.disconnects) || 0,
+        wxFetches: Number(r.wxFetches) || 0,
+        wxFails: Number(r.wxFails) || 0
+      });
+    }
+    renderWifi();
+  } catch (e) { /* 静默：不打断当前页 */ }
+}
+
+function hasWifiControlChars(s) {
+  return /[;\r\n]/.test(s);
+}
+
+async function applyWifi() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+    toast('当前固件不支持 WiFi 配置（需要 v5.0.0 及以上固件）', true);
+    return;
+  }
+
+  const ssid = $('wifiSsid').value;
+  const pass = $('wifiPass').value;
+  const clear = $('wifiClearPass').checked;
+  const city = $('wifiCity').value.trim();
+  const latRaw = $('wifiLat').value.trim();
+  const lonRaw = $('wifiLon').value.trim();
+  const tz = $('wifiTz').value.trim();
+  const intervalRaw = String($('wifiInterval').value).trim();
+  const enabled = $('wifiEnabled').checked;
+  const wx = $('wifiWxEnabled').checked;
+
+  // 校验：字段不得包含 ';' 或换行，否则会破坏 WIFI 键值对协议
+  for (const [label, val] of [['WiFi 名称', ssid], ['WiFi 密码', pass], ['城市', city], ['时区', tz]]) {
+    if (hasWifiControlChars(val)) {
+      toast(label + '不能包含分号（;）或换行符', true);
+      return;
+    }
+  }
+  if (byteLen(ssid) > 32) { toast('WiFi 名称过长（最多 32 字节，中文通常占 3 字节）', true); return; }
+  if (byteLen(pass) > 64) { toast('WiFi 密码过长（最多 64 字节）', true); return; }
+  if (byteLen(city) > 32) { toast('城市名过长（最多 32 字节）', true); return; }
+  if (!tz || byteLen(tz) > 40) { toast('时区不能为空，且最多 40 字节（例如 CST-8）', true); return; }
+  if ((latRaw === '') !== (lonRaw === '')) {
+    toast('纬度与经度必须同时填写，或同时留空（留空时按城市名解析）', true);
+    return;
+  }
+  if (latRaw !== '') {
+    const dec = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+    const lat = Number(latRaw);
+    const lon = Number(lonRaw);
+    if (!dec.test(latRaw) || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+      toast('纬度无效：需为 -90 到 90 之间的十进制数（如 39.90）', true);
+      return;
+    }
+    if (!dec.test(lonRaw) || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+      toast('经度无效：需为 -180 到 180 之间的十进制数（如 116.40）', true);
+      return;
+    }
+  }
+  if (!/^\d+$/.test(intervalRaw)) { toast('天气刷新间隔需为整数分钟（5–120）', true); return; }
+  const interval = Number(intervalRaw);
+  if (!Number.isInteger(interval) || interval < 5 || interval > 120) {
+    toast('天气刷新间隔需为 5 到 120 之间的整数分钟', true);
+    return;
+  }
+  if (pass && clear) {
+    toast('已勾选“清除密码”时请不要填写密码输入框', true);
+    return;
+  }
+
+  // 密码语义：
+  //   已保存过网络 + 改了 SSID + 没填密码 + 没勾清除 → 必须让用户明确（防止把密码误发给新网络）
+  //   从未配置 / 勾选清除 → 发送 pass=（空密码 = 开放网络）
+  //   同网络 + 密码留空 + 未勾清除 → 不发送 pass 键（保留设备上已保存的密码）
+  const saved = state.wifi || {};
+  const hadSavedNetwork = !!saved.configured && !!saved.ssid;
+  const ssidChanged = ssid !== (saved.ssid || '');
+  let sendPass = false;
+  if (!hadSavedNetwork || clear) {
+    sendPass = true;
+  } else if (ssidChanged && !pass) {
+    toast('已保存过其他 WiFi 的密码：切换网络时请输入新密码，或勾选“清除密码”（开放网络）', true);
+    return;
+  } else if (pass) {
+    sendPass = true;
+  }
+
+  let cmd = 'WIFI on=' + (enabled ? 1 : 0) +
+    ';ssid=' + ssid +
+    ';city=' + city +
+    ';lat=' + latRaw +
+    ';lon=' + lonRaw +
+    ';wx=' + (wx ? 1 : 0) +
+    ';wxinterval=' + interval +
+    ';tz=' + tz;
+  if (sendPass) cmd += ';pass=' + pass;
+
+  try {
+    await send(cmd);
+  } catch (e) {
+    toast('应用 WiFi 配置失败：' + e.message, true);
+    return;
+  }
+
+  state.wifi = Object.assign({}, state.wifi, {
+    enabled, ssid, city, lat: latRaw, lon: lonRaw, wx, wxInterval: interval, tz,
+    configured: ssid.length > 0,
+    pass: sendPass ? pass : (saved.pass || '')
+  });
+  $('wifiPass').value = '';
+  $('wifiClearPass').checked = false;
+  state.wifiFormDirty = false;
+  toast('WiFi 配置已保存并应用' + (sendPass && pass === '' && ssid ? '（空密码 = 开放网络）' : ''));
+  await refreshWifi();
+  if (state.caps.includes('display')) await refreshDisplay();
+}
+
+async function scanWifi() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+    toast('当前固件不支持 WiFi 扫描（需要 v5.0.0 及以上固件）', true);
+    return;
+  }
+  const sel = $('wifiScanList');
+  const btn = $('btnWifiScan');
+  if (btn) { btn.disabled = true; btn.textContent = '扫描中…'; }
+  try {
+    // 设备端阻塞扫描约 2–4 秒，单独放宽超时，避免误判为无响应
+    const r = await send('WIFI scan', 15000);
+    const nets = (r && Array.isArray(r.networks)) ? r.networks : [];
+    if (sel) {
+      sel.innerHTML = '';
+      nets.forEach(n => {
+        const opt = document.createElement('option');
+        opt.value = n.ssid;
+        opt.textContent = n.ssid + ' · ' + (Number(n.rssi) || 0) + ' dBm · ' +
+          (Number(n.enc) ? '加密' : '开放');
+        sel.appendChild(opt);
+      });
+      sel.hidden = nets.length === 0;
+    }
+    if (!nets.length) toast('未扫描到 WiFi 网络（可直接手动输入 SSID）', true);
+    else toast('扫描到 ' + nets.length + ' 个网络，点选列表即可填入 SSID');
+  } catch (e) {
+    if (sel) sel.hidden = true;
+    toast('WiFi 扫描失败：' + e.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '扫描附近 WiFi'; }
+  }
+}
+
+async function wifiConnectNow() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (await runCmd('WIFI connect', '已请求重新连接 WiFi（无需重新填写配置）')) {
+    await refreshWifi();
+    if (state.caps.includes('display')) await refreshDisplay();
+  }
+}
+
+async function wifiRefreshWeather() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  // 设备端会在下一次主循环里做阻塞 HTTP 获取（可能数秒），这里不立即发 WIFI? 以免超时
+  if (await runCmd('WIFI refresh', '已请求立即刷新在线天气（获取需要几秒，稍后点“刷新”查看）')) {
+    if (demo.active) {
+      await refreshWifi();
+      if (state.caps.includes('display')) await refreshDisplay();
+    }
+  }
+}
+
+async function wifiReset() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (!confirm('清除已保存的 WiFi 名称与密码并断开连接？天气城市、时区与系统开关会保留。')) return;
+  if (!(await runCmd('WIFI reset', '已清除 WiFi 配置'))) return;
+  $('wifiPass').value = '';
+  $('wifiClearPass').checked = false;
+  state.wifiFormDirty = false;
+  state.wifi = Object.assign({}, state.wifi, {
+    configured: false, ssid: '', pass: '', state: 'off', ip: '', rssi: 0, err: ''
+  });
+  await refreshWifi();
+  if (state.caps.includes('display')) await refreshDisplay();
 }
 
 function renderStatus(st) {
@@ -2504,6 +3010,7 @@ function renderAll() {
   renderAdvanced();
   renderSound();
   renderDisplay();
+  renderWifi();
   renderLayout();
 }
 
@@ -2636,6 +3143,8 @@ async function refreshAll() {
 
     if (state.caps.includes('display')) await refreshDisplay();
     else renderDisplay();
+    if (state.caps.includes('wifi')) await refreshWifi();
+    else renderWifi();
 
     renderAll();
     clearDirty();
@@ -3369,7 +3878,7 @@ function switchTab(name) {
   if (name === 'neutral') renderNeutral();
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
-  if (name === 'device') { renderLayout(); refreshStatus(); }
+  if (name === 'device') { renderLayout(); renderDisplay(); renderWifi(); refreshStatus(); }
 }
 
 function initMacUi() {
@@ -3496,6 +4005,7 @@ function init() {
   $('btnRefreshStatus').onclick = async () => {
     await refreshStatus();
     if (state.caps.includes('display')) await refreshDisplay();
+    if (state.caps.includes('wifi')) await refreshWifi();
   };
   $('btnRefreshDisplay').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
@@ -3504,6 +4014,39 @@ function init() {
   };
   $('btnApplyDisplay').onclick = applyDisplay;
   $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
+
+  // ---------- v5.0.0 WiFi 与在线数据 ----------
+  $('btnRefreshWifi').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+      toast('当前固件不支持 WiFi 配置（需要 v5.0.0 及以上固件）', true);
+      return;
+    }
+    await refreshWifi();
+    if (!state.caps.length || state.caps.includes('wifi')) toast('已刷新 WiFi 与在线数据状态');
+  };
+  $('btnApplyWifi').onclick = applyWifi;
+  $('btnWifiScan').onclick = scanWifi;
+  $('btnWifiConnect').onclick = wifiConnectNow;
+  $('btnWifiRefreshWx').onclick = wifiRefreshWeather;
+  $('btnWifiReset').onclick = wifiReset;
+  $('wifiScanList').onchange = () => {
+    const sel = $('wifiScanList');
+    if (!sel.value) return;
+    $('wifiSsid').value = sel.value;
+    state.wifiFormDirty = true;
+    toast('已填入 WiFi 名称：' + sel.value + '，请继续填写密码后点“保存并应用 WiFi”');
+    const p = $('wifiPass');
+    if (p && !$('wifiClearPass').checked) p.focus();
+  };
+  ['wifiSsid', 'wifiPass', 'wifiCity', 'wifiLat', 'wifiLon', 'wifiTz', 'wifiInterval',
+   'wifiEnabled', 'wifiWxEnabled', 'wifiClearPass'].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    const mark = () => { state.wifiFormDirty = true; };
+    el.addEventListener('input', mark);
+    el.addEventListener('change', mark);
+  });
   $('btnExport').onclick = exportConfig;
   $('btnImport').onclick = () => $('fileImport').click();
   $('fileImport').onchange = (e) => {
@@ -3546,6 +4089,7 @@ setInterval(async () => {
   if ($('tab-device').classList.contains('active')) {
     await refreshStatus();
     if (!serial.pending && state.caps.includes('display')) await refreshDisplay();
+    if (!serial.pending && state.caps.includes('wifi') && !state.wifiFormDirty) await refreshWifi();
   }
 }, 5000);
 

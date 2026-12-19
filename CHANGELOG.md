@@ -163,3 +163,74 @@
 - 串口独占：`pc-agent.py` 与配置工具 / Arduino 串口监视器不能同时打开同一个 COM 口。
 - 亮度调到 0 时背光 PWM 占空比为 0，屏幕可能完全不可见（可将 `TFT_BL_PIN` 改为 `-1` 并把 BLK 直接接 3V3 固定最亮）。
 - 界面目前只有简体中文。
+
+---
+
+## v5.0.0 — 2026-12-19（大版本更新：设备端 WiFi 在线数据 + 中文界面与系统菜单）
+
+> 固件、配置工具与 `pc-tool/pc-agent.py` 一起升级；v4 的 4 页屏幕 / 电脑端伴侣功能全部保留并在此基础上扩展。
+> 旧版 v2.0-usb / v3.0.0 / v4.0.0 原样保留（v4.0.0 固件与配置工具已归档）；v5 沿用配置版本 5，升级不会清空已有按键设置。
+> **编译要求变更**：除 LovyanGFX 与 `PSRAM=opi` 外，还必须选择 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（固件约 1.36MB，默认 1.25MB 应用分区放不下）。
+
+### 新增
+
+- **设备端 WiFi（可选、NVS 持久化、上电自动重连）**
+  - WiFi 账号密码由配置工具经 USB 串口写入 NVS `"macropad"` 命名空间（`wifiOn` / `wifiSsid` / `wifiPass`），之后每次上电自动连接，不需要重新配置；不配置 WiFi 时设备照常作为离线键盘 / 手柄使用。
+  - 非阻塞连接状态机：单次连接超时 25 秒，失败后每 15 秒自动重试，连接期间掉线 2 秒后重连；`WIFI?` 返回连接状态 / IP / RSSI / 连接 / 失败 / 掉线次数，**永不回传密码**。
+  - 仅使用模组内置天线（2.4GHz），不占用额外 GPIO。
+- **在线天气 + 空气质量 + NTP 校时**
+  - 连接 WiFi 后自动用 `configTzTime()` 校时（`ntp.aliyun.com` / `ntp.tencent.com` / `pool.ntp.org`，POSIX 时区规则默认 `CST-8` 北京时间，可在配置工具修改）。
+  - 通过明文 HTTP 访问 Open-Meteo 免费接口（无需 TLS / API Key）：`api.open-meteo.com` 获取当前温度 / 湿度 / 天气代码 / 风速与今日最高最低温，`air-quality-api.open-meteo.com` 获取欧洲 AQI 与 PM2.5，`geocoding-api.open-meteo.com` 按城市名解析经纬度（也可直接填经纬度跳过地理编码）。
+  - 默认每 15 分钟刷新一次（`wxInterval` 5–120 分钟可调，`WIFI refresh` / 菜单“立即刷新天气”立即刷新）；失败 30 秒后重试；空气质量单独请求失败只把 AQI / PM2.5 标为 -1，不影响天气主体；二进制推流（`ANIMSTREAM`）期间暂停天气刷新以免阻塞推流。
+  - 天气数据来源区分 `wifi`（设备在线获取）与 `pc`（`pc-agent.py` 推送），天气页显示“WiFi 在线”/“电脑推送”，NET 页同时显示时区与本地时间。
+- **第 5 页“网络信息（NET）”**：WiFi 状态、SSID、IP 地址、信号强度与质量、NTP 本地时间、天气来源、AQI / PM2.5 与编码器长按提示。
+- **全中文 12px 界面**：使用 LovyanGFX 内置 `efontCN_12` 中文字库（约 213KB Flash；ASCII 约 6px、汉字约 12px），所有页面 / 启动画面 / 系统菜单中文化；新增 UTF-8 安全截断 `fitUtf8()`，不会把汉字截成半个。
+- **屏幕系统菜单（编码器驱动）**
+  - 正常模式下短按编码器仍执行原配置动作；按住 **≥650ms** 打开系统菜单（不再用于直接切页）。菜单内：旋转移动光标 / 调整数值，短按确认，长按返回 / 取消 / 退出；菜单打开期间暂停自动轮播且不产生任何 HID 输出。
+  - 12 个菜单项：显示页面、自动轮播、背光亮度、WiFi 开关、在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置、退出菜单（6 行滚动窗口）。
+  - “显示页面”子页面切换 5 个页面，确认时写入 NVS 并上报事件 `DISP:PAGE=n`（0–4）；“背光亮度”进入编辑模式（旋转 ±5 实时预览，短按保存，长按取消并恢复旧值）；“恢复出厂设置”需在确认框中选择“确定”（默认“取消”）。
+  - 菜单操作带中文 toast 反馈；恢复出厂执行 `prefs.clear()` 清除全部 NVS 配置并重启。
+- **约 5 秒开机动画**：两颗 LED 节奏 + 18 音蜂鸣器旋律 + 屏幕中文进度条同步（阶段：`LED 指示灯自检` → `蜂鸣器自检` → `加载配置` → `准备就绪`），LED 遵守“LED 指示灯”开关；可在系统菜单把“开机动画”设为关（`bootAnim=false`，关闭后显示“跳过开机动画”），默认开启。
+- **串口命令（protocol 4）**
+  - `INFO?`：`protocol` 升为 `4`，新增 `"wifi":true`，`display.pages` 改为 `5`，`caps` 追加 `wifi` / `ntp` / `aqi` / `screen-menu` / `utf8`。
+  - `WIFI?`：读取 WiFi / 在线天气 / NTP / 开关状态（`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`，不含密码）。
+  - `WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=0|1`：保存并应用配置（写入 NVS）；字段别名 `enabled|wifi`、`password`、`weather`、`interval`；SSID ≤32 / 密码 ≤64 / 城市 ≤32 / 时区 1–40 字节，纬度 -90..90、经度 -180..180，未知字段返回 `ERR:unknown field`。
+  - **密码语义**：出现 `pass` 键（即使为空 `pass=`）才更新密码，空密码 = 开放网络；省略 `pass` 保留已保存密码。
+  - `WIFI scan`（阻塞约 2–4 秒，按信号强度排序、去重，最多返回 24 个 `{ssid,rssi,enc}`，跳过隐藏网络）、`WIFI connect`（强制重连已保存网络，无 SSID 返回 `ERR:no ssid`）、`WIFI refresh`（立即刷新在线天气）、`WIFI reset`（清除已保存 SSID / 密码并关闭射频）。
+  - `DISP?` 新增 `wifi` / `wx` / `menu` / `tz` / `time` 字段，`pages` 为 5；`WEA?` 新增 `wind` / `aqi` / `pm25` / `source`；`WEA` 新增可选 `wind`（-1..300）、`aqi`（-1..500）、`pm25`（-1..2000）与 `source=pc`（`pc-agent.py` 推送会覆盖在线天气，直到下一次 WiFi 刷新）。
+  - `DISP page=0..4|status|pc|weather|anim|net|next|prev;auto=0|1;bright=0..100`（`bright` / `brightness`）。
+- **配置工具 v5.0.0（`pc-tool/config-tool.html`）**
+  - “设备 / 备份”页“屏幕显示”卡片支持 5 页（新增第 4 页网络信息），显示 WiFi / NTP / 菜单状态；“WiFi 与在线数据”卡片：SSID、扫描附近 WiFi、密码（含“清除密码（开放网络 / 不再使用已保存密码）”勾选）、城市标签、纬度 / 经度、刷新间隔、时区、WiFi 总开关、在线天气开关、“保存并应用 WiFi”“重新连接”“立即刷新天气”“清除 WiFi 配置”，以及连接状态 / IP / RSSI / 时间同步 / 天气来源 / 错误信息。
+  - 校验与防误操作：SSID / 密码 / 城市 / 时区拒绝 `;` 与回车换行并限制字节长度；经纬度必须成对填写并校验范围；刷新间隔 5–120 的整数；已保存过网络且 SSID 改变但未填密码、也未勾选清除密码时拒绝提交并提示（避免误把空密码发给新网络）；未配置过或勾选清除时发送 `pass=`，同 SSID 且留空则省略 `pass` 保留已保存密码。
+  - **界面版本** 下拉框：`v5.0.0`（默认）/ `v4.0.0`（归档 iframe `pc-tool/archive/v4.0.0/config-tool.html`）/ `v3.0.0` / `v2.0-usb`；地址栏 `?ui=...` 切换，切回 v5 去掉参数。
+  - 连接旧固件时自动隐藏不支持的功能：v4.0.0 固件隐藏“WiFi 与在线数据”卡片、屏幕卡片按 4 页显示；v3 及更早隐藏两张卡片并且不发送 `WIFI?` / `DISP?` 等命令。
+  - 演示模式升级为 v5（`5.0.0-demo`）：模拟 `WIFI?`、`WIFI scan`、`WIFI connect/reset/refresh`、`WIFI ...` 校验、扩展 `WEA?` / `WEA`、5 页 `DISP` 与 v5 `INFO?`。
+  - 每 5 秒轮询（表单有未保存修改时暂停刷新 WiFi 卡片，避免覆盖正在填写的内容）；`WIFI refresh` 后不立即发 `WIFI?`，避免阻塞期间超时。
+- **电脑端伴侣 `pc-tool/pc-agent.py` v5.0.0**
+  - 天气追加风速与空气质量：Open-Meteo 预报增加 `wind_speed_10m`，并单独请求空气质量接口（`european_aqi` / `pm2_5`，失败时这两项为 -1，不影响天气主体）；`WEA` 行追加 `;wind=..;aqi=..;pm25=..`，控制台摘要同步显示。
+  - 自动适配固件版本：连接 v4.0.0 固件（`protocol 3` / 无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段（省略 `wind` / `aqi` / `pm25`，否则 v4 返回 `ERR:unknown field`）。
+  - `--version` 显示 `pc-agent.py 5.0.0`；仍支持 v4.0.0+ 固件（`protocol>=3` 且含 `display` 能力位），v5.0.0 固件为 `protocol 4`。
+- **归档**：发布前已把 v4.0.0 固件与配置工具原样归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`（SHA256 校验一致）。
+
+### 变更
+
+- 固件版本号 `FW_VERSION "5.0.0"`、构建日期 `2026-12-19`、`FW_PROTOCOL 4`；`CONFIG_VERSION` 保持 5，NVS 仅追加网络 / 系统相关键。
+- 编码器中间按键长按行为变更：v4 为“长按切页并上报 `DISP:PAGE`”，v5 改为“长按打开屏幕系统菜单”；页面切换移入菜单“显示页面”，`DISP:PAGE=n` 仅在菜单确认切换页面时上报（`DISP` 命令与自动轮播仍不上报）。
+- 天气页扩展显示风速、湿度、最高 / 最低温、AQI 等级与 PM2.5、数据来源；电脑状态页保持原字段并中文化。
+- `HELP?` 文本追加 `WIFI?` 与 `WIFI ...` 命令说明。
+- **编译要求与体积**：LovyanGFX + `PSRAM=opi` + `PartitionScheme=huge_app`。v5 编译结果：Flash **1,363,879 字节（43%）** / 全局变量 91,660 字节（27%）（3MB 应用分区）；默认 1.25MB 分区上限 1,310,720 字节，编译会溢出（约 104%）并报 `Sketch too big`。
+- 串口启动横幅更新为 `ESP32-S3 MacroPad ready (USB HID + WiFi)`，并打印协议、WiFi 状态与屏幕提示；启动画面更新为 `ESP32-S3 宏键盘` / `V5.0.0`。
+- 文档（README、`docs/usage.zh-CN.md`、`docs/wiring.zh-CN.md`、`docs/VERSIONS.md`）全面更新为 v5.0.0。
+
+### 已知限制
+
+- WiFi 仅支持 **2.4GHz**；不支持 5GHz-only 网络与企业级认证（802.1X）；SSID 最长 32 字节、密码最长 64 字节。
+- 在线天气 / 空气质量走 **明文 HTTP** 访问 Open-Meteo，不校验 TLS（不传输账号密码；WiFi 密码只保存在设备 NVS 中）。
+- 天气刷新在主循环内同步执行，最多依次阻塞约 3 个 HTTP 请求（地理编码 + 天气 + 空气质量，超时 6s / 6s / 5s）；期间按键扫描与串口会有短暂延迟；二进制推流期间跳过天气刷新。`WIFI scan` 阻塞约 2–4 秒。
+- 电脑端 `pc-agent.py --city/--lat/--lon` 推送的 `WEA` 会把天气来源改为 `pc` 并覆盖在线天气显示，直到下一次设备端 WiFi 天气刷新（按间隔或“立即刷新天气”/`WIFI refresh`）。
+- 配置工具填写 WiFi 时密码只写不读（`WIFI?` 不返回密码）；再次修改网络若留空密码且未勾选“清除密码”则保留旧密码。
+- 自定义动画帧仍只保存在内存中，断电或重启后回到内置动画（Phase 2 规划中）。
+- Windows 上 psutil 通常拿不到 CPU 温度（屏幕对应项显示 `--`）；GPU 数据仅支持带 `nvidia-smi` 的 NVIDIA 显卡。
+- 串口独占：`pc-agent.py` 与配置工具 / Arduino 串口监视器不能同时打开同一个 COM 口。
+- 亮度调到 0 时背光 PWM 占空比为 0，屏幕可能完全不可见（可将 `TFT_BL_PIN` 改为 `-1` 并把 BLK 直接接 3V3 固定最亮）。
+- 界面目前只有简体中文。
