@@ -316,8 +316,19 @@ def open_serial(port):
     ser.xonxoff = False
     ser.rtscts = False
     ser.dsrdtr = False
+    # ESP32-S3 原生 USB（VID 0x303A，TinyUSB CDC）只有在主机 DTR=1 时 tud_cdc_connected() 才为真，
+    # 固件的 Serial 才会真正把数据发出来；DTR=0 时设备能收到命令但主机收不到任何回复。
+    # 而 CH340 / CP2102 / FTDI 等 UART 桥的 DTR/RTS 接着自动复位电路，保持 False 避免复位或进入下载模式。
+    native_usb = False
     try:
-        ser.dtr = False
+        for p in list_ports.comports():
+            if (p.device or "").upper() == (port or "").upper():
+                native_usb = (_port_ids(p)[0] == 0x303A)
+                break
+    except Exception:
+        native_usb = False
+    try:
+        ser.dtr = bool(native_usb)
         ser.rts = False
     except Exception:
         pass
@@ -325,6 +336,12 @@ def open_serial(port):
         ser.open()
     except serial.SerialException as exc:
         raise PortOpenError(f"无法打开 {port}: {exc}")
+    if native_usb:
+        try:
+            ser.dtr = True
+            ser.rts = False
+        except Exception:
+            pass
     return ser
 
 
