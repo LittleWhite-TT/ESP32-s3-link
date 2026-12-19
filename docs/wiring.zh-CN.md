@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.3.1"`，`FW_PROTOCOL 6`；`TFT_RGB_ORDER 1` 修正红蓝通道）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.4.0"`，`FW_PROTOCOL 7`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐 / 时钟模式）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**

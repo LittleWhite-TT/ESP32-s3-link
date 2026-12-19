@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.3.1 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.4.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -9,11 +9,13 @@ ESP32-S3 MacroPad v5.3.1 电脑端伴侣程序（pc-agent.py）
     - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询；
             含风速与空气质量（欧洲 AQI + PM2.5，获取失败不影响天气主体）
     - 动画：把 GIF / 图片缩放到 160x128 后以 RGB565 二进制帧推流到「动画」页
-  同时后台运行“游戏遥测桥”（v5.3.0，默认开启，--no-game-bridge 可关闭）：
+  同时后台运行“游戏/音乐遥测桥”（v5.4.0，默认开启，--no-game-bridge 可关闭）：
     - 欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存 Local\\Ets2TelemetryServer
     - CS2：本机 HTTP 接收游戏 GSI（自动写入 gamestate_integration_macropad.cfg，端口 3052）
-    - 两类遥测都打包成紧凑 UDP 包，按设备当前 IP 发到 UDP 20779（WiFi），
+    - 两类游戏遥测都打包成紧凑 UDP 包，按设备当前 IP 发到 UDP 20779（WiFi），
       设备在“游戏模式”页双击编码器即可在 DiRT / 欧卡2 / CS2 之间切换
+    - 音乐模式（v5.4.0）：通过 Windows SMTC（winsdk）读取正在播放的歌名 / 歌手 / 进度 / 播放状态，
+      按歌名 + 歌手从网易云音乐拉取 LRC 同步歌词（缓存），2Hz 发到设备 UDP 20780
 
 设计：
   - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
@@ -30,6 +32,7 @@ ESP32-S3 MacroPad v5.3.1 电脑端伴侣程序（pc-agent.py）
 安装依赖：
   pip install pyserial psutil            # 必需
   pip install Pillow                     # 仅 --gif 需要
+  pip install winsdk                     # 音乐模式（Windows SMTC）需要；不装则其他功能照常
 
 常用示例：
   python pc-agent.py                         # 自动探测串口，只推电脑状态
@@ -51,6 +54,7 @@ ESP32-S3 MacroPad v5.3.1 电脑端伴侣程序（pc-agent.py）
 from __future__ import annotations
 
 import argparse
+import asyncio
 import ctypes
 import http.server
 import json
@@ -71,14 +75,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "5.3.1"
+AGENT_VERSION = "5.4.0"
 BAUDRATE = 115200
 
-# v5.3 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
+# v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
 IMG_MAX_STATIC_BYTES = 1024 * 1024          # 静态图片最大 1 MB
-GIF_MAX_FILE_BYTES = 4 * 1024 * 1024        # GIF 最大 4 MB（另有 160 帧上限）
+GIF_MAX_FILE_BYTES = 4 * 1024 * 1024        # GIF 最大 4 MB（v5.4 帧数上限降为 10）
 IMG_MAX_DIM = 1000                          # 单边最大 1000px
 IMG_MAX_AREA = 1000 * 1000                  # 像素面积最大 1,000,000
+MUSIC_UDP_PORT = 20780
+MUSIC_MAGIC0, MUSIC_MAGIC1, MUSIC_PACKET_VERSION = 0x4D, 0x55, 1
+MUSIC_RATE = 2.0                            # 音乐状态 / 歌词 UDP 发送频率（2Hz；设备端插值进度）
 
 # 推帧协议常量（必须与固件一致）
 GIF_W = 160
@@ -87,7 +94,7 @@ FRAME_BYTES = GIF_W * GIF_H * 2            # 40960
 ANIM_SYNC_FRAME = b"\xA5\x5A\x01"
 ANIM_END = b"\xA5\x5A\x00"
 FPS_MAX = 15
-GIF_MAX_FRAMES = 160
+GIF_MAX_FRAMES = 10
 
 # 设备主动上报的事件行（等待命令回复时要跳过）
 EVENT_PREFIXES = ("BTN_ACTION", "SOUND:", "BRIGHTNESS:", "WHEEL:", "DISP:", "GAME:")
@@ -817,7 +824,7 @@ def rgb_to_rgb565be(raw_rgb):
 
 def load_gif_frames(path):
     """读取 GIF / 图片，等比缩放并居中贴到黑色 160x128 画布，返回 RGB565 大端帧列表。
-    v5.3：静态图片最大 1MB / 1000x1000 像素面积；GIF 最大 4MB / 1000x1000 像素面积 / 160 帧。"""
+    v5.3/v5.4：静态图片最大 1MB / 1000x1000 像素面积；GIF 最大 4MB / 1000x1000 像素面积 / 最多 10 帧。"""
     try:
         from PIL import Image
     except ImportError:
@@ -1451,6 +1458,9 @@ def find_cs2_cfg_dirs():
     env = (os.environ.get("MACROPAD_CS2_CFG_DIR") or "").strip()
     cands = []
     if env:
+        # 显式指定目录时只写该目录（测试 / 特殊安装路径）
+        if os.path.isdir(env):
+            return [os.path.normpath(env)]
         cands.append(env)
     for root in sorted(_steam_library_roots()):
         cands.append(os.path.join(root, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg"))
@@ -1510,13 +1520,260 @@ def install_cs2_gsi_cfg(port, quiet=False):
     return last_ok
 
 
+# ---------------------------------------------------------------------------
+# v5.4 音乐模式：Windows SMTC（正在播放的歌曲 / 进度）+ 网易云歌词 → UDP 20780
+# ---------------------------------------------------------------------------
+def _fit_utf8_bytes(s, limit):
+    b = str(s or "").encode("utf-8", "ignore")
+    if len(b) <= limit:
+        return b
+    b = b[:limit]
+    return b.decode("utf-8", "ignore").encode("utf-8")
+
+
+def pack_music(info=None):
+    """音乐状态 → 308 字节 UDP 包（必须与固件 MusicPacket 布局一致）。"""
+    active = bool(info and info.get("active"))
+    flags = 0
+    title = artist = prev = cur = nxt = ""
+    progress = duration = 0
+    if active:
+        flags |= 0x01
+        if info.get("playing"):
+            flags |= 0x02
+        title = info.get("title") or ""
+        artist = info.get("artist") or ""
+        prev = info.get("lyric_prev") or ""
+        cur = info.get("lyric_cur") or ""
+        nxt = info.get("lyric_next") or ""
+        try:
+            progress = max(0, min(65535, int(info.get("progress") or 0)))
+        except (TypeError, ValueError):
+            progress = 0
+        try:
+            duration = max(0, min(65535, int(round(float(info.get("duration") or 0)))))
+        except (TypeError, ValueError):
+            duration = 0
+    return struct.pack(
+        "<4BBBHHH48s32s72s72s72s",
+        MUSIC_MAGIC0, MUSIC_MAGIC1, MUSIC_PACKET_VERSION, 1,
+        flags, 0, progress, duration, 0,
+        _fit_utf8_bytes(title, 48), _fit_utf8_bytes(artist, 32),
+        _fit_utf8_bytes(prev, 72), _fit_utf8_bytes(cur, 72), _fit_utf8_bytes(nxt, 72),
+    )
+
+
+_LRC_TAG_RE = re.compile(r"\[(\d{1,2}):(\d{1,2}(?:\.\d{1,3})?)\]")
+_LYRICS_META_RE = re.compile(
+    r"^(作词|作曲|编曲|制作人?|混音|母带|监制|出品|发行|企划|统筹|录音|吉他|贝斯|鼓|键盘|和声|弦乐|"
+    r"词|曲|OP|SP|Produced|Lyrics|Composer|Arranger|Publisher)\s*[:：]", re.I)
+
+
+def parse_lrc(lrc):
+    entries = []
+    for raw in (lrc or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        tags = list(_LRC_TAG_RE.finditer(line))
+        if not tags:
+            continue
+        text = _LRC_TAG_RE.sub("", line).strip()
+        if not text or _LYRICS_META_RE.match(text):
+            continue
+        if text in ("纯音乐，请欣赏", "纯音乐，请欣赏。", "纯音乐"):
+            continue
+        for m in tags:
+            try:
+                t = int(m.group(1)) * 60.0 + float(m.group(2))
+            except ValueError:
+                continue
+            if not entries or not (entries[-1][1] == text and abs(entries[-1][0] - t) < 0.05):
+                entries.append((t, text))
+    entries.sort(key=lambda x: x[0])
+    return entries
+
+
+def _norm_title(s):
+    s = re.sub(r"[\(（\[【].*?[\)）\]】]", "", s or "")
+    return re.sub(r"[\s\-_·.,'\"!?？!~&]", "", s).lower()
+
+
+def _norm_artist(s):
+    return re.sub(r"[\s\-_·.,'\"!?？!~&/、,，]", "", s or "").lower()
+
+
+def fetch_lyrics(title, artist):
+    """按 歌名 + 歌手 搜索网易云音乐并下载 LRC 同步歌词；失败返回 []。"""
+    title = (title or "").strip()
+    artist = (artist or "").strip()
+    if not title:
+        return []
+    headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/"}
+    q = (title + " " + artist).strip()
+    url = "https://music.163.com/api/search/get/web?" + urllib.parse.urlencode(
+        {"s": q, "type": 1, "limit": 8, "offset": 0})
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=6) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:
+        return []
+    songs = (data.get("result") or {}).get("songs") or []
+    nt, na = _norm_title(title), _norm_artist(artist)
+    scored = []
+    for s in songs[:8]:
+        if not isinstance(s, dict):
+            continue
+        ct = str(s.get("name") or "")
+        ca = " ".join(str(a.get("name") or "") for a in (s.get("artists") or []) if isinstance(a, dict))
+        score = 0
+        nct = _norm_title(ct)
+        if nct and nct == nt:
+            score += 6
+        elif nt and nct and (nt in nct or nct in nt):
+            score += 3
+        nca = _norm_artist(ca)
+        if na and nca and (na in nca or nca in na):
+            score += 3
+        if re.search(r"伴奏|纯音乐|消音|dj版|remix", ct, re.I):
+            score -= 2
+        scored.append((score, s.get("id"), ct))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    for score, sid, ct in scored[:4]:
+        if not sid:
+            continue
+        try:
+            url2 = f"https://music.163.com/api/song/lyric?id={sid}&lv=1&kv=1&tv=-1"
+            req2 = urllib.request.Request(url2, headers=headers)
+            with urllib.request.urlopen(req2, timeout=6) as r2:
+                lyr = json.loads(r2.read().decode("utf-8", "replace"))
+            entries = parse_lrc((lyr.get("lrc") or {}).get("lyric") or "")
+            if entries:
+                return entries
+        except Exception:
+            continue
+    return []
+
+
+class MusicBridge:
+    """读取 Windows SMTC 当前媒体会话（歌名 / 歌手 / 播放状态 / 进度），异步拉取歌词并缓存。"""
+
+    def __init__(self):
+        self.available = False
+        self.import_error = ""
+        self._mgr_cls = None
+        self._loop = None
+        self._lock = threading.Lock()
+        self._cache = {}
+        self._pending = set()
+        self._warn_at = 0.0
+        try:
+            from winsdk.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Mgr
+            self._mgr_cls = Mgr
+            self.available = True
+        except Exception as exc:
+            self.import_error = str(exc)
+
+    async def _query_async(self):
+        mgr = await self._mgr_cls.request_async()
+        sess = mgr.get_current_session()
+        if sess is None:
+            return None
+        props = await sess.try_get_media_properties_async()
+        title = (getattr(props, "title", "") or "").strip()
+        artist = (getattr(props, "artist", "") or "").strip()
+        if not title and not artist:
+            return None
+        try:
+            status = int(sess.get_playback_info().playback_status)
+        except Exception:
+            status = 0
+        playing = (status == 4)   # PlaybackStatus.PLAYING
+        progress = 0.0
+        duration = 0.0
+        try:
+            tl = sess.get_timeline_properties()
+            def _sec(v):
+                try:
+                    return max(0.0, float(v.total_seconds()))
+                except Exception:
+                    return 0.0
+            start = _sec(tl.start_time)
+            end = _sec(tl.end_time)
+            pos = _sec(tl.position)
+            duration = max(0.0, end - start)
+            progress = max(0.0, pos - start)
+            if duration > 0:
+                progress = min(progress, duration)
+        except Exception:
+            pass
+        return {"active": True, "playing": playing, "title": title, "artist": artist,
+                "progress": progress, "duration": duration}
+
+    def _fetch_worker(self, key, title, artist):
+        try:
+            lines = fetch_lyrics(title, artist)
+        except Exception:
+            lines = []
+        with self._lock:
+            self._cache[key] = lines or []
+            self._pending.discard(key)
+
+    def _get_lyrics(self, title, artist, progress):
+        key = (title.strip().lower(), artist.strip().lower())
+        with self._lock:
+            lines = self._cache.get(key)
+            if lines is None and key not in self._pending:
+                self._pending.add(key)
+                threading.Thread(target=self._fetch_worker, args=(key, title, artist),
+                                 name="lyrics-fetch", daemon=True).start()
+        if not lines:
+            return "", "", ""
+        idx = -1
+        for i, (t, _) in enumerate(lines):
+            if t <= progress + 0.15:
+                idx = i
+            else:
+                break
+        if idx < 0:
+            return "", "♪ 前奏", lines[0][1]
+        prev = lines[idx - 1][1] if idx > 0 else ""
+        cur = lines[idx][1]
+        nxt = lines[idx + 1][1] if idx + 1 < len(lines) else ""
+        return prev, cur, nxt
+
+    def poll(self):
+        if not self.available:
+            return None
+        try:
+            if self._loop is None:
+                self._loop = asyncio.new_event_loop()
+            info = self._loop.run_until_complete(asyncio.wait_for(self._query_async(), timeout=2.5))
+        except Exception as exc:
+            now = time.monotonic()
+            if now - self._warn_at >= 30.0:
+                self._warn_at = now
+                warn(f"读取系统媒体信息失败（SMTC）: {type(exc).__name__}: {exc}")
+            return None
+        if not info:
+            return None
+        prev, cur, nxt = self._get_lyrics(info["title"], info["artist"], info["progress"])
+        info["lyric_prev"] = prev
+        info["lyric_cur"] = cur
+        info["lyric_next"] = nxt
+        return info
+
+
 class GameBridge:
-    """后台线程：轮询 ETS2 共享内存 + 接收 CS2 GSI HTTP，把遥测通过 UDP 发到设备。"""
+    """后台线程：ETS2 共享内存 + CS2 GSI + SMTC 音乐 → UDP 20779 / 20780。"""
 
     def __init__(self, args):
         self.args = args
         self.port = int(getattr(args, "cs2_gsi_port", CS2_GSI_DEFAULT_PORT) or CS2_GSI_DEFAULT_PORT)
         self.ets2 = Ets2Reader()
+        self.music = MusicBridge()
+        self.music_reported = False
         self.cs2_lock = threading.Lock()
         self.cs2_packet = cs2_inactive_packet()
         self.cs2_last_gsi = 0.0
@@ -1598,6 +1855,10 @@ class GameBridge:
             warn(f"CS2 GSI 端口 {self.port} 启动失败（可能被占用）: {exc}；ETS2 桥仍可用")
         self.thread = threading.Thread(target=self._run, name="game-bridge", daemon=True)
         self.thread.start()
+        if self.music.available:
+            log(f"音乐模式：SMTC 已就绪 → UDP {MUSIC_UDP_PORT}（歌词来自网易云，按歌名/歌手匹配）")
+        else:
+            warn(f"音乐模式不可用：未安装 winsdk（pip install winsdk）: {self.music.import_error}；仍会发送在线心跳")
         log(f"游戏遥测桥已启动：ETS2 共享内存 + CS2 GSI → UDP {PCGAME_UDP_PORT}（设备 WiFi）")
 
     def update_cs2(self, payload):
@@ -1614,22 +1875,25 @@ class GameBridge:
             m = fields.get("map") or "?"
             log(f"CS2 GSI 已连接（地图 {m}）")
 
-    def _send(self, pkt):
+    def _send(self, pkt, port=None):
+        if port is None:
+            port = PCGAME_UDP_PORT
         ip = get_device_ip()
         if not ip:
-            self._warn_every("noip", "等待设备 IP 以发送游戏遥测：串口连上设备后自动获取，或用 --game-udp-ip 指定", 60.0)
+            self._warn_every("noip", "等待设备 IP 以发送游戏/音乐遥测：串口连上设备后自动获取，或用 --game-udp-ip 指定", 60.0)
             return
         try:
             if self.udp is None:
                 self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 self.udp.setblocking(False)
-            self.udp.sendto(pkt, (ip, PCGAME_UDP_PORT))
+            self.udp.sendto(pkt, (ip, port))
         except OSError as exc:
-            self._warn_every("udp", f"发送游戏遥测 UDP 失败（{ip}:{PCGAME_UDP_PORT}）: {exc}", 10.0)
+            self._warn_every("udp", f"发送遥测 UDP 失败（{ip}:{port}）: {exc}", 10.0)
 
     def _run(self):
         next_ets2 = 0.0
         next_cs2 = 0.0
+        next_music = 0.0
         while not self.stop_event.is_set():
             now = time.monotonic()
             if now >= next_ets2:
@@ -1654,7 +1918,20 @@ class GameBridge:
                 if timed_out:
                     log("CS2 GSI 超时（游戏退出或回到主菜单）")
                 self._send(pkt)
-            wake = min(next_ets2, next_cs2) - time.monotonic()
+            if now >= next_music:
+                next_music = now + 1.0 / MUSIC_RATE
+                minfo = self.music.poll()
+                if minfo:
+                    self._send(pack_music(minfo), MUSIC_UDP_PORT)
+                    if not self.music_reported:
+                        self.music_reported = True
+                        log(f"音乐模式已连接：{minfo.get('title', '')} - {minfo.get('artist', '')}")
+                else:
+                    self._send(pack_music(None), MUSIC_UDP_PORT)
+                    if self.music_reported:
+                        self.music_reported = False
+                        log("音乐模式等待中（未检测到正在播放的媒体）")
+            wake = min(next_ets2, next_cs2, next_music) - time.monotonic()
             self.stop_event.wait(max(0.005, min(0.05, wake)))
 
     def stop(self):
@@ -1912,7 +2189,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.3.1 电脑端伴侣：通过 USB 串口向设备屏幕推送电脑状态 / 天气 / GIF 动画，并后台桥接欧卡2/CS2 遥测到设备游戏页（v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.4.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词到 UDP 20780（v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -1931,7 +2208,8 @@ def parse_args(argv=None):
               MACROPAD_IP      等同于 --game-udp-ip（设备当前 WiFi IP，可省略自动从串口获取）
               MACROPAD_CS2_CFG_DIR  CS2 的 game/csgo/cfg 目录（通常自动探测，无需设置）
 
-            v5.3.1 游戏遥测桥（默认后台开启，--no-game-bridge 关闭）:
+            v5.4.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
+              音乐模式：Windows SMTC 读取当前媒体会话 + 网易云 LRC 同步歌词 → UDP 20780（需 pip install winsdk）。
               欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存（Local\\Ets2TelemetryServer），
                             在游戏里进入驾驶后每 0.1s 通过 UDP 20779 发给设备；
               CS2：启动本机 HTTP 接收 GSI（默认 127.0.0.1:3052），并自动写入
@@ -1942,6 +2220,7 @@ def parse_args(argv=None):
             依赖:
               pip install pyserial psutil                 # 必需
               pip install Pillow                          # 只有 --gif 需要
+              pip install winsdk                          # 音乐模式（SMTC）需要；不装则其他功能照常
 
             提醒:
               v5.0.0 起固件支持设备端 WiFi 在线天气 / 空气质量 / NTP 校时，
@@ -1973,7 +2252,7 @@ def parse_args(argv=None):
                    help="共享串口模式：每次推送后关闭串口并休眠到下次推送，方便配置工具随时连接（不能与 --gif 同时使用）")
     p.add_argument("--log-file", metavar="PATH", help="把运行日志追加写入文件（开机自启 / pythonw 隐藏运行时使用）")
     p.add_argument("--no-game-bridge", action="store_true",
-                   help="关闭后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779）")
+                   help="关闭后台游戏/音乐遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → UDP 20779；SMTC 音乐/歌词 → UDP 20780）")
     p.add_argument("--game-udp-ip", metavar="IP",
                    help="设备当前 WiFi IP（默认从串口 WIFI? 自动获取；也可用环境变量 MACROPAD_IP）")
     p.add_argument("--cs2-gsi-port", type=int, default=CS2_GSI_DEFAULT_PORT,

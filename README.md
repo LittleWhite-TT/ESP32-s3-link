@@ -4,6 +4,8 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.4.0 更新**：屏幕扩展到 **8 页**——新增 **音乐模式**（pc-agent 通过 Windows SMTC 读取正在播放的歌名 / 歌手 / 进度，网易云 LRC 同步歌词经 UDP 20780 推送）与 **时钟模式**（4 种时钟样式，常显日期 / 星期 / 秒级时间 / 农历 / 节假日；秒表、倒计时与可选计时蜂鸣，菜单 + `CLOCK` 命令控制）。全新 30fps 开机动画；GIF 帧数上限降为 **10 帧**并优化推帧读取消除起始卡顿；移除页面底部“双击切页 · 长按菜单”等提示；修复配置工具断开后 HID 锁定残留导致编码器单击 / 双击失灵的 bug。
+
 **v5.3.1 修复**：修正 ST7735S 模块红蓝通道互换（`TFT_RGB_ORDER 0 → 1`），上传图片 / GIF 与界面主题色均恢复正确 RGB。
 
 **v5.3.0 更新**：游戏模式升级为 **游戏中心（DiRT Rally 2.0 / 欧卡2 ETS2 / CS2）**：
@@ -18,10 +20,10 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.3.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.4.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v5.3.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.4.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -93,12 +95,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **预设模板**：办公 / 媒体 / 游戏三套布局一键应用，也可导出 JSON 分享给别人。
 - **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 6 页屏幕状态与游戏模式页面）。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
-- **1.8 寸彩色中文屏幕（v5.2 全新深色霓虹卡片 UI）**：ST7735S 160×128 横屏，6 页可选——设备状态 / 电脑状态 / 天气 / 动画 / 网络信息 / 游戏模式（仅手柄模式）；
+- **1.8 寸彩色中文屏幕（v5.4 共 8 页）**：ST7735S 160×128 横屏，设备状态 / 电脑状态 / 天气 / 动画 / 网络信息 / 游戏中心（仅手柄模式）/ **音乐** / **时钟**；
+  音乐页显示歌名 / 歌手 / 三行歌词 / 进度（`pc-agent.py` SMTC + 网易云歌词，UDP 20780）；时钟页 4 种样式（极简 / 霓虹卡片 / 模拟表盘 / 大字秒数）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日 + 秒表 / 倒计时 / 可选计时蜂鸣（v5.4.0）；
   渐变背景、圆角卡片、图标顶栏、药丸页码与提示、渐变进度条；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
 - **流畅动画（v5.2）**：TFT SPI 写时钟 27→40MHz（`TFT_SPI_WRITE_HZ` 可调回 27MHz）；动画页 30fps；游戏模式 30fps。
 - **5 个内置动画（v5.3）**：`0` 黑客代码雨 01、`1` **代码编译 02**（终端逐行编译日志 + 进度条 + 编译成功提示）、`2` 霓虹波形 03、`3` 星际穿越 04、`4` 霓虹弹球 05；未收到自定义帧时播放所选内置动画，可在系统菜单“内置动画”或配置工具 / `ANIM preset=` 切换并写入 NVS `animPreset`。
 - **在线工具直接推本地 GIF / 图片（v5.2 / v5.3）**：配置工具“动画页 · 内置动画 / 本地 GIF / 图片推流”卡片选择本地 GIF / PNG / JPG / WebP，浏览器内解码并缩放居中为 160×128 RGB565，通过 `ANIMSTREAM` 直接推到动画页，**无需运行 pc-agent.py**。
-  v5.3 修复图片 / GIF 颜色错乱（RGB565 字节序），**单张静态图片只发送 1 帧并直接保持显示**（不再循环推流）；静态图片限制 ≤ **1 MB**、≤ **1000×1000 像素**，GIF 限制 ≤ 4 MB、≤ 1000×1000、≤ 160 帧，超限直接拒绝解析。
+  v5.3 修复图片 / GIF 颜色错乱（RGB565 字节序 + v5.3.1 `TFT_RGB_ORDER 1` 红蓝通道修正），**单张静态图片只发送 1 帧并直接保持显示**（不再循环推流）；静态图片限制 ≤ **1 MB**、≤ **1000×1000 像素**，GIF 限制 ≤ 4 MB、≤ 1000×1000、**≤ 10 帧**（v5.4 为流畅度降低上限并优化 32KB/轮搬运消除起始卡顿），超限直接拒绝解析。
 - **游戏中心（v5.1 / v5.3）**：模式开关拨到**手柄（GAMEPAD）**时屏幕自动显示第 6 页「游戏模式」，其他模式下不会出现、也无法切换。
   - **DiRT Rally 2.0**：UDP `20778` 直连或 SimHub 转发；等待动画 + 档位 / 时速 / RPM / 刹车 / 油门仪表。
   - **欧卡2（ETS2）**：`pc-agent.py` 读取遥测插件共享内存 → UDP `20779`；仪表显示车速、档位、定速、RPM、油量、限速、导航距离/时间、休息倒计时。
@@ -141,14 +144,14 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
-│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.3.0 固件（Arduino IDE 打开这个）
+│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.4.0 固件（Arduino IDE 打开这个）
 │   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
 │       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       ├── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       └── v4.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   ├── config-tool.html            # 当前 v5.3.0 配置工具（Chrome / Edge；内置动画 + 本地图片/GIF 推流 + 文件限制）
-│   ├── pc-agent.py                 # v5.3.0 电脑端伴侣：电脑状态 / 天气 / GIF + ETS2 共享内存 & CS2 GSI 游戏遥测桥（Python 3）
+│   ├── config-tool.html            # 当前 v5.4.0 配置工具（Chrome / Edge；8 页屏幕 + 内置动画 + 本地图片/GIF 推流 + 文件限制）
+│   ├── pc-agent.py                 # v5.4.0 电脑端伴侣：电脑状态 / 天气 / GIF + ETS2/CS2 游戏遥测桥 + SMTC 音乐/歌词桥（Python 3）
 │   ├── install-autostart.ps1       # v5.1.0：一键安装 / 卸载 pc-agent 开机自启（默认共享串口、隐藏运行，-Remove 卸载）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html
@@ -399,6 +402,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ```bash
 pip install pyserial psutil           # 必需
 pip install Pillow                    # 只有推 GIF/图片（--gif）需要
+pip install winsdk                    # 音乐模式（Windows SMTC）需要；不装则其他功能照常
 ```
 
 **常用命令：**
@@ -557,7 +561,8 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `DISP?` | 读取屏幕状态（是否初始化、当前页 0–5 / 页名 `status\|pc\|weather\|anim\|net\|game`、自动轮播、亮度、画布/PSRAM、电脑/天气/动画/游戏遥测是否收到、收帧数、WiFi / 在线天气 / 菜单状态、时区与本地时间；v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`） |
 | `PC?` / `WEA?` | 读取最近一次电脑状态 / 天气数据（`WEA?` 含 `wind` / `aqi` / `pm25` / `source`） |
 | `WIFI?` | 读取 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）（v5.0.0+） |
-| `DISP page=0..5\|status\|pc\|weather\|anim\|net\|game\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|0..2]` | 设置屏幕当前页（0–5，含网络信息页与游戏中心页）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页；v5.3 的 `game=` 选择游戏中心当前游戏（NVS `gameSel`） |
+| `DISP page=0..7\|status\|pc\|weather\|anim\|net\|game\|music\|clock\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|0..2]` | 设置屏幕当前页（0–7，含网络信息 / 游戏中心 / 音乐 / 时钟页）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页；`game=` 选择游戏中心当前游戏（NVS `gameSel`） |
+| `CLOCK style=0..3\|next\|prev;beep=0\|1;sw=start\|pause\|reset;cd=start\|pause\|reset;min=1..180` / `CLOCK?` | v5.4：设置时钟样式 / 计时蜂鸣 / 秒表 / 倒计时 / 倒计时分钟并保存 NVS；`CLOCK?` 返回样式、计时状态、农历与节假日 |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态（由 `pc-agent.py` 发送） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]` | 写入天气（由 `pc-agent.py` 发送，`source="pc"`） |
 | `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；`pass` 语义见下） |
