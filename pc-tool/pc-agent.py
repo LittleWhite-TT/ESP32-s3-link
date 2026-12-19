@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.5.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.6.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -9,14 +9,15 @@ ESP32-S3 MacroPad v5.5.0 电脑端伴侣程序（pc-agent.py）
     - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询；
             含风速与空气质量（欧洲 AQI + PM2.5，获取失败不影响天气主体）
     - 动画：把 GIF / 图片缩放到 160x128 后以 RGB565 二进制帧推流到「动画」页
-  同时后台运行“游戏/音乐遥测桥”（v5.5.0，默认开启，--no-game-bridge 可关闭）：
+  同时后台运行“游戏/音乐遥测桥”（v5.6.0，默认开启，--no-game-bridge 可关闭）：
     - 欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存 Local\\Ets2TelemetryServer
     - CS2：本机 HTTP 接收游戏 GSI（自动写入 gamestate_integration_macropad.cfg，端口 3052）
     - 两类游戏遥测都打包成紧凑 UDP 包，按设备当前 IP 发到 UDP 20779（WiFi），
       设备在“游戏模式”页双击编码器即可在 DiRT / 欧卡2 / CS2 之间切换
     - 音乐模式（v5.4.0 / v5.5.0）：通过 Windows SMTC（winsdk）读取正在播放的歌名 / 歌手 / 进度 / 播放状态，
       按歌名 + 歌手从网易云音乐拉取 LRC 同步歌词（缓存），2Hz 发到设备 UDP 20780；
-      v5.5.0 起酷狗音乐（20.1.x，SMTC 时间轴恒为 0）额外通过只读内存时间轴读取播放位置 / 总时长
+      v5.5.0 起酷狗音乐（20.1.x，SMTC 时间轴恒为 0）额外通过只读内存时间轴读取播放位置 / 总时长；
+      v5.6.0 起通过 WASAPI 回环（soundcard + numpy）采集系统音频，计算 16 段频谱 / 电平 / 节拍脉冲随包发送（15Hz）
 
 设计：
   - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
@@ -34,6 +35,7 @@ ESP32-S3 MacroPad v5.5.0 电脑端伴侣程序（pc-agent.py）
   pip install pyserial psutil            # 必需
   pip install Pillow                     # 仅 --gif 需要
   pip install winsdk                     # 音乐模式（Windows SMTC）需要；不装则其他功能照常
+  pip install soundcard numpy            # 音乐律动（WASAPI 系统音频回环频谱）需要；不装则频谱保持静止
 
 常用示例：
   python pc-agent.py                         # 自动探测串口，只推电脑状态
@@ -81,7 +83,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.5.0"
+AGENT_VERSION = "5.6.0"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -90,8 +92,9 @@ GIF_MAX_FILE_BYTES = 4 * 1024 * 1024        # GIF 最大 4 MB（v5.4 帧数上�
 IMG_MAX_DIM = 1000                          # 单边最大 1000px
 IMG_MAX_AREA = 1000 * 1000                  # 像素面积最大 1,000,000
 MUSIC_UDP_PORT = 20780
-MUSIC_MAGIC0, MUSIC_MAGIC1, MUSIC_PACKET_VERSION = 0x4D, 0x55, 1
-MUSIC_RATE = 2.0                            # 音乐状态 / 歌词 UDP 发送频率（2Hz；设备端插值进度）
+MUSIC_MAGIC0, MUSIC_MAGIC1, MUSIC_PACKET_VERSION = 0x4D, 0x55, 2   # v5.6：包尾追加 16 段音频频谱
+MUSIC_RATE = 15.0                           # v5.6：音乐状态 / 歌词 / 频谱发送频率（15Hz；设备端 25fps 平滑插值）
+MUSIC_BANDS = 16
 
 # 推帧协议常量（必须与固件一致）
 GIF_W = 160
@@ -1597,11 +1600,17 @@ def _fit_utf8_bytes(s, limit):
 
 
 def pack_music(info=None):
-    """音乐状态 → 308 字节 UDP 包（必须与固件 MusicPacket 布局一致）。"""
+    """音乐状态 → 330 字节 UDP 包（v5.6：308 字节基础信息 + 16 段频谱 / 电平 / 节拍 / 音频标志）。
+
+    必须与固件 MusicPacket 布局一致；旧版 308 字节包（version 1）固件仍兼容接收。
+    """
     active = bool(info and info.get("active"))
     flags = 0
     title = artist = prev = cur = nxt = ""
     progress = duration = 0
+    spectrum = [0] * MUSIC_BANDS
+    level = beat = 0
+    audio_active = 0
     if active:
         flags |= 0x01
         if info.get("playing"):
@@ -1619,12 +1628,23 @@ def pack_music(info=None):
             duration = max(0, min(65535, int(round(float(info.get("duration") or 0)))))
         except (TypeError, ValueError):
             duration = 0
+        try:
+            raw_spec = info.get("spectrum") or []
+            for i in range(min(MUSIC_BANDS, len(raw_spec))):
+                spectrum[i] = max(0, min(255, int(raw_spec[i])))
+            level = max(0, min(255, int(info.get("level") or 0)))
+            beat = max(0, min(255, int(info.get("beat") or 0)))
+        except (TypeError, ValueError):
+            spectrum = [0] * MUSIC_BANDS
+            level = beat = 0
+        audio_active = 1 if info.get("audio_active") else 0
     return struct.pack(
-        "<4BBBHHH48s32s72s72s72s",
+        "<4BBBHHH48s32s72s72s72s16B4B2s",
         MUSIC_MAGIC0, MUSIC_MAGIC1, MUSIC_PACKET_VERSION, 1,
         flags, 0, progress, duration, 0,
         _fit_utf8_bytes(title, 48), _fit_utf8_bytes(artist, 32),
         _fit_utf8_bytes(prev, 72), _fit_utf8_bytes(cur, 72), _fit_utf8_bytes(nxt, 72),
+        *spectrum, level, beat, audio_active, 0, b"\x00\x00",
     )
 
 
@@ -2068,6 +2088,152 @@ class KuGouTimelineReader:
             return None
 
 
+class AudioSpectrumCapture:
+    """v5.6：Windows WASAPI 系统音频回环（soundcard + numpy）→ 16 段对数频谱 / 电平 / 节拍脉冲。
+
+    - 捕获默认扬声器的回环（WASAPI loopback），不占用麦克风、不录音落盘；
+    - 16 段按 45Hz–14kHz 对数分布，FFT（1024 点 @ 48kHz）取每段峰值并映射到 0..255；
+    - 攻击快 / 释放慢（模拟 VU 表），Bass 能量突增触发 beat 脉冲驱动设备端光晕；
+    - 未安装 soundcard/numpy 或捕获失败时 available / audio_ok = False，设备端频谱保持静止（不使用假动画）。
+    """
+
+    BANDS = MUSIC_BANDS
+    RATE = 48000
+    BLOCK = 1024
+
+    def __init__(self):
+        self.available = False
+        self.error = ""
+        self._sc = None
+        self._np = None
+        self._thread = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._bands = [0.0] * self.BANDS
+        self._level = 0.0
+        self._beat = 0.0
+        self._audio_ok = False
+        self._warn_at = 0.0
+        try:
+            import soundcard as sc
+            import numpy as np
+            self._sc = sc
+            self._np = np
+            self.available = True
+        except Exception as exc:
+            self.error = str(exc)
+
+    def start(self):
+        if not self.available or self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run, name="audio-spectrum", daemon=True)
+        self._thread.start()
+
+    def snapshot(self):
+        with self._lock:
+            bands = [max(0, min(255, int(v * 255.0 + 0.5))) for v in self._bands]
+            level = max(0, min(255, int(self._level * 255.0 + 0.5)))
+            beat = max(0, min(255, int(self._beat * 255.0 + 0.5)))
+            ok = bool(self._audio_ok)
+        return bands, level, beat, ok
+
+    def _run(self):
+        np = self._np
+        sc = self._sc
+        sr = self.RATE
+        block = self.BLOCK
+        nb = self.BANDS
+        freqs = np.fft.rfftfreq(block, 1.0 / sr)
+        edges = np.geomspace(45.0, 14000.0, nb + 1)
+        bin_idx = []
+        for i in range(nb):
+            ii = np.where((freqs >= edges[i]) & (freqs < edges[i + 1]))[0]
+            if len(ii) == 0:
+                ii = np.array([int(np.argmin(np.abs(freqs - (edges[i] + edges[i + 1]) * 0.5)))])
+            bin_idx.append(ii)
+        window = np.hanning(block)
+        norm = 4.0 / float(block)
+        smooth = [0.0] * nb
+        level = 0.0
+        beat = 0.0
+        bass_avg = 0.0
+        while not self._stop.is_set():
+            rec_ok = False
+            try:
+                spk = sc.default_speaker()
+                if spk is None:
+                    raise RuntimeError("没有默认扬声器")
+                mic = None
+                try:
+                    mic = sc.get_microphone(spk.name, include_loopback=True)
+                except Exception:
+                    mic = None
+                if mic is None or not getattr(mic, "isloopback", False):
+                    mic = None
+                    spk_name = str(getattr(spk, "name", "")).lower()
+                    for m in sc.all_microphones(include_loopback=True):
+                        if getattr(m, "isloopback", False) and spk_name and (
+                                spk_name in m.name.lower() or m.name.lower() in spk_name):
+                            mic = m
+                            break
+                if mic is None:
+                    raise RuntimeError("未找到默认扬声器的 WASAPI 回环设备")
+                with mic.recorder(samplerate=sr, channels=2, blocksize=block) as rec:
+                    rec_ok = True
+                    with self._lock:
+                        self._audio_ok = True
+                    while not self._stop.is_set():
+                        data = rec.record(numframes=block)
+                        if data is None or len(data) == 0:
+                            continue
+                        mono = data.mean(axis=1).astype(np.float32)
+                        rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+                        lvl = min(1.0, max(0.0, rms * 4.5))
+                        spec = np.abs(np.fft.rfft(mono * window))
+                        vals = [0.0] * nb
+                        for i in range(nb):
+                            amp = float(np.max(spec[bin_idx[i]])) * norm
+                            db = 20.0 * math.log10(amp + 1e-6)
+                            v = (db + 55.0) / 50.0
+                            if v < 0.0:
+                                v = 0.0
+                            elif v > 1.0:
+                                v = 1.0
+                            vals[i] = v ** 1.15
+                        if lvl > level:
+                            level += (lvl - level) * 0.55
+                        else:
+                            level += (lvl - level) * 0.08
+                        for i in range(nb):
+                            t = vals[i]
+                            if t > smooth[i]:
+                                smooth[i] += (t - smooth[i]) * 0.60
+                            else:
+                                smooth[i] += (t - smooth[i]) * 0.10
+                        bass = (vals[0] + vals[1] + vals[2] + vals[3]) * 0.25
+                        bass_avg += (bass - bass_avg) * 0.05
+                        beat *= 0.82
+                        if bass > bass_avg * 1.30 + 0.06 and bass > 0.08:
+                            beat = 1.0
+                        with self._lock:
+                            self._bands = smooth.copy()
+                            self._level = level
+                            self._beat = beat
+                            self._audio_ok = True
+            except Exception as exc:
+                with self._lock:
+                    self._audio_ok = False
+                now = time.monotonic()
+                if now - self._warn_at >= 30.0:
+                    self._warn_at = now
+                    warn(f"音频频谱捕获失败（律动将暂不计入）: {type(exc).__name__}: {exc}")
+                self._stop.wait(2.0)
+            finally:
+                if not rec_ok:
+                    with self._lock:
+                        self._audio_ok = False
+
+
 class MusicBridge:
     """读取 Windows SMTC 当前媒体会话（歌名 / 歌手 / 播放状态 / 进度），异步拉取歌词并缓存。"""
 
@@ -2082,6 +2248,8 @@ class MusicBridge:
         self._warn_at = 0.0
         self._kugou = KuGouTimelineReader()
         self._kugou_logged = False
+        self.audio = AudioSpectrumCapture()
+        self.audio.start()
         try:
             from winsdk.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Mgr
             self._mgr_cls = Mgr
@@ -2186,6 +2354,18 @@ class MusicBridge:
                 if not self._kugou_logged:
                     self._kugou_logged = True
                     log("酷狗时间轴：已通过只读内存读取播放进度 / 总时长（SMTC 时间轴为 0）")
+        # v5.6：系统音频回环频谱（仅播放中输出实时频谱；暂停 / 无音频捕获时发送全 0，设备端不做假律动）
+        if self.audio is not None:
+            bands, lvl, beat, ok = self.audio.snapshot()
+            info["audio_active"] = bool(ok)
+            if info.get("playing") and ok:
+                info["spectrum"] = bands
+                info["level"] = lvl
+                info["beat"] = beat
+            else:
+                info["spectrum"] = [0] * MUSIC_BANDS
+                info["level"] = 0
+                info["beat"] = 0
         prev, cur, nxt = self._get_lyrics(info["title"], info["artist"], info["progress"])
         info["lyric_prev"] = prev
         info["lyric_cur"] = cur
@@ -2284,9 +2464,13 @@ class GameBridge:
         self.thread = threading.Thread(target=self._run, name="game-bridge", daemon=True)
         self.thread.start()
         if self.music.available:
-            log(f"音乐模式：SMTC 已就绪 → UDP {MUSIC_UDP_PORT}（歌词来自网易云，按歌名/歌手匹配）")
+            log(f"音乐模式：SMTC 已就绪 → UDP {MUSIC_UDP_PORT}（{MUSIC_RATE:.0f}Hz，歌词来自网易云，按歌名/歌手匹配）")
         else:
             warn(f"音乐模式不可用：未安装 winsdk（pip install winsdk）: {self.music.import_error}；仍会发送在线心跳")
+        if self.music.audio.available:
+            log("音乐律动：系统音频回环频谱已启动（16 段，soundcard WASAPI loopback）")
+        else:
+            warn(f"音乐律动不可用：未安装 soundcard / numpy（pip install soundcard numpy）: {self.music.audio.error}；频谱将保持静止")
         log(f"游戏遥测桥已启动：ETS2 共享内存 + CS2 GSI → UDP {PCGAME_UDP_PORT}（设备 WiFi）")
 
     def update_cs2(self, payload):
@@ -2626,7 +2810,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.5.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词到 UDP 20780（酷狗 20.1 额外支持只读内存时间轴，v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.6.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词 + 16 段音频频谱到 UDP 20780（酷狗 20.1 额外支持只读内存时间轴，v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -2645,8 +2829,9 @@ def parse_args(argv=None):
               MACROPAD_IP      等同于 --game-udp-ip（设备当前 WiFi IP，可省略自动从串口获取）
               MACROPAD_CS2_CFG_DIR  CS2 的 game/csgo/cfg 目录（通常自动探测，无需设置）
 
-            v5.5.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
+            v5.6.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
               音乐模式：Windows SMTC 读取当前媒体会话 + 网易云 LRC 同步歌词 → UDP 20780（需 pip install winsdk）；
+              音乐律动：WASAPI 系统音频回环 → 16 段频谱 / 电平 / 节拍，15Hz 随包发送（需 pip install soundcard numpy）；
               酷狗音乐 20.1.x 的 SMTC 时间轴恒为 0，额外使用只读内存时间轴获取播放位置 / 总时长。
               欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存（Local\\Ets2TelemetryServer），
                             在游戏里进入驾驶后每 0.1s 通过 UDP 20779 发给设备；
@@ -2659,6 +2844,7 @@ def parse_args(argv=None):
               pip install pyserial psutil                 # 必需
               pip install Pillow                          # 只有 --gif 需要
               pip install winsdk                          # 音乐模式（SMTC）需要；不装则其他功能照常
+              pip install soundcard numpy                 # 音乐律动（WASAPI 回环频谱）需要；不装则频谱静止
 
             提醒:
               v5.0.0 起固件支持设备端 WiFi 在线天气 / 空气质量 / NTP 校时，

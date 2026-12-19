@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.6.0 更新**：音乐中心重做——
+① **3 种播放器样式升级**：`流光唱片`（旋转黑胶 + 环形 16 段真实频谱 + 节拍光晕）、`沉浸歌词`（顶部歌名 + 大歌词平滑滚动卡片 + 16 段频谱柱 + 峰值帽）、`霓虹电台`（动态封面色块 + ON AIR 卡片 + 平滑歌词 + 镜像频谱）。
+② **歌词平滑滚动**：逐行上滑 / 下滑 + 颜色渐变（460ms smoothstep），切歌 / 大跳时淡入淡出，不再生硬瞬切。
+③ **真实音频律动**：`pc-agent.py` 新增 WASAPI 系统音频回环采集（`soundcard` + `numpy`）→ 16 段对数频谱 / 电平 / 节拍脉冲，15Hz 随 UDP 20780 发送（MusicPacket v2，330 字节）；设备端 25fps 快起慢落平滑 + 峰值帽 + 节拍光晕。未安装依赖或无音频时频谱保持静止，不再播放固定假动画。
+④ 新增串口命令 `BOOTLOADER`：设备直接重启进 ROM 下载模式（原生 USB 重新枚举为下载串口），后续升级无需按 BOOT 键；版本 **v5.6.0** / 串口 **protocol 9**。
+
 **v5.5.0 更新**：交互与视觉全面升级——
 ① **当前模式长按进入专属快捷设置**：动态屏保页长按直接选 6 个内置动画；时钟中心长按直接选倒计时 / 秒表 / 表盘 / 蜂鸣 / 时长；音乐中心长按切换 3 种播放器样式；其余页面长按进入对应设置（并保留“全部设置”入口）。
 ② **正式模式命名**：设备概览 / 主机监控 / 天气信息 / 动态屏保 / 网络信息 / 游戏中心 / 音乐中心 / 时钟中心；动态屏保为纯全屏展示，**无标题、无页码**。
@@ -28,10 +34,10 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.5.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.6.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v5.5.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.6.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -104,7 +110,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 6 页屏幕状态与游戏模式页面）。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
 - **1.8 寸彩色中文屏幕（v5.5 共 8 页）**：ST7735S 160×128 横屏，正式模式名称：**设备概览 / 主机监控 / 天气信息 / 动态屏保 / 网络信息 / 游戏中心（仅手柄模式）/ 音乐中心 / 时钟中心**；
-  音乐中心 3 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台，长按切换）+ 歌名 / 歌手 / 三行歌词 / 进度（`pc-agent.py` SMTC + 酷狗只读内存时间轴 + 网易云歌词，UDP 20780）；时钟中心 4 套表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日，秒表与倒计时为独立全屏动画界面（漏斗 + 环形进度，单击暂停 / 长按退回时钟表盘）；
+  音乐中心 3 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台，长按切换）+ **真实 16 段音频频谱律动**（WASAPI 回环）+ 平滑滚动歌词 + 歌名 / 歌手 / 进度（`pc-agent.py` SMTC + 酷狗只读内存时间轴 + 网易云歌词，UDP 20780）；时钟中心 4 套表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日，秒表与倒计时为独立全屏动画界面（漏斗 + 环形进度，单击暂停 / 长按退回时钟表盘）；
   渐变背景、圆角卡片、图标顶栏、药丸页码与提示、渐变进度条；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
 - **流畅动画（v5.2）**：TFT SPI 写时钟 27→40MHz（`TFT_SPI_WRITE_HZ` 可调回 27MHz）；动画页 30fps；游戏模式 30fps。
 - **6 个动态屏保（v5.5）**：动态屏保页**全屏纯展示（无标题 / 无页码）**——`0` 代码雨 01、`1` **磁盘编译 02**（无限扫描 / 编译日志流，无进度条）、`2` 霓虹示波 03、`3` **黑洞视界 04**（吸积盘 + 事件视界 + 光子环，星流被吸入）、`4` 霓虹弹球 05、`5` **智能之眼 06**（机器人双眼，时不时眨眼并灵动左右看）；未收到自定义帧时播放所选屏保，屏保页**长按**打开动画选择器（或配置工具 / `ANIM preset=` 切换并写入 NVS `animPreset`）。
@@ -152,14 +158,14 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
-│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.5.0 固件（Arduino IDE 打开这个）
+│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.6.0 固件（Arduino IDE 打开这个）
 │   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
 │       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       ├── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       └── v4.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   ├── config-tool.html            # 当前 v5.5.0 配置工具（Chrome / Edge；8 页屏幕 + 6 动态屏保 + 本地图片/GIF 推流 + 文件限制）
-│   ├── pc-agent.py                 # v5.5.0 电脑端伴侣：电脑状态 / 天气 / GIF + ETS2/CS2 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗只读内存时间轴（Python 3）
+│   ├── config-tool.html            # 当前 v5.6.0 配置工具（Chrome / Edge；8 页屏幕 + 6 动态屏保 + 本地图片/GIF 推流 + 文件限制）
+│   ├── pc-agent.py                 # v5.6.0 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
 │   ├── install-autostart.ps1       # v5.1.0：一键安装 / 卸载 pc-agent 开机自启（默认共享串口、隐藏运行，-Remove 卸载）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html
@@ -411,6 +417,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 pip install pyserial psutil           # 必需
 pip install Pillow                    # 只有推 GIF/图片（--gif）需要
 pip install winsdk                    # 音乐模式（Windows SMTC）需要；不装则其他功能照常
+pip install soundcard numpy            # 音乐律动（WASAPI 系统音频回环 16 段频谱）需要；不装则频谱保持静止
 ```
 
 > 音乐模式只读取 Windows SMTC 会话：**酷狗音乐**需 20.1+ 桌面版并在「设置 → 常规设置 → 播放」勾选「支持系统播放控件（如锁屏界面）」；未开启时音乐页会一直显示“等待电脑音乐数据”。
@@ -573,7 +580,8 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `WIFI?` | 读取 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）（v5.0.0+） |
 | `DISP page=0..7\|status\|pc\|weather\|anim\|net\|game\|music\|clock\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|0..2]` | 设置屏幕当前页（0–7）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页；`game=` 选择游戏中心当前游戏（NVS `gameSel`）；切到非时钟页会关闭秒表 / 倒计时全屏界面 |
 | `CLOCK style=0..3\|next\|prev;beep=0\|1;sw=start\|pause\|reset;cd=start\|pause\|reset;min=1..180;tool=stopwatch\|countdown\|exit` / `CLOCK?` | v5.5：设置表盘样式 / 计时蜂鸣 / 秒表 / 倒计时 / 倒计时分钟（写入 NVS）；`tool=` 直接进入秒表 / 倒计时全屏动画界面或退出到时钟表盘；`CLOCK?` 返回样式、计时状态、当前工具、农历与节假日 |
-| `MUSIC style=0..2\|next\|prev` / `MUSIC?` | v5.5：切换音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台，写入 NVS `musicStyle`）；`MUSIC?` 返回样式与当前歌曲 / 歌词 / 进度 |
+| `MUSIC style=0..2\|next\|prev` / `MUSIC?` | 切换音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台，写入 NVS `musicStyle`）；`MUSIC?` 返回样式、当前歌曲 / 歌词 / 进度，v5.6 追加 `level` / `beat` / `audioActive` / `spectrum[16]` |
+| `BOOTLOADER` | v5.6：设备回 `OK` 后重启进 ROM 下载模式（原生 USB 切换为下载串口，供免按键烧录脚本使用） |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态（由 `pc-agent.py` 发送） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]` | 写入天气（由 `pc-agent.py` 发送，`source="pc"`） |
 | `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；`pass` 语义见下） |

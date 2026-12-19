@@ -502,3 +502,45 @@
 - 酷狗时间轴依赖 20.1.x 的播放器对象布局与特征码；酷狗后续版本若变化需更新偏移 / 特征码（失败时自动回退为仅歌名 / 歌手，歌词不滚动）。pc-agent 需与酷狗同为普通权限；若酷狗以管理员运行则无法读取内存时间轴。
 - 时钟工具在后台继续运行；长按退出到时钟表盘不会停止计时（需要暂停请在工具界面单击暂停或通过 `CLOCK cd=pause / sw=pause` 暂停）。
 
+---
+
+## v5.6.0 — 2026-12-20（音乐中心重做：真实音频频谱律动 + 平滑歌词滚动 + 3 种播放器样式升级 + BOOTLOADER）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.6.0；`FW_PROTOCOL` 升到 **9**；`CONFIG_VERSION` 保持 5（无新增 NVS 键）。MusicPacket UDP 协议升级到 **v2（330 字节）**，固件仍兼容旧版 308 字节 v1 包。
+
+### 音乐律动：真实系统音频频谱（不是固定动画）
+
+- `pc-agent.py` 新增 `AudioSpectrumCapture`：使用 `soundcard`（WASAPI 系统音频回环）+ `numpy` 捕获默认扬声器正在输出的声音（不占麦克风、不写文件），1024 点 Hann FFT @ 48kHz → **16 段对数频段**（45Hz–14kHz，每段取峰值并按 −55…−5 dBFS 映射到 0..255）；逐块快起慢落平滑（攻击 0.60 / 释放 0.10），并计算整体 RMS 电平与低频能量突增 **beat** 脉冲。
+- 新依赖为可选：`pip install soundcard numpy`；未安装 / 无默认扬声器 / 捕获失败时 `audioActive=false` 且发送全 0 频谱，设备端频谱保持低位静止，**不再使用固定正弦假律动**。
+- **MusicPacket v2（UDP 20780，330 字节）**：原 308 字节基础信息后追加 `spectrum[16]`、`level`、`beat`、`audioActive`、保留字节；发送频率 **2Hz → 15Hz**，暂停时仅发送 0 频谱。
+- 设备端：音乐页重绘 **40ms/帧（25fps）**；16 段频谱显示平滑（攻击 τ=45ms / 释放 τ=220ms）+ 峰值帽（130 单位/秒下落）+ 节拍平滑（τ=30/180ms）驱动光晕、播放头与封面描边。
+
+### 3 种播放器样式升级
+
+- **流光唱片（0）**：旋转黑胶唱片（转速随电平变化）+ 外圈 **16 段环形频谱**（每段径向柱 + 峰值点）+ 节拍光晕（半径与亮度随 beat 脉冲）；右侧歌名 / 歌手 / NOW PLAYING 状态；歌词卡片 + 进度条播放头光点 + 时间。
+- **沉浸歌词（1）**：顶部小节拍圆点 + 歌名-歌手行；中央大歌词卡片（左右霓虹竖条随节拍呼吸）；下方 **16 段全宽频谱柱**（青→紫→粉渐变、圆角、峰值帽、底线随节拍发光）；底部进度条与时间。
+- **霓虹电台（2）**：顶部霓虹卡片：动态渐变封面方块（节拍脉冲描边）+ 歌名 / 歌手 / ON AIR 状态；歌词卡片；**镜像频谱**（中心线上下对称 + 峰值点）；进度条与时间。
+
+### 歌词平滑滚动
+
+- 新增 `MusicLyricState`：记录 prev/cur/next 与旧三行；顺播前进一行时旧三行整体上滑并变暗、新三行从下方滑入，颜色（旧当前行 黄→暗、旧下一行 暗→黄、新下一行 淡入）连续插值，**460ms smoothstep**；回退一行反向滚动。
+- 切歌或歌词大跳（无法一行对齐）时：旧三行淡出上移 3px，新三行淡入落位；使用 `setClipRect` 裁剪歌词带，不再出现硬切 / 闪烁。
+- 等待音乐时重置歌词与频谱状态。
+
+### 协议 / 工具 / 烧录
+
+- `MUSIC?` 追加 `level`、`beat`、`audioActive`、`spectrum[16]`；`INFO?` caps 追加 `music-spectrum`；`protocol` 9。
+- **新增 `BOOTLOADER` 串口命令**：设备回 `OK` 后调用 `usb_persist_restart(RESTART_BOOTLOADER)` 重启进 ROM 下载模式（原生 USB 重新枚举为下载串口），用于后续免按 BOOT 键自动烧录；`HELP?` 同步列出。
+- 配置工具 v5.6.0：演示模式 `5.6.0-demo` / protocol 9；新增 `music-spectrum` 能力位；`MUSIC?` 返回 16 段频谱字段；其他页面 / 6 个动态屏保 / 时钟工具 / GIF 最多 10 帧保持不变。
+- pc-agent v5.6.0：音乐桥新增音频频谱；启动日志显示「音乐律动：系统音频回环频谱已启动（16 段，soundcard WASAPI loopback）」；其余游戏遥测 / 自动同步 DiRT IP / 酷狗只读内存时间轴保持不变。
+
+### 验证与已知限制
+
+- 固件编译：1,425,127 字节（45%）Flash + 95,292 字节（29%）全局变量。
+- pc-agent 单元测试：`test_music_bridge.py`（330 字节打包 / 频谱字段 / 15Hz 真实 UDP 发送 / 音频回环快照）、`test_game_bridge.py`、`test_pc_agent.py` 全部通过；配置工具 CDP 演示测试（5.6.0-demo / protocol 9 / music-spectrum / 16 段频谱）通过。
+- 真机 v5.6.0 烧录与自检：通过原生 USB 1200bps touch 进入下载端口 COM6 烧录成功（`Hash of data verified`）；重启回 COM8，`INFO?` 返回 5.6.0 / protocol 9 / pages 8 / caps 含 `music-spectrum`；`hw_test_v56.py` 全部通过（8 页、6 屏保、4 表盘、秒表 / 倒计时全屏界面、3 种音乐样式、330 字节 v2 音乐包频谱 `level=180 / beat=128 / audioActive=true / spectrum[16]` 逐项回读、旧版 308 字节 v1 包兼容、3.5s 超时清除、`LOCK` DTR 自动解锁）。
+- **真实播放联调**：酷狗播放歌曲时 pc-agent 日志出现「酷狗时间轴：已通过只读内存读取播放进度 / 总时长」「音乐模式已连接：…」「音乐律动：系统音频回环频谱已启动（16 段，soundcard WASAPI loopback）」；`MUSIC?` 实时回读进度 44→45→47s / 总时长 164s、`audioActive:true`、16 段频谱与电平逐帧变化（非固定动画）。
+- **`BOOTLOADER` 命令实测**：通过 COM8 发送 `BOOTLOADER` 后设备重启，原生 USB 变为下载串口（COM6 / USB JTAG/serial debug unit）；用 `esptool --before no-reset --after hard-reset chip-id` 可退回应用端口 COM8。实测 pyserial 以 1200bps 打开 COM8（Arduino 1200bps touch）同样可让设备直接进入下载模式，后续升级无需按 BOOT 键。
+- 音乐页视觉平滑度（歌词滚动 / 频谱律动 / 节拍光晕）与实体长按 / 单击手势需实际观看确认。
+- 频谱来自系统默认扬声器回环（WASAPI loopback）：蓝牙 / HDMI 输出设备切换后会自动跟随默认扬声器（线程按默认设备每次重连）；若声音走独占 WASAPI 模式或捕获失败则回退为静态频谱。未安装 soundcard/numpy 时仅频谱静止，不影响歌曲 / 歌词 / 进度。
+

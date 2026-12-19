@@ -82,6 +82,13 @@
  *     （倒计时：漏斗 + 外围进度圆环，单击暂停/继续、长按退回时钟表盘；秒表：刻度环 + 大数字）
  *   - 音乐中心：修复歌词进度（pc-agent 读取酷狗内存时间轴）；新增 3 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台，长按切换，NVS musicStyle）
  *   - 串口协议升级到 protocol 8：DISP? 新增 musicStyle / clockTool 字段，新增 MUSIC style=... 与 MUSIC?，INFO? 新增 musicStyles
+ *
+ * v5.6.0 变更要点：
+ *   - 音乐中心全面重做：3 种播放器样式升级（流光唱片：旋转黑胶 + 环形真实频谱；沉浸歌词：大歌词滚动 + 16 段频谱；
+ *     霓虹电台：霓虹卡片 + 封面 + 镜像频谱）；歌词平滑上/下滚动与淡入淡出（非瞬切）
+ *   - 真实音频律动：pc-agent 通过 WASAPI 系统音频回环（soundcard + numpy）采集系统声音，计算 16 段频谱 / 电平 / 节拍，
+ *     以 15Hz 随 UDP 20780 新 MusicPacket（version 2，330 字节）发送；设备端 25fps 快起慢落平滑 + 峰值帽 + 节拍光晕
+ *   - 串口协议升级到 protocol 9：MUSIC? 追加 level / beat / audioActive / spectrum[16]，INFO? caps 追加 music-spectrum
  */
 
 #include <Preferences.h>
@@ -90,6 +97,7 @@
 #include <HTTPClient.h>
 #include <time.h>
 #include "USB.h"
+#include "esp32-hal-tinyusb.h"
 #include "USBHIDKeyboard.h"
 #include "USBHIDConsumerControl.h"
 #include "USBHIDGamepad.h"
@@ -99,9 +107,9 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.5.0"
+#define FW_VERSION "5.6.0"
 #define FW_BUILD   "2026-12-19"
-#define FW_PROTOCOL 8
+#define FW_PROTOCOL 9
 
 // ================= 引脚定义 =================
 const int MODE_MACRO_PIN   = 8;
@@ -641,7 +649,8 @@ static uint16_t animPresetAccent(int p);
 const uint16_t MUSIC_UDP_PORT = 20780;
 const uint8_t  MUSIC_MAGIC0 = 0x4D;   // 'M'
 const uint8_t  MUSIC_MAGIC1 = 0x55;   // 'U'
-const uint8_t  MUSIC_PACKET_VERSION = 1;
+const uint8_t  MUSIC_PACKET_VERSION = 2;   // v5.6：追加 16 段音频频谱 / 电平 / 节拍 / 音频标志
+const uint8_t  MUSIC_BAND_COUNT = 16;
 const uint32_t MUSIC_TIMEOUT_MS = 3500;
 const uint32_t MUSIC_BRIDGE_TIMEOUT_MS = 3500;
 struct __attribute__((packed)) MusicPacket {
@@ -656,6 +665,13 @@ struct __attribute__((packed)) MusicPacket {
   char lyricPrev[72];
   char lyricCur[72];
   char lyricNext[72];
+  // v5.6 追加（version 2；旧版 version 1 包读取时这些字段为 0）
+  uint8_t spectrum[MUSIC_BAND_COUNT];   // 16 段对数频谱 0..255（45Hz..14kHz）
+  uint8_t level;          // 整体电平 0..255
+  uint8_t beat;           // 低频节拍脉冲 0..255
+  uint8_t audioActive;    // 1 = pc-agent 已启用 WASAPI 系统音频回环捕获
+  uint8_t audioReserved;
+  uint8_t reserved2[2];
 };
 WiFiUDP musicUdp;
 bool musicUdpRunning = false;
@@ -665,6 +681,13 @@ uint32_t musicLastPacketAt = 0;
 uint32_t musicBridgeAt = 0;
 uint16_t musicProgressSecAt = 0;
 bool musicBridgeWarned = false;
+bool musicAudioActive = false;
+// v5.6：设备端 25fps 频谱平滑（快起慢落）与峰值帽
+float musicSpecSmooth[MUSIC_BAND_COUNT] = {};
+float musicSpecPeak[MUSIC_BAND_COUNT] = {};
+float musicLevelSmooth = 0.0f;
+float musicBeatSmooth = 0.0f;
+uint32_t musicVisualLastAt = 0;
 // v5.5：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台）
 const uint8_t MUSIC_STYLE_COUNT = 3;
 uint8_t musicStyle = 0;   // NVS musicStyle
@@ -1941,7 +1964,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -2325,7 +2348,7 @@ void handleCommand(const String& raw) {
   if (line == "WEA?") { cmdWeatherQuery(); return; }
   if (line == "WIFI?") { cmdWifiQuery(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIM preset=0..5|next|prev | CLOCK style=0..3|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..2|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIM preset=0..5|next|prev | CLOCK style=0..3|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..2|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -2365,6 +2388,18 @@ void handleCommand(const String& raw) {
   if (line.startsWith("ANIM ")) { cmdAnim(line.substring(5)); return; }
   if (line == "ANIMSTREAM") { cmdAnimStream(); return; }
   if (line == "ANIMCLEAR") { cmdAnimClear(); return; }
+  if (line == "BOOTLOADER") {
+    // v5.6：无需按 BOOT 键，直接从串口命令重启进 ROM 下载模式（原生 USB 会重新枚举为下载串口）
+    txOk();
+    serialDrain(200);
+    delay(60);
+#if defined(ARDUINO_USB_MODE) && (ARDUINO_USB_MODE == 0)
+    usb_persist_restart(RESTART_BOOTLOADER);
+#else
+    ESP.restart();
+#endif
+    return;
+  }
 
   // ---------- v5.0 WiFi / 在线天气 ----------
   if (line == "WIFI scan") { cmdWifiScan(); return; }
@@ -4723,7 +4758,7 @@ static void drawGameDirtPage(uint32_t now) {
   }
 }
 
-// ================= v5.4/v5.5 音乐中心（UDP 20780，SMTC 歌曲 / 歌词 / 进度；3 种播放器样式） =================
+// ================= v5.4–v5.6 音乐中心（UDP 20780，SMTC 歌曲 / 歌词 / 进度 / 16 段真实频谱；3 种播放器样式） =================
 static void drawMusicNote(int x, int y, uint16_t col, uint16_t bg) {
   ui->fillCircle(x + 2, y + 9, 2, col);
   ui->fillCircle(x + 9, y + 7, 2, col);
@@ -4731,6 +4766,203 @@ static void drawMusicNote(int x, int y, uint16_t col, uint16_t bg) {
   ui->fillRect(x + 10, y - 2, 1, 9, col);
   ui->fillRect(x + 3, y, 8, 2, col);
   (void)bg;
+}
+
+// ---------- v5.6 频谱平滑 / 峰值帽 / 节拍光晕 ----------
+static inline int musicSpecHeight(int i, int maxH) {
+  if (i < 0 || i >= (int)MUSIC_BAND_COUNT) return 0;
+  int h = (int)((musicSpecSmooth[i] * (float)maxH) / 255.0f + 0.5f);
+  if (h < 0) h = 0;
+  if (h > maxH) h = maxH;
+  return h;
+}
+static inline int musicPeakHeight(int i, int maxH) {
+  if (i < 0 || i >= (int)MUSIC_BAND_COUNT) return 0;
+  int h = (int)((musicSpecPeak[i] * (float)maxH) / 255.0f + 0.5f);
+  if (h < 0) h = 0;
+  if (h > maxH) h = maxH;
+  return h;
+}
+
+static void musicAnimateVisuals(uint32_t now) {
+  uint32_t dms = musicVisualLastAt ? (uint32_t)(now - musicVisualLastAt) : 16U;
+  musicVisualLastAt = now;
+  if (dms > 100U) dms = 100U;
+  const float dt = (float)dms * 0.001f;
+  const bool fresh = musicHasTelemetry && (uint32_t)(now - musicLastPacketAt) <= MUSIC_TIMEOUT_MS;
+  const bool playing = fresh && (musicTelemetry.flags & 0x02);
+  for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+    const float target = playing ? (float)musicTelemetry.spectrum[i] : 0.0f;
+    float cur = musicSpecSmooth[i];
+    const float tau = (target > cur) ? 0.045f : 0.22f;      // 快起慢落
+    cur += (target - cur) * (1.0f - expf(-dt / tau));
+    if (cur < 0.2f) cur = 0.0f;
+    musicSpecSmooth[i] = cur;
+    if (cur >= musicSpecPeak[i]) {
+      musicSpecPeak[i] = cur;
+    } else {
+      musicSpecPeak[i] -= 130.0f * dt;                       // 峰值帽缓慢下落
+      if (musicSpecPeak[i] < cur) musicSpecPeak[i] = cur;
+      if (musicSpecPeak[i] < 0.0f) musicSpecPeak[i] = 0.0f;
+    }
+  }
+  const float lvlT = playing ? (float)musicTelemetry.level : 0.0f;
+  musicLevelSmooth += (lvlT - musicLevelSmooth) *
+                      (1.0f - expf(-dt / (lvlT > musicLevelSmooth ? 0.05f : 0.25f)));
+  const float beatT = playing ? (float)musicTelemetry.beat : 0.0f;
+  musicBeatSmooth += (beatT - musicBeatSmooth) *
+                     (1.0f - expf(-dt / (beatT > musicBeatSmooth ? 0.03f : 0.18f)));
+}
+
+static void musicResetVisuals() {
+  for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+    musicSpecSmooth[i] = 0.0f;
+    musicSpecPeak[i] = 0.0f;
+  }
+  musicLevelSmooth = 0.0f;
+  musicBeatSmooth = 0.0f;
+  musicVisualLastAt = 0;
+}
+
+// ---------- v5.6 歌词平滑滚动（上 / 下滚动 + 大跳淡入淡出） ----------
+struct MusicLyricState {
+  bool valid;
+  char prev[72], cur[72], next[72];
+  char oldPrev[72], oldCur[72], oldNext[72];
+  uint32_t changeAt;
+  uint8_t transition;    // 0 无，1 前进一行（上滑），2 后退一行（下滑），3 淡入淡出
+};
+static MusicLyricState musicLyr = {};
+static const uint32_t LYRIC_ANIM_MS = 460;
+
+static bool musicStrEq(const char* a, const char* b) { return strcmp(a ? a : "", b ? b : "") == 0; }
+static void musicLyricsCopy(char* dst, size_t n, const char* src) { strlcpy(dst, src ? src : "", n); }
+
+static void musicLyricsReset() {
+  musicLyr.valid = false;
+  musicLyr.transition = 0;
+}
+
+static void musicLyricsUpdate(uint32_t now, const char* p, const char* c, const char* n) {
+  if (!musicLyr.valid) {
+    musicLyricsCopy(musicLyr.prev, sizeof(musicLyr.prev), p);
+    musicLyricsCopy(musicLyr.cur, sizeof(musicLyr.cur), c);
+    musicLyricsCopy(musicLyr.next, sizeof(musicLyr.next), n);
+    musicLyr.valid = true;
+    musicLyr.transition = 0;
+    musicLyr.changeAt = now;
+    return;
+  }
+  if (musicStrEq(p, musicLyr.prev) && musicStrEq(c, musicLyr.cur) && musicStrEq(n, musicLyr.next)) {
+    if (musicLyr.transition && (uint32_t)(now - musicLyr.changeAt) >= LYRIC_ANIM_MS) musicLyr.transition = 0;
+    return;
+  }
+  if (musicStrEq(c, musicLyr.cur)) {
+    // 当前行未变，只刷新上下行（例如前奏进入第一句）
+    musicLyricsCopy(musicLyr.prev, sizeof(musicLyr.prev), p);
+    musicLyricsCopy(musicLyr.next, sizeof(musicLyr.next), n);
+    return;
+  }
+  uint8_t tr = 3;
+  if (musicStrEq(p, musicLyr.cur) && musicStrEq(c, musicLyr.next)) tr = 1;        // 顺播：前进一行
+  else if (musicStrEq(c, musicLyr.prev) && musicStrEq(n, musicLyr.cur)) tr = 2;   // 回退一行
+  musicLyricsCopy(musicLyr.oldPrev, sizeof(musicLyr.oldPrev), musicLyr.prev);
+  musicLyricsCopy(musicLyr.oldCur, sizeof(musicLyr.oldCur), musicLyr.cur);
+  musicLyricsCopy(musicLyr.oldNext, sizeof(musicLyr.oldNext), musicLyr.next);
+  musicLyricsCopy(musicLyr.prev, sizeof(musicLyr.prev), p);
+  musicLyricsCopy(musicLyr.cur, sizeof(musicLyr.cur), c);
+  musicLyricsCopy(musicLyr.next, sizeof(musicLyr.next), n);
+  musicLyr.transition = tr;
+  musicLyr.changeAt = now;
+}
+
+static void musicDrawLyricLine(const char* text, bool isCur, int y, uint16_t fg, uint16_t bg) {
+  const char* s = text ? text : "";
+  if (isCur && !s[0]) s = "♪ 纯音乐 / 暂无歌词";
+  if (!s[0]) return;
+  char buf[84];
+  fitUtf8(buf, sizeof(buf), s, 24, false);
+  drawCn(80, y, buf, fg, bg, lgfx::textdatum_t::top_center);
+}
+
+static void musicDrawLyricTriplet(const char* p, const char* c, const char* n, int y0, int lineH, int dy,
+                                  uint16_t cp, uint16_t cc, uint16_t cn, uint16_t bg) {
+  musicDrawLyricLine(p, false, y0 + dy, cp, bg);
+  musicDrawLyricLine(c, true, y0 + lineH + dy, cc, bg);
+  musicDrawLyricLine(n, false, y0 + 2 * lineH + dy, cn, bg);
+}
+
+// 在 [bandX, bandY, bandW, bandH] 裁剪区域内平滑绘制三行歌词（lineH=12 / 14）
+static void musicDrawLyrics(uint32_t now, int bandX, int bandY, int bandW, int bandH, int y0, int lineH, uint16_t bandBg) {
+  if (!musicLyr.valid) return;
+  float e = 1.0f;
+  const uint8_t tr = musicLyr.transition;
+  if (tr) {
+    const uint32_t dt = (uint32_t)(now - musicLyr.changeAt);
+    if (dt >= LYRIC_ANIM_MS) {
+      musicLyr.transition = 0;
+    } else {
+      const float u = (float)dt / (float)LYRIC_ANIM_MS;
+      e = u * u * (3.0f - 2.0f * u);
+    }
+  }
+  const uint8_t mode = musicLyr.transition ? tr : 0;
+  ui->fillRect(bandX, bandY, bandW, bandH, bandBg);
+  ui->setClipRect(bandX, bandY, bandW, bandH);
+  if (mode == 1) {
+    // 前进一行：旧三行整体上滑并变暗，新三行从下方滑入
+    const int oldDy = -(int)(e * (float)lineH + 0.5f);
+    const int newDy = (int)((1.0f - e) * (float)lineH + 0.5f);
+    const uint8_t f = (uint8_t)(e * 255.0f + 0.5f);
+    musicDrawLyricTriplet(musicLyr.oldPrev, musicLyr.oldCur, musicLyr.oldNext, y0, lineH, oldDy,
+                          blend565(C_HINT, bandBg, f), blend565(C_YELLOW, C_HINT, f), blend565(C_DIM, C_YELLOW, f), bandBg);
+    musicDrawLyricTriplet(musicLyr.prev, musicLyr.cur, musicLyr.next, y0, lineH, newDy,
+                          blend565(C_YELLOW, C_HINT, f), blend565(C_DIM, C_YELLOW, f), blend565(bandBg, C_DIM, f), bandBg);
+  } else if (mode == 2) {
+    // 后退一行：旧三行整体下滑并变暗，新三行从上方滑入
+    const int oldDy = (int)(e * (float)lineH + 0.5f);
+    const int newDy = -(int)((1.0f - e) * (float)lineH + 0.5f);
+    const uint8_t f = (uint8_t)(e * 255.0f + 0.5f);
+    musicDrawLyricTriplet(musicLyr.oldPrev, musicLyr.oldCur, musicLyr.oldNext, y0, lineH, oldDy,
+                          blend565(C_HINT, C_YELLOW, f), blend565(C_YELLOW, C_DIM, f), blend565(C_DIM, bandBg, f), bandBg);
+    musicDrawLyricTriplet(musicLyr.prev, musicLyr.cur, musicLyr.next, y0, lineH, newDy,
+                          blend565(bandBg, C_HINT, f), blend565(C_HINT, C_YELLOW, f), blend565(C_YELLOW, C_DIM, f), bandBg);
+  } else if (mode == 3) {
+    // 切歌或大跳：旧三行淡出上移，新三行淡入落位
+    if (e < 0.5f) {
+      const uint8_t f = (uint8_t)(e * 2.0f * 255.0f + 0.5f);
+      const int dy = -(int)(3.0f * e + 0.5f);
+      musicDrawLyricTriplet(musicLyr.oldPrev, musicLyr.oldCur, musicLyr.oldNext, y0, lineH, dy,
+                            blend565(C_HINT, bandBg, f), blend565(C_YELLOW, bandBg, f), blend565(C_DIM, bandBg, f), bandBg);
+    } else {
+      const uint8_t f = (uint8_t)((e - 0.5f) * 2.0f * 255.0f + 0.5f);
+      const int dy = (int)(3.0f * (1.0f - e) + 0.5f);
+      musicDrawLyricTriplet(musicLyr.prev, musicLyr.cur, musicLyr.next, y0, lineH, dy,
+                            blend565(bandBg, C_HINT, f), blend565(bandBg, C_YELLOW, f), blend565(bandBg, C_DIM, f), bandBg);
+    }
+  } else {
+    musicDrawLyricTriplet(musicLyr.prev, musicLyr.cur, musicLyr.next, y0, lineH, 0,
+                          C_HINT, C_YELLOW, C_DIM, bandBg);
+  }
+  ui->clearClipRect();
+}
+
+// 底部时间 / 暂停提示（Font0）
+static void musicDrawTimes(uint32_t now, int y, bool playing, const char* t1, const char* t2) {
+  (void)now;
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(playing ? rgb565(255, 130, 190) : C_DIM, backdropColorAt(y + 4));
+  ui->drawString(t1, 6, y);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(C_DIM, backdropColorAt(y + 4));
+  ui->drawString(t2, 154, y);
+  if (!playing) {
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(C_YELLOW, backdropColorAt(y + 4));
+    ui->drawString("PAUSED", 80, y);
+  }
 }
 
 static void drawMusicPage(uint32_t now) {
@@ -4741,6 +4973,8 @@ static void drawMusicPage(uint32_t now) {
   const bool wifiOk = (wifiState == WS_CONNECTED);
   const bool fresh = musicHasTelemetry && (uint32_t)(now - musicLastPacketAt) <= MUSIC_TIMEOUT_MS;
   if (!fresh) {
+    musicLyricsReset();
+    musicResetVisuals();
     const bool bridgeOk = musicBridgeAt && (uint32_t)(now - musicBridgeAt) <= MUSIC_BRIDGE_TIMEOUT_MS;
     // 等待界面：中心双音符 + 呼吸圆环 + 状态胶囊
     const int cx = 80, cy = 50;
@@ -4763,7 +4997,9 @@ static void drawMusicPage(uint32_t now) {
     return;
   }
 
-  // 共用进度 / 时间计算
+  musicAnimateVisuals(now);
+  musicLyricsUpdate(now, musicTelemetry.lyricPrev, musicTelemetry.lyricCur, musicTelemetry.lyricNext);
+
   const bool playing = (musicTelemetry.flags & 0x02) != 0;
   uint32_t dur = (uint32_t)musicTelemetry.durationSec;
   uint32_t elapsed = (uint32_t)musicTelemetry.progressSec;
@@ -4774,147 +5010,161 @@ static void drawMusicPage(uint32_t now) {
   snprintf(t1, sizeof(t1), "%02lu:%02lu", (unsigned long)(elapsed / 60UL), (unsigned long)(elapsed % 60UL));
   if (dur > 0) snprintf(t2, sizeof(t2), "%02lu:%02lu", (unsigned long)(dur / 60UL), (unsigned long)(dur % 60UL));
   else strlcpy(t2, "--:--", sizeof(t2));
-  char tb[96];
+  char tb[112];
+  const float beat = musicBeatSmooth / 255.0f;
+  const float level = musicLevelSmooth / 255.0f;
 
   if (musicStyle == 1) {
-    // ===== 样式 1：沉浸歌词（居中大歌词卡片 + 歌名歌手行 + 底部进度） =====
-    fitUtf8(tb, sizeof(tb), musicTelemetry.lyricPrev, 24, false);
-    if (tb[0]) drawCn(80, 28, tb, C_HINT, backdropColorAt(34), lgfx::textdatum_t::top_center);
-    drawCard(4, 43, 152, 30, rgb565(25, 22, 48), blend565(pink, C_LINE, 140), 8);
-    ui->fillRoundRect(5, 46, 2, 24, 1, pink);
-    ui->fillRoundRect(153, 46, 2, 24, 1, C_CYAN);
-    fitUtf8(tb, sizeof(tb), musicTelemetry.lyricCur, 24, false);
-    if (tb[0]) drawCn(80, 52, tb, C_YELLOW, rgb565(25, 22, 48), lgfx::textdatum_t::top_center);
-    else drawCn(80, 52, "♪ 纯音乐 / 暂无歌词", C_HINT, rgb565(25, 22, 48), lgfx::textdatum_t::top_center);
-    fitUtf8(tb, sizeof(tb), musicTelemetry.lyricNext, 24, false);
-    if (tb[0]) drawCn(80, 77, tb, C_DIM, backdropColorAt(83), lgfx::textdatum_t::top_center);
-    char line[112];
+    // ===== 样式 1：沉浸歌词（顶部歌名 + 大歌词平滑滚动卡片 + 16 段真实频谱 + 进度） =====
+    char line[112], fitted[84];
     snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
-    fitUtf8(tb, sizeof(tb), line, 22, true);
-    ui->fillCircle(12, 97, 2, playing ? pink : C_DIM);
-    drawCn(19, 91, tb, playing ? C_TEXT : C_DIM, backdropColorAt(97));
-    drawBar(6, 108, 148, 5, pct, playing ? pink : C_DIM, C_PANEL2);
-    ui->drawRoundRect(6, 108, 148, 5, 2, C_LINE);
-    ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextSize(1.0f);
-    ui->setTextDatum(lgfx::textdatum_t::top_left);
-    ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(119));
-    ui->drawString(t1, 6, 116);
-    ui->setTextDatum(lgfx::textdatum_t::top_right);
-    ui->setTextColor(C_DIM, backdropColorAt(119));
-    ui->drawString(t2, 154, 116);
-    if (!playing) {
-      ui->setTextDatum(lgfx::textdatum_t::top_center);
-      ui->setTextColor(C_YELLOW, backdropColorAt(119));
-      ui->drawString("PAUSED", 80, 116);
+    fitUtf8(fitted, sizeof(fitted), line, 22, true);
+    const uint16_t topBg = backdropColorAt(27);
+    ui->fillCircle(11, 27, 2 + (int)(beat * 1.6f), playing ? pink : C_DIM);
+    drawCn(18, 21, fitted, playing ? C_TEXT : C_DIM, topBg);
+
+    // 歌词卡片（x 4..156, y 35..90）
+    drawCard(4, 35, 152, 55, rgb565(17, 20, 42), blend565(pink, C_LINE, (uint8_t)(140 + beat * 90)), 8);
+    ui->fillRoundRect(5, 41, 2, 43, 1, blend565(pink, C_LINE, (uint8_t)(110 + beat * 130)));
+    ui->fillRoundRect(153, 41, 2, 43, 1, blend565(C_CYAN, C_LINE, 160));
+    musicDrawLyrics(now, 7, 38, 146, 47, 42, 14, rgb565(17, 20, 42));
+
+    // 16 段频谱（y 91..109，底部基线 108）
+    const int baseY = 108;
+    const uint8_t glow = (uint8_t)(40 + beat * 140);
+    ui->fillRoundRect(9, 109, 142, 1, 0, blend565(backdropColorAt(109), pink, glow));
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = 9 + i * 9;
+      const int h = musicSpecHeight(i, 16);
+      const int ph = musicPeakHeight(i, 16);
+      const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
+                                   : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
+      ui->fillRect(x, 108, 6, 1, rgb565(26, 36, 64));   // 底线
+      if (h > 0) {
+        const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
+        ui->fillRoundRect(x, baseY - h, 6, h, h >= 4 ? 2 : 1, bright);
+        ui->fillRect(x + 1, baseY - h + 1, 2, h > 3 ? h / 2 : 1, blend565(bright, C_TEXT, 130));
+      }
+      if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, 6, 1, blend565(col, C_TEXT, 190));
     }
+
+    drawBar(6, 112, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 119, playing, t1, t2);
     return;
   }
 
   if (musicStyle == 2) {
-    // ===== 样式 2：霓虹电台（均衡器 + 歌名卡片 + 三行歌词 + 进度） =====
-    drawCard(4, 20, 152, 39, C_CARD, blend565(pink, C_LINE, 150), 7);
-    const float t = (float)now * 0.001f;
-    for (int i = 0; i < 8; i++) {
-      float v;
-      if (playing) {
-        v = 0.28f + 0.58f * fabsf(sinf(t * (3.6f + (float)i * 0.27f) + (float)i * 0.9f));
-        v += 0.14f * fabsf(sinf(t * 9.0f + (float)i * 1.7f));
-        if (v > 1.0f) v = 1.0f;
-      } else {
-        v = 0.16f;
-      }
-      const int h = 3 + (int)(v * 24.0f);
-      const int bx = 10 + i * 4;
-      const uint16_t col = blend565(C_CYAN, pink, (uint8_t)(i * 255 / 7));
-      ui->fillRoundRect(bx, 52 - h, 3, h, 1, col);
-      ui->fillRect(bx, 53, 3, 1, blend565(col, C_CARD, 150));
-    }
-    ui->fillRect(47, 25, 1, 29, C_LINE);
+    // ===== 样式 2：霓虹电台（封面 + ON AIR 卡片 + 平滑歌词 + 镜像频谱 + 进度） =====
+    drawCard(4, 20, 152, 39, C_CARD, blend565(C_LINE, pink, (uint8_t)(120 + beat * 130)), 7);
+    // 封面：动态渐变方块 + 音符 + 节拍脉冲描边
+    const uint16_t artA = blend565(C_CYAN, C_PURPLE, (uint8_t)((sinf((float)now * 0.0012f) * 0.5f + 0.5f) * 160.0f));
+    const uint16_t artB = blend565(artA, pink, (uint8_t)(level * 140.0f));
+    ui->fillRoundRect(10, 26, 26, 26, 6, artB);
+    ui->fillRoundRect(12, 28, 22, 22, 5, blend565(artB, C_CARD, 70));
+    drawMusicNote(15, 30, C_TEXT, artB);
+    if (beat > 0.08f) ui->drawRoundRect(9, 25, 28, 28, 7, blend565(artB, C_TEXT, (uint8_t)(beat * 170.0f)));
+    // 标题 / 歌手 / 状态
     fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
-    drawCn(53, 24, tb, C_TEXT, C_CARD);
+    drawCn(43, 23, tb, C_TEXT, C_CARD);
     fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
-    drawCn(53, 37, tb, C_DIM, C_CARD);
-    ui->fillCircle(56, 51, 2, playing ? C_GREEN : C_YELLOW);
+    drawCn(43, 36, tb, C_DIM, C_CARD);
+    ui->fillCircle(45, 51, 2, playing ? C_GREEN : C_YELLOW);
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(playing ? C_GREEN : C_YELLOW, C_CARD);
-    ui->drawString(playing ? "ON AIR" : "PAUSED", 62, 51);
-    fitUtf8(tb, sizeof(tb), musicTelemetry.lyricPrev, 24, false);
-    if (tb[0]) drawCn(80, 62, tb, C_HINT, backdropColorAt(68), lgfx::textdatum_t::top_center);
-    fitUtf8(tb, sizeof(tb), musicTelemetry.lyricCur, 24, false);
-    if (tb[0]) drawCn(80, 74, tb, C_YELLOW, backdropColorAt(80), lgfx::textdatum_t::top_center);
-    else drawCn(80, 74, "♪ 纯音乐 / 暂无歌词", C_HINT, backdropColorAt(80), lgfx::textdatum_t::top_center);
-    fitUtf8(tb, sizeof(tb), musicTelemetry.lyricNext, 24, false);
-    if (tb[0]) drawCn(80, 86, tb, C_DIM, backdropColorAt(92), lgfx::textdatum_t::top_center);
-    drawBar(6, 102, 148, 6, pct, playing ? pink : C_DIM, C_PANEL2);
-    ui->drawRoundRect(6, 102, 148, 6, 3, C_LINE);
-    ui->setFont(&lgfx::fonts::Font0);
-    ui->setTextSize(1.0f);
-    ui->setTextDatum(lgfx::textdatum_t::top_left);
-    ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(115));
-    ui->drawString(t1, 6, 112);
-    ui->setTextDatum(lgfx::textdatum_t::top_right);
-    ui->setTextColor(C_DIM, backdropColorAt(115));
-    ui->drawString(t2, 154, 112);
-    if (!playing) {
-      ui->setTextDatum(lgfx::textdatum_t::top_center);
-      ui->setTextColor(C_YELLOW, backdropColorAt(115));
-      ui->drawString("PAUSED", 80, 112);
+    ui->drawString(playing ? "ON AIR" : "PAUSED", 51, 51);
+
+    // 歌词卡片
+    drawCard(4, 59, 152, 40, rgb565(14, 18, 36), blend565(C_LINE, C_PURPLE, 140), 7);
+    musicDrawLyrics(now, 6, 61, 148, 36, 61, 12, rgb565(14, 18, 36));
+
+    // 镜像频谱（中心线 105，上下各最多 5px）
+    const int cyS = 105;
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = 10 + i * 9;
+      const int h = musicSpecHeight(i, 5);
+      const int ph = musicPeakHeight(i, 5);
+      const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
+                                   : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
+      const uint16_t col2 = blend565(col, C_TEXT, (uint8_t)(beat * 65.0f));
+      ui->fillRect(x, cyS, 5, 1, rgb565(26, 36, 64));
+      if (h > 0) {
+        ui->fillRoundRect(x, cyS - h, 5, h, 1, col2);
+        ui->fillRoundRect(x, cyS + 1, 5, h, 1, blend565(col, C_BG, 90));
+      }
+      if (ph > h + 1) {
+        ui->drawPixel(x + 2, cyS - ph - 1, blend565(col, C_TEXT, 190));
+        ui->drawPixel(x + 2, cyS + ph + 1, blend565(col, C_BG, 120));
+      }
     }
+
+    drawBar(6, 113, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 119, playing, t1, t2);
     return;
   }
 
-  // ===== 样式 0（默认）：流光唱片（左侧旋转黑胶 + 右侧歌名 / 状态 + 三行歌词 + 进度） =====
-  const int vx = 31, vy = 39, vr = 18;
-  ui->fillCircle(vx, vy, vr + 2, blend565(pink, backdropColorAt(vy), 95));
+  // ===== 样式 0（默认）：流光唱片（旋转黑胶 + 环形真实频谱 + 节拍光晕 + 平滑歌词 + 进度） =====
+  const int vx = 29, vy = 38, vr = 13;
+  // 环形频谱：16 段沿圆周分布（r 16..20）
+  const float ant = 6.2831853f / (float)MUSIC_BAND_COUNT;
+  for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+    const float ang = -1.5707963f + (float)i * ant;
+    const float ca = cosf(ang), sa = sinf(ang);
+    const int h = musicSpecHeight(i, 4);
+    const uint16_t col = blend565(C_CYAN, rgb565(255, 190, 84), (uint8_t)(i * 255 / 15));
+    const int x0 = vx + (int)(ca * 16.0f), yy0 = vy + (int)(sa * 16.0f);
+    if (h > 0) {
+      const int x1 = vx + (int)(ca * (float)(16 + h)), yy1 = vy + (int)(sa * (float)(16 + h));
+      ui->drawLine(x0, yy0, x1, yy1, blend565(col, C_TEXT, (uint8_t)(beat * 80.0f)));
+      ui->drawLine(x0 + 1, yy0, x1 + 1, yy1, blend565(col, backdropColorAt(vy), 90));
+    } else {
+      ui->drawPixel(x0, yy0, rgb565(40, 54, 92));
+    }
+    const int ph = musicPeakHeight(i, 4);
+    if (ph > h) ui->drawPixel(vx + (int)(ca * (float)(17 + ph)), vy + (int)(sa * (float)(17 + ph)), C_TEXT);
+  }
+  // 节拍光晕 + 黑胶唱片
+  const int glowR = vr + 3 + (int)(beat * 3.0f);
+  ui->fillCircle(vx, vy, glowR, blend565(backdropColorAt(vy), pink, (uint8_t)(45 + beat * 130.0f)));
   ui->fillCircle(vx, vy, vr, rgb565(9, 11, 20));
-  for (int r = vr - 2; r >= 8; r -= 3) {
-    ui->drawCircle(vx, vy, r, (r % 2 == 0) ? rgb565(34, 38, 56) : rgb565(20, 23, 36));
-  }
-  const float rot = playing ? ((float)now * 0.0035f) : 0.7f;
-  for (int k = 0; k < 12; k++) {
-    const float a = rot + (float)k * 0.09f;
+  for (int r = vr - 2; r >= 5; r -= 3) ui->drawCircle(vx, vy, r, (r % 2 == 0) ? rgb565(34, 38, 56) : rgb565(20, 23, 36));
+  const float rot = playing ? ((float)now * (0.0026f + 0.0032f * level)) : 0.7f;
+  for (int k = 0; k < 10; k++) {
+    const float a = rot + (float)k * 0.11f;
     ui->drawPixel(vx + (int)(cosf(a) * (float)(vr - 4)), vy + (int)(sinf(a) * (float)(vr - 4)),
-                  blend565(rgb565(9, 11, 20), C_TEXT, 130));
+                  blend565(rgb565(9, 11, 20), C_TEXT, 135));
   }
-  ui->fillCircle(vx, vy, 7, pink);
-  ui->fillCircle(vx, vy, 4, blend565(pink, C_TEXT, 120));
+  ui->fillCircle(vx, vy, 5, blend565(pink, C_TEXT, 30));
+  ui->fillCircle(vx, vy, 4, pink);
   ui->fillCircle(vx, vy, 1, C_CARD);
-  ui->drawPixel(vx + (int)(cosf(rot) * 5.0f), vy + (int)(sinf(rot) * 5.0f), C_TEXT);
+  ui->drawPixel(vx + (int)(cosf(rot) * 4.0f), vy + (int)(sinf(rot) * 4.0f), C_TEXT);
+
+  // 右侧歌名 / 歌手 / 状态
   fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
-  drawCn(55, 24, tb, C_TEXT, backdropColorAt(30));
+  drawCn(54, 23, tb, C_TEXT, backdropColorAt(29));
   fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
-  drawCn(55, 38, tb, C_DIM, backdropColorAt(44));
-  ui->fillCircle(57, 55, 2, playing ? C_GREEN : C_YELLOW);
+  drawCn(54, 36, tb, C_DIM, backdropColorAt(42));
+  ui->fillCircle(56, 52, 2, playing ? C_GREEN : C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(55));
-  ui->drawString(playing ? "NOW PLAYING" : "PAUSED", 63, 55);
-  fitUtf8(tb, sizeof(tb), musicTelemetry.lyricPrev, 24, false);
-  if (tb[0]) drawCn(80, 61, tb, C_HINT, backdropColorAt(67), lgfx::textdatum_t::top_center);
-  fitUtf8(tb, sizeof(tb), musicTelemetry.lyricCur, 24, false);
-  if (tb[0]) drawCn(80, 73, tb, C_YELLOW, backdropColorAt(79), lgfx::textdatum_t::top_center);
-  else drawCn(80, 73, "♪ 纯音乐 / 暂无歌词", C_HINT, backdropColorAt(79), lgfx::textdatum_t::top_center);
-  fitUtf8(tb, sizeof(tb), musicTelemetry.lyricNext, 24, false);
-  if (tb[0]) drawCn(80, 85, tb, C_DIM, backdropColorAt(91), lgfx::textdatum_t::top_center);
-  drawBar(6, 102, 148, 6, pct, playing ? pink : C_DIM, C_PANEL2);
-  ui->drawRoundRect(6, 102, 148, 6, 3, C_LINE);
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextSize(1.0f);
-  ui->setTextDatum(lgfx::textdatum_t::top_left);
-  ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(115));
-  ui->drawString(t1, 6, 112);
-  ui->setTextDatum(lgfx::textdatum_t::top_right);
-  ui->setTextColor(C_DIM, backdropColorAt(115));
-  ui->drawString(t2, 154, 112);
-  if (!playing) {
-    ui->setTextDatum(lgfx::textdatum_t::top_center);
-    ui->setTextColor(C_YELLOW, backdropColorAt(115));
-    ui->drawString("PAUSED", 80, 112);
+  ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(52));
+  ui->drawString(playing ? "NOW PLAYING" : "PAUSED", 62, 52);
+
+  // 歌词卡片（x 4..156, y 58..99）
+  drawCard(4, 58, 152, 42, rgb565(14, 18, 38), blend565(pink, C_LINE, 130), 6);
+  musicDrawLyrics(now, 6, 60, 148, 38, 61, 12, rgb565(14, 18, 38));
+
+  // 进度条 + 播放头光点 + 时间
+  drawBar(6, 103, 148, 6, pct, playing ? pink : C_DIM, C_PANEL2);
+  ui->drawRoundRect(6, 103, 148, 6, 3, C_LINE);
+  if (playing && pct > 0) {
+    int hx = 6 + (148 * pct) / 100;
+    if (hx > 152) hx = 152;
+    ui->fillCircle(hx, 106, 2 + (int)(beat * 1.5f), blend565(pink, C_TEXT, 170));
   }
+  musicDrawTimes(now, 111, playing, t1, t2);
 }
 
 // ================= v5.4 时钟页（4 样式 + 农历 / 节假日 + 秒表 / 倒计时） =================
@@ -6632,7 +6882,7 @@ void displayTick(uint32_t now) {
   else if (disp.page == DPAGE_WEATHER) interval = 1000;
   else if (disp.page == DPAGE_NET) interval = 500;
   else if (disp.page == DPAGE_GAME) interval = 33;  // v5.2：游戏仪表 / 等待动画约 30 fps
-  else if (disp.page == DPAGE_MUSIC) interval = 250;
+  else if (disp.page == DPAGE_MUSIC) interval = 40;   // v5.6：频谱 / 歌词 / 黑胶动画约 25fps
   else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 100;   // v5.5 秒表/倒计时全屏约 30fps
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
@@ -6842,20 +7092,24 @@ void musicTick(uint32_t now) {
   }
   musicUdpStart();
   if (!musicUdpRunning) return;
-  static_assert(sizeof(MusicPacket) == 308, "MusicPacket size");
+  static_assert(sizeof(MusicPacket) == 330, "MusicPacket size");
   static uint8_t mbuf[sizeof(MusicPacket)];
   for (int k = 0; k < 6; k++) {
     int sz = musicUdp.parsePacket();
     if (sz <= 0) break;
-    if (sz < (int)sizeof(MusicPacket) || sz > 512) {
+    if (sz < 12 || sz > 512) {
       while (musicUdp.available() > 0) musicUdp.read();
       continue;
     }
     int n = musicUdp.read(mbuf, sizeof(mbuf));
-    if (n < (int)sizeof(MusicPacket)) continue;
-    if (mbuf[0] != MUSIC_MAGIC0 || mbuf[1] != MUSIC_MAGIC1 || mbuf[2] != MUSIC_PACKET_VERSION) continue;
+    if (n < 12) continue;
+    if (mbuf[0] != MUSIC_MAGIC0 || mbuf[1] != MUSIC_MAGIC1) continue;
+    const uint8_t ver = mbuf[2];
+    if (ver != 1 && ver != MUSIC_PACKET_VERSION) continue;   // 兼容旧版 308 字节包
     MusicPacket pkt;
-    memcpy(&pkt, mbuf, sizeof(pkt));
+    memset(&pkt, 0, sizeof(pkt));
+    const size_t copyLen = ((size_t)n < sizeof(pkt)) ? (size_t)n : sizeof(pkt);
+    memcpy(&pkt, mbuf, copyLen);
     pkt.title[sizeof(pkt.title) - 1] = '\0';
     pkt.artist[sizeof(pkt.artist) - 1] = '\0';
     pkt.lyricPrev[sizeof(pkt.lyricPrev) - 1] = '\0';
@@ -6866,8 +7120,13 @@ void musicTick(uint32_t now) {
       musicTelemetry = pkt;
       musicLastPacketAt = now;
       musicHasTelemetry = true;
+      musicAudioActive = (ver == MUSIC_PACKET_VERSION) && (pkt.audioActive != 0);
     } else {
       musicHasTelemetry = false;
+      musicAudioActive = false;
+      memset(musicTelemetry.spectrum, 0, sizeof(musicTelemetry.spectrum));
+      musicTelemetry.level = 0;
+      musicTelemetry.beat = 0;
     }
   }
 }
@@ -7768,7 +8027,7 @@ void cmdMusicQuery() {
     prev[0] = cur[0] = nxt[0] = '\0';
   }
   String j;
-  j.reserve(520);
+  j.reserve(820);
   j = "{\"style\":"; j += String((int)musicStyle);
   j += ",\"styleName\":\""; j += musicStyleNameCn(musicStyle); j += "\"";
   j += ",\"active\":"; j += fresh ? "true" : "false";
@@ -7777,7 +8036,15 @@ void cmdMusicQuery() {
   j += ",\"artist\":\""; j += fresh ? jsonEscape(musicTelemetry.artist) : ""; j += "\"";
   j += ",\"progressSec\":"; j += String((int)musicTelemetry.progressSec);
   j += ",\"durationSec\":"; j += String((int)musicTelemetry.durationSec);
-  j += ",\"lyricPrev\":\""; j += jsonEscape(prev);
+  j += ",\"level\":"; j += String(fresh ? (int)musicTelemetry.level : 0);
+  j += ",\"beat\":"; j += String(fresh ? (int)musicTelemetry.beat : 0);
+  j += ",\"audioActive\":"; j += (fresh && musicAudioActive) ? "true" : "false";
+  j += ",\"spectrum\":[";
+  for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+    if (i) j += ",";
+    j += String(fresh ? (int)musicTelemetry.spectrum[i] : 0);
+  }
+  j += "],\"lyricPrev\":\""; j += jsonEscape(prev);
   j += "\",\"lyricCur\":\""; j += jsonEscape(cur);
   j += "\",\"lyricNext\":\""; j += jsonEscape(nxt); j += "\"}";
   txJson(j);
