@@ -105,6 +105,19 @@
  *   - 周期守护同时松开鼠标按键；PERF? 追加 hidGuards（守护执行次数，便于诊断）
  *   - LOCK 自动解锁仅在“长时间（≥4s）保持 DTR=1 的配置工具连接”断开时触发，
  *     pc-agent --yield-port 的短 DTR 脉冲不再误清锁定
+ *
+ * v5.7.0 变更要点：
+ *   - 动态屏保扩展到 15 个，全部按 millis() 实时计算并 30fps 逐帧重绘（不是固定视频 / 短循环）：
+ *     0 代码雨 01、1 C++ 编译 02（重做真实构建日志）、2 霓虹示波 03、3 黑洞视界 04、4 霓虹弹球 05、
+ *     5 智能之眼 06、6 JS 编译 07、7 PHP 编译 08、8 Java 编译 09、9 Python 编译 10、
+ *     10 极光流带 11、11 星际穿梭 12、12 赛博隧道 13、13 霓虹立方 14、14 心跳脉冲 15
+ *   - C++ 编译改为 38 步真实构建流程（配置 / 逐文件编译 / 警告 / 链接 / 产物 / 耗时），
+ *     每轮轮换目标与文件顺序；JS（Vite / tsc / esbuild）、PHP（Composer / Artisan）、
+ *     Java（Maven / Gradle）、Python（compileall / wheel）各自独立的真实日志流
+ *   - 模式名不再常驻设备概览页；切换模式时弹出约 1.6s 滑入卡片（普通页 / 动画页 / 菜单 / GIF 帧均生效），
+ *     到期自动重绘擦除；开机首次上电不弹窗
+ *   - 动态屏保选择器改为 2×3 分页（3 页），旋转到页边缘自动翻页
+ *   - 串口协议保持 protocol 10；INFO? animPresets[] 返回 15 项；ANIM preset=0..14|next|prev
  */
 
 #include <Preferences.h>
@@ -123,7 +136,7 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.6.2"
+#define FW_VERSION "5.7.0"
 #define FW_BUILD   "2026-12-20"
 #define FW_PROTOCOL 10
 
@@ -270,6 +283,9 @@ enum Mode {
 };
 
 Mode currentMode = MODE_NONE;
+// v5.7：模式切换弹窗（仅切换时短暂显示，页面内不再常驻模式名）
+Mode modeToastMode = MODE_NONE;
+uint32_t modeToastUntil = 0;
 
 int btnAction[10];
 KeyMap neutralMap[10];
@@ -500,7 +516,7 @@ bool     quickMenuMode = false; // UI_MENU 时 true=页面快捷设置，false=�
 uint8_t  quickPage = 0;         // 快捷设置所属页面
 uint8_t  quickItems[10];        // 快捷设置的菜单项 ID（MenuItem 或 MI_MORE）
 int8_t   quickCount = 0;
-int8_t   animPickIdx = 0;       // 动态屏保选择器游标 0..5
+int8_t   animPickIdx = 0;       // 动态屏保选择器游标 0..14
 bool     animPickReturnMenu = false; // 选择器返回目标：true=完整菜单，false=回到屏保页面
 int8_t   animPickReturnIdx = 0; // 从完整菜单进入时记住返回项
 
@@ -556,7 +572,8 @@ const uint8_t  ANIM_OP_END   = 0x00;
 const size_t   ANIM_FRAME_BYTES = (size_t)TFT_WIDTH * TFT_HEIGHT * 2;   // 40960
 const uint32_t ANIM_STREAM_TIMEOUT_MS = 3000;   // 超过 3 秒没有新字节就退出推流模式
 const uint32_t DISPLAY_AUTO_ROTATE_MS = 8000;   // 自动轮播间隔
-const uint8_t  DISPLAY_ANIM_FPS = 30;           // v5.2：内置代码雨动画帧率（30 fps）
+const uint8_t  DISPLAY_ANIM_FPS = 30;           // 内置动画帧率（30 fps，每帧由程序实时计算重绘）
+const uint32_t MODE_TOAST_MS = 1600;            // v5.7：模式切换弹窗显示时长
 const uint32_t ENC_SW_LONG_PRESS_MS = 650;      // 编码器按键长按阈值：常态打开系统菜单，菜单内返回/取消
 const uint32_t ENC_SW_DOUBLE_CLICK_MS = 320;    // v5.1：常态下两次短按的间隔窗口（窗口内第二下 = 双击切页；单按动作延后窗口执行）
 
@@ -655,9 +672,9 @@ bool cs2HasTelemetry = false;
 uint32_t cs2LastPacketAt = 0;
 uint32_t cs2BridgeAt = 0;
 
-// ================= v5.3/v5.5 内置动画预设（6 个） =================
-const uint8_t ANIM_BUILTIN_COUNT = 6;
-uint8_t animPreset = 0;   // NVS: animPreset（0..5）
+// ================= v5.3/v5.5/v5.7 内置动画预设（15 个） =================
+const uint8_t ANIM_BUILTIN_COUNT = 15;
+uint8_t animPreset = 0;   // NVS: animPreset（0..14）
 const char* animPresetNameCn(int p);
 const char* animPresetShortCn(int p);
 static uint16_t animPresetAccent(int p);
@@ -1742,7 +1759,18 @@ void updateMode(bool force) {
   // LED 指示灯：受菜单“LED 指示灯”开关（ledEnabled）控制
   applyModeLeds();
 
-  if (oldMode != newMode && modeIndex(currentMode) >= 0) announceMode(currentMode);
+  if (oldMode != newMode) {
+    if (oldMode != MODE_NONE) {
+      // 开机首次上电不弹窗；只有真正切档时才弹出短暂提示（约 1.6s 后自动消失）
+      modeToastMode = newMode;
+      modeToastUntil = millis() + MODE_TOAST_MS;
+      disp.lastDraw = 0;
+      disp.dirty = true;
+      menuNeedsRedraw = true;
+      if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+    }
+    if (modeIndex(currentMode) >= 0) announceMode(currentMode);
+  }
 }
 
 // ================= 串口配置协议 =================
@@ -3265,6 +3293,88 @@ static const char* modeTitleCn(Mode m) {
   }
 }
 
+static uint16_t modeAccentColor(Mode m) {
+  switch (m) {
+    case MODE_MACRO:   return C_BLUE;
+    case MODE_GAMEPAD: return C_PURPLE;
+    case MODE_NEUTRAL: return C_GREEN;
+    case MODE_ERROR:   return C_RED;
+    default:           return C_DIM;
+  }
+}
+
+static const char* modeSubTitleEn(Mode m) {
+  switch (m) {
+    case MODE_MACRO:   return "MACRO MODE";
+    case MODE_GAMEPAD: return "GAMEPAD MODE";
+    case MODE_NEUTRAL: return "KEYBOARD MODE";
+    case MODE_ERROR:   return "MODE ERROR";
+    default:           return "NO MODE";
+  }
+}
+
+static const char* modeGlyph(Mode m) {
+  switch (m) {
+    case MODE_MACRO:   return "M";
+    case MODE_GAMEPAD: return "G";
+    case MODE_NEUTRAL: return "K";
+    case MODE_ERROR:   return "!";
+    default:           return "-";
+  }
+}
+
+static inline bool modeToastActive(uint32_t now) {
+  return modeToastMode != MODE_NONE && (int32_t)(modeToastUntil - now) > 0;
+}
+
+// v5.7：模式切换弹窗（画在页面内容之上，约 1.6 秒后自动消失；仅切换模式时出现）
+static void drawModeToastOn(lgfx::LovyanGFX* g, uint32_t now) {
+  if (!modeToastActive(now)) return;
+  const uint32_t remain = (uint32_t)(modeToastUntil - now);
+  const uint32_t age = (remain < MODE_TOAST_MS) ? (MODE_TOAST_MS - remain) : 0;
+  int oy = 0;
+  if (age < 220UL) {
+    const float u = (float)age / 220.0f;
+    const float inv = 1.0f - u;
+    oy = (int)(-inv * inv * inv * 58.0f);
+  }
+  const int x = 18, y = 44 + oy, w = 124, h = 40;
+  if (y + h < 0) return;
+  const uint16_t accent = modeAccentColor(modeToastMode);
+  const uint16_t body = rgb565(15, 23, 46);
+  const uint16_t bodyHi = rgb565(26, 40, 76);
+  const uint16_t shadow = rgb565(3, 5, 13);
+  g->fillRoundRect(x + 2, y + 3, w, h, 9, shadow);
+  g->fillRoundRect(x, y, w, h, 9, body);
+  g->fillRoundRect(x + 2, y + 1, w - 4, 2, 1, bodyHi);
+  g->drawRoundRect(x, y, w, h, 9, accent);
+  g->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 8, blend565(accent, body, 130));
+  // 左侧模式徽章
+  g->fillRoundRect(x + 7, y + 8, 26, 24, 7, blend565(accent, body, 160));
+  g->drawRoundRect(x + 7, y + 8, 26, 24, 7, accent);
+  g->setFont(&lgfx::fonts::Font2);
+  g->setTextSize(1.0f);
+  g->setTextDatum(lgfx::textdatum_t::middle_center);
+  g->setTextColor(accent, blend565(accent, body, 160));
+  g->drawString(modeGlyph(modeToastMode), x + 20, y + 20);
+  // 中文模式名 + 英文副标题
+  g->setFont(cnFont());
+  g->setTextSize(1.0f);
+  g->setTextDatum(lgfx::textdatum_t::top_left);
+  g->setTextColor(C_TEXT, body);
+  g->drawString(modeTitleCn(modeToastMode), x + 40, y + 6);
+  g->setFont(&lgfx::fonts::Font0);
+  g->setTextSize(1.0f);
+  g->setTextDatum(lgfx::textdatum_t::top_left);
+  g->setTextColor(blend565(accent, C_TEXT, 120), body);
+  g->drawString(modeSubTitleEn(modeToastMode), x + 40, y + 24);
+  g->fillCircle(x + w - 11, y + 10, 2, accent);
+}
+
+static void drawModeToast(uint32_t now) {
+  drawModeToastOn(ui, now);
+}
+
 // ---------- WiFi 状态描述（页面 / 菜单 / 串口共用） ----------
 static const char* wifiStateKey() {
   if (!wifiOn) return "off";
@@ -3362,8 +3472,7 @@ void drawStatusPage(uint32_t now) {
            (unsigned long)((up % 3600UL) / 60UL),
            (unsigned long)(up % 60UL));
   drawCn(11, 76, buf, C_TEXT, C_CARD);
-  fitUtf8(buf, sizeof(buf), modeTitleCn(currentMode), 9, false);
-  drawCn(150, 76, buf, modeCol, C_CARD, lgfx::textdatum_t::top_right);
+  // v5.7：模式名不再常驻页面，只在模式切换时由弹窗短暂显示
 
   char tbuf[24];
   if (formatLocalTime("%m-%d %H:%M:%S", tbuf, sizeof(tbuf))) {
@@ -3625,25 +3734,44 @@ void drawWeatherPage(uint32_t now) {
 
 }
 
-// ---------- 第 4 页：动态屏保（v5.5 纯全屏展示，无标题 / 无页码；6 个内置动画预设） ----------
+// ---------- 第 4 页：动态屏保（v5.7 纯全屏展示，无标题 / 无页码；15 个内置动画预设） ----------
+// 所有内置动画均由程序按 millis() 实时计算并逐帧重绘（30fps），不是预录视频或固定循环帧。
 const char* animPresetNameCn(int p) {
   switch (p) {
-    case 1: return "磁盘编译 02";
+    case 1: return "C++ 编译 02";
     case 2: return "霓虹示波 03";
     case 3: return "黑洞视界 04";
     case 4: return "霓虹弹球 05";
     case 5: return "智能之眼 06";
+    case 6: return "JS 编译 07";
+    case 7: return "PHP 编译 08";
+    case 8: return "Java 编译 09";
+    case 9: return "Python 编译 10";
+    case 10: return "极光流带 11";
+    case 11: return "星际穿梭 12";
+    case 12: return "赛博隧道 13";
+    case 13: return "霓虹立方 14";
+    case 14: return "心跳脉冲 15";
     default: return "代码雨 01";
   }
 }
 
 const char* animPresetShortCn(int p) {
   switch (p) {
-    case 1: return "磁盘编译";
+    case 1: return "C++编译";
     case 2: return "霓虹示波";
     case 3: return "黑洞视界";
     case 4: return "霓虹弹球";
     case 5: return "智能之眼";
+    case 6: return "JS编译";
+    case 7: return "PHP编译";
+    case 8: return "Java编译";
+    case 9: return "Py编译";
+    case 10: return "极光流带";
+    case 11: return "星际穿梭";
+    case 12: return "赛博隧道";
+    case 13: return "霓虹立方";
+    case 14: return "心跳脉冲";
     default: return "代码雨";
   }
 }
@@ -3655,6 +3783,15 @@ static uint16_t animPresetAccent(int p) {
     case 3: return C_ORANGE;
     case 4: return rgb565(255, 96, 170);
     case 5: return C_CYAN;
+    case 6: return rgb565(255, 220, 80);
+    case 7: return rgb565(190, 140, 255);
+    case 8: return C_ORANGE;
+    case 9: return C_SKY;
+    case 10: return rgb565(72, 255, 156);
+    case 11: return rgb565(120, 200, 255);
+    case 12: return rgb565(200, 100, 255);
+    case 13: return C_CYAN;
+    case 14: return rgb565(80, 240, 150);
     default: return C_GREEN;
   }
 }
@@ -3700,78 +3837,402 @@ static void drawAnimRain(uint32_t now) {
   }
 }
 
-// 02 磁盘编译：无限扫描 / 编译日志流（无进度条、无完成状态，像扫盘一样永不结束）
-static void scanBuildLine(uint32_t k, char* out, size_t n, int& kind) {
-  static const char* FILES[7] = {"main.c", "ui.c", "net.c", "anim.c", "snd.c", "gfx.c", "cfg.c"};
-  const uint32_t h = k * 2654435761u + 0x7F4A7C15u;
-  const unsigned long addr = (unsigned long)((k * 0x1A7u + 0x1200u) & 0xFFFFFu);
-  const unsigned long blk = (unsigned long)((k * 0x3Du + 0x40u) & 0xFFFu);
-  const unsigned long crc = (unsigned long)((k * 0x9E37u + 0x51u) & 0xFFFFu);
-  const int fi = (int)((h >> 9) % 7u);
-  switch (h % 12u) {
-    case 0: kind = 0; snprintf(out, n, "[SCAN] 0x%05lX  OK", addr); break;
-    case 1: kind = 1; snprintf(out, n, "$ gcc -O2 -c %s", FILES[fi]); break;
-    case 2: kind = 2; snprintf(out, n, "[ OK ] %s.o", FILES[(fi + 1) % 7]); break;
-    case 3: kind = 3; snprintf(out, n, "[SCAN] %05lX CRC %04lX", addr, crc); break;
-    case 4: kind = 1; snprintf(out, n, "$ ld -o app.elf *.o"); break;
-    case 5: kind = 4; snprintf(out, n, "warn: %s unused var", FILES[fi]); break;
-    case 6: kind = 4; snprintf(out, n, "[FIX ] remap blk 0x%03lX", blk); break;
-    case 7: kind = 1; snprintf(out, n, "$ objcopy -O binary app.elf"); break;
-    case 8: kind = 2; snprintf(out, n, "[ OK ] app.elf 1372KB"); break;
-    case 9: kind = 3; snprintf(out, n, "[SCAN] verify blk 0x%03lX", blk); break;
-    case 10: kind = 1; snprintf(out, n, "$ gcc -O2 -Wall %s", FILES[fi]); break;
-    default: kind = 3; snprintf(out, n, "  optimize pass %lu", (unsigned long)(k % 97u) + 1u); break;
+// 02 / 07 / 08 / 09 / 10 代码编译：终端风格的真实构建日志流
+// 每个语言都有独立的命令、文件列表、阶段输出和完成汇总；每轮构建会轮换目标 / 工具链 / 文件顺序，
+// 最新一行逐字打出，进度条按当前步骤推进，一轮结束后自动开始下一轮（不循环同一小段内容）。
+static const uint8_t BUILD_LANG_CPP = 0;
+static const uint8_t BUILD_LANG_JS  = 1;
+static const uint8_t BUILD_LANG_PHP = 2;
+static const uint8_t BUILD_LANG_JAVA = 3;
+static const uint8_t BUILD_LANG_PY  = 4;
+static const uint8_t BUILD_STEPS = 38;
+static const uint8_t BUILD_LOG_LINES = 10;
+
+static const char* const BUILD_FILES_CPP[18] = {
+  "main.cpp", "ui.cpp", "gfx.cpp", "hid.cpp", "keys.cpp", "wifi.cpp",
+  "http.cpp", "json.cpp", "anim.cpp", "audio.cpp", "cfg.cpp", "game.cpp",
+  "music.cpp", "clock.cpp", "net.cpp", "store.cpp", "proto.cpp", "irq.cpp"
+};
+static const char* const BUILD_FILES_JS[18] = {
+  "main.ts", "app.tsx", "api.ts", "store.ts", "router.ts", "auth.ts",
+  "utils.ts", "theme.ts", "chart.ts", "modal.ts", "toast.ts", "i18n.ts",
+  "http.ts", "ws.ts", "cache.ts", "icons.ts", "layout.ts", "forms.ts"
+};
+static const char* const BUILD_FILES_PHP[18] = {
+  "Kernel.php", "Router.php", "Request.php", "Response.php", "Controller.php", "Model.php",
+  "View.php", "Cache.php", "Auth.php", "Mailer.php", "Queue.php", "Logger.php",
+  "Config.php", "Database.php", "Session.php", "Helper.php", "Event.php", "Cli.php"
+};
+static const char* const BUILD_FILES_JAVA[18] = {
+  "App.java", "Main.java", "Router.java", "Service.java", "Repo.java", "Model.java",
+  "Cache.java", "Auth.java", "Task.java", "Queue.java", "Client.java", "Codec.java",
+  "Config.java", "Logger.java", "Util.java", "Event.java", "View.java", "Api.java"
+};
+static const char* const BUILD_FILES_PY[18] = {
+  "main.py", "app.py", "api.py", "core.py", "model.py", "view.py",
+  "auth.py", "db.py", "cache.py", "queue.py", "tasks.py", "utils.py",
+  "config.py", "router.py", "forms.py", "cli.py", "log.py", "i18n.py"
+};
+
+static uint16_t buildAccent(uint8_t lang) {
+  switch (lang) {
+    case BUILD_LANG_JS:   return rgb565(255, 220, 80);
+    case BUILD_LANG_PHP:  return rgb565(190, 140, 255);
+    case BUILD_LANG_JAVA: return C_ORANGE;
+    case BUILD_LANG_PY:   return C_SKY;
+    default:              return C_CYAN;
   }
 }
 
-static void drawAnimScan(uint32_t now) {
-  const uint16_t bg = rgb565(3, 8, 12);
-  ui->fillScreen(bg);
-  // 细扫描线背景
-  for (int y = 1; y < TFT_HEIGHT; y += 3) ui->fillRect(0, y, TFT_WIDTH, 1, rgb565(5, 12, 16));
-  ui->fillRect(0, 0, 2, TFT_HEIGHT, rgb565(9, 46, 54));
-  // 扫盘光头：上下移动的微弱高亮带
-  const int sweepY = (int)((now / 13U) % (uint32_t)(TFT_HEIGHT + 20)) - 10;
-  for (int d = -5; d <= 5; d++) {
-    const int yy = sweepY + d;
-    if (yy < 0 || yy >= TFT_HEIGHT) continue;
-    const uint8_t br = (uint8_t)(30 - abs(d) * 5);
-    ui->fillRect(2, yy, TFT_WIDTH - 2, 1, blend565(bg, rgb565(40, 150, 170), br));
+static const char* buildBadge(uint8_t lang) {
+  switch (lang) {
+    case BUILD_LANG_JS:   return "JS";
+    case BUILD_LANG_PHP:  return "PHP";
+    case BUILD_LANG_JAVA: return "JAVA";
+    case BUILD_LANG_PY:   return "PY";
+    default:              return "C++";
   }
-  // 无限日志流：约 2.2 行/秒连续向上滚动，最新一行逐字打出，永不结束
-  const float lt = (float)now * 0.0022f;
+}
+
+static uint16_t buildStepMs(uint8_t lang) {
+  switch (lang) {
+    case BUILD_LANG_JS:   return 480;
+    case BUILD_LANG_PHP:  return 520;
+    case BUILD_LANG_JAVA: return 600;
+    case BUILD_LANG_PY:   return 450;
+    default:              return 620;
+  }
+}
+
+static const char* buildStatusVerb(uint8_t lang) {
+  switch (lang) {
+    case BUILD_LANG_JS:   return "bundling";
+    case BUILD_LANG_PHP:  return "linting";
+    case BUILD_LANG_JAVA: return "javac";
+    case BUILD_LANG_PY:   return "bytecode";
+    default:              return "compiling";
+  }
+}
+
+static void buildTitle(uint8_t lang, uint32_t cycle, char* out, size_t n) {
+  switch (lang) {
+    case BUILD_LANG_CPP: {
+      static const char* T[3] = {"idf.py Release", "idf.py Debug", "idf.py Size"};
+      snprintf(out, n, "%s", T[cycle % 3u]);
+      break;
+    }
+    case BUILD_LANG_JS: {
+      static const char* T[3] = {"vite build", "tsc typecheck", "esbuild bundle"};
+      snprintf(out, n, "%s", T[cycle % 3u]);
+      break;
+    }
+    case BUILD_LANG_PHP:  snprintf(out, n, "php build"); break;
+    case BUILD_LANG_JAVA: snprintf(out, n, "%s", (cycle & 1u) ? "gradle build" : "maven build"); break;
+    case BUILD_LANG_PY:   snprintf(out, n, "%s", (cycle & 1u) ? "wheel build" : "python build"); break;
+    default:              snprintf(out, n, "build"); break;
+  }
+}
+
+static const char* buildFileAt(uint8_t lang, uint32_t idx) {
+  idx %= 18u;
+  switch (lang) {
+    case BUILD_LANG_JS:   return BUILD_FILES_JS[idx];
+    case BUILD_LANG_PHP:  return BUILD_FILES_PHP[idx];
+    case BUILD_LANG_JAVA: return BUILD_FILES_JAVA[idx];
+    case BUILD_LANG_PY:   return BUILD_FILES_PY[idx];
+    default:              return BUILD_FILES_CPP[idx];
+  }
+}
+
+static void buildLogLine(uint8_t lang, uint32_t cycle, uint8_t step, char* out, size_t n, uint8_t& kind) {
+  const uint32_t seed = cycle * 2654435761u + (uint32_t)lang * 40503u + 0x9E3779B9u;
+  const uint32_t off = (seed >> 8) % 18u;
+  const uint32_t pct = ((uint32_t)(step + 1u) * 100u) / (uint32_t)BUILD_STEPS;
+  const uint32_t warnStep = 8u + (seed % 12u);   // 落在 3..27 的文件编译阶段内
+  const char* f = buildFileAt(lang, off + (step >= 3u ? (uint32_t)(step - 3u) : 0u));
+
+  if (lang == BUILD_LANG_CPP) {
+    if (step == 0) { kind = 1; snprintf(out, n, "$ idf.py build"); }
+    else if (step == 1) { kind = 3; snprintf(out, n, "-- Configuring done"); }
+    else if (step == 2) { kind = 3; snprintf(out, n, "-- Generating done"); }
+    else if (step <= 27) {
+      if (step == warnStep) { kind = 4; snprintf(out, n, "%s:%lu warn: unused", f, (unsigned long)(101u + seed % 90u)); }
+      else { kind = 0; snprintf(out, n, "[%3lu%%] Building %s", (unsigned long)pct, f); }
+    } else {
+      switch (step) {
+        case 28: kind = 3; snprintf(out, n, "Linking app.elf"); break;
+        case 29: kind = 3; snprintf(out, n, "Generating app.bin"); break;
+        case 30: kind = 3; snprintf(out, n, "Checking size..."); break;
+        case 31: kind = 2; snprintf(out, n, "app.bin %luB (%lu%%)", (unsigned long)(1400000u + (seed % 50000u)), (unsigned long)(44u + seed % 3u)); break;
+        case 32: kind = 2; snprintf(out, n, "[OK] Built target app"); break;
+        case 33: kind = 3; snprintf(out, n, "-- Build files written"); break;
+        case 34: kind = 2; snprintf(out, n, "[OK] Flash 45%%  RAM 29%%"); break;
+        case 35: kind = 5; snprintf(out, n, "Linking complete"); break;
+        case 36: kind = 2; snprintf(out, n, "Build finished in %lu.%02lus", (unsigned long)(7u + (seed % 4u)), (unsigned long)(seed % 100u)); break;
+        default: kind = 2; snprintf(out, n, "[OK] 0 errors, 1 warning"); break;
+      }
+    }
+  } else if (lang == BUILD_LANG_JS) {
+    const uint32_t variant = cycle % 3u;
+    const uint32_t mods = 36u + (seed % 21u);
+    if (variant == 0u) {
+      if (step == 0) { kind = 1; snprintf(out, n, "$ npm run build"); }
+      else if (step == 1) { kind = 3; snprintf(out, n, "> app@2.4.0 build"); }
+      else if (step == 2) { kind = 3; snprintf(out, n, "> vite build --mode prod"); }
+      else if (step <= 27) {
+        if (step == warnStep) { kind = 4; snprintf(out, n, "%s:%lu unused import", f, (unsigned long)(12u + seed % 180u)); }
+        else { kind = 0; snprintf(out, n, "[%3lu%%] transform %s", (unsigned long)pct, f); }
+      } else {
+        switch (step) {
+          case 28: kind = 2; snprintf(out, n, "[OK] %lu modules bundled", (unsigned long)mods); break;
+          case 29: kind = 3; snprintf(out, n, "dist/index-%04lx.js %lukB", (unsigned long)(seed & 0xFFFFu), (unsigned long)(118u + seed % 70u)); break;
+          case 30: kind = 3; snprintf(out, n, "dist/style-%04lx.css %lukB", (unsigned long)((seed >> 4) & 0xFFFFu), (unsigned long)(14u + seed % 12u)); break;
+          case 31: kind = 3; snprintf(out, n, "gzip %lu.%lukB / %lu.%lukB", (unsigned long)(38u + seed % 14u), (unsigned long)(seed % 10u), (unsigned long)(3u + seed % 4u), (unsigned long)(seed % 10u)); break;
+          case 32: kind = 2; snprintf(out, n, "[OK] sourcemaps emitted"); break;
+          case 33: kind = 5; snprintf(out, n, "vite v5.4 build done"); break;
+          case 34: kind = 2; snprintf(out, n, "built in %lu.%02lus", (unsigned long)(2u + seed % 4u), (unsigned long)(seed % 100u)); break;
+          case 35: kind = 2; snprintf(out, n, "[OK] 0 errors, 0 warnings"); break;
+          case 36: kind = 3; snprintf(out, n, "dist %lukB gzip %lukB", (unsigned long)(160u + seed % 40u), (unsigned long)(46u + seed % 10u)); break;
+          default: kind = 5; snprintf(out, n, "[DONE] build succeeded"); break;
+        }
+      }
+    } else if (variant == 1u) {
+      if (step == 0) { kind = 1; snprintf(out, n, "$ npm run typecheck"); }
+      else if (step == 1) { kind = 3; snprintf(out, n, "> tsc --noEmit"); }
+      else if (step == 2) { kind = 3; snprintf(out, n, "tsconfig.json strict=true"); }
+      else if (step <= 27) {
+        if (step == warnStep) { kind = 4; snprintf(out, n, "%s:%lu implicit any", f, (unsigned long)(21u + seed % 140u)); }
+        else { kind = 0; snprintf(out, n, "[%3lu%%] check %s", (unsigned long)pct, f); }
+      } else {
+        switch (step) {
+          case 28: kind = 2; snprintf(out, n, "[OK] 0 type errors"); break;
+          case 29: kind = 2; snprintf(out, n, "[OK] 18 files checked"); break;
+          case 30: kind = 3; snprintf(out, n, "strict:true target:es2020"); break;
+          case 31: kind = 3; snprintf(out, n, "noUnusedLocals enabled"); break;
+          case 32: kind = 2; snprintf(out, n, "[OK] declaration emit ok"); break;
+          case 33: kind = 5; snprintf(out, n, "tsc v5.4 typecheck done"); break;
+          case 34: kind = 2; snprintf(out, n, "checked in %lu.%02lus", (unsigned long)(1u + seed % 3u), (unsigned long)(seed % 100u)); break;
+          case 35: kind = 2; snprintf(out, n, "[OK] 0 errors, 0 warnings"); break;
+          case 36: kind = 3; snprintf(out, n, "tsconfig strict mode"); break;
+          default: kind = 5; snprintf(out, n, "[DONE] typecheck passed"); break;
+        }
+      }
+    } else {
+      if (step == 0) { kind = 1; snprintf(out, n, "$ npm run build:esb"); }
+      else if (step == 1) { kind = 3; snprintf(out, n, "> esbuild src/main.ts"); }
+      else if (step == 2) { kind = 3; snprintf(out, n, "es2020 browser minify"); }
+      else if (step <= 27) {
+        if (step == warnStep) { kind = 4; snprintf(out, n, "%s:%lu unused import", f, (unsigned long)(17u + seed % 160u)); }
+        else { kind = 0; snprintf(out, n, "[%3lu%%] bundle %s", (unsigned long)pct, f); }
+      } else {
+        switch (step) {
+          case 28: kind = 2; snprintf(out, n, "[OK] %lu modules bundled", (unsigned long)mods); break;
+          case 29: kind = 3; snprintf(out, n, "dist/bundle.min.js %lukB", (unsigned long)(88u + seed % 40u)); break;
+          case 30: kind = 3; snprintf(out, n, "gzip %lu.%lukB", (unsigned long)(27u + seed % 12u), (unsigned long)(seed % 10u)); break;
+          case 31: kind = 2; snprintf(out, n, "[OK] tree shaking done"); break;
+          case 32: kind = 2; snprintf(out, n, "[OK] sourcemap inline"); break;
+          case 33: kind = 5; snprintf(out, n, "esbuild v0.21 done"); break;
+          case 34: kind = 2; snprintf(out, n, "built in %lu.%02lus", (unsigned long)(0u + seed % 2u), (unsigned long)(18u + seed % 80u)); break;
+          case 35: kind = 2; snprintf(out, n, "[OK] 0 errors, 0 warnings"); break;
+          case 36: kind = 3; snprintf(out, n, "dist %lukB gzip %lukB", (unsigned long)(88u + seed % 40u), (unsigned long)(27u + seed % 12u)); break;
+          default: kind = 5; snprintf(out, n, "[DONE] build succeeded"); break;
+        }
+      }
+    }
+  } else if (lang == BUILD_LANG_PHP) {
+    if (step == 0) { kind = 1; snprintf(out, n, "$ composer install -o"); }
+    else if (step == 1) { kind = 3; snprintf(out, n, "Loading composer packages"); }
+    else if (step == 2) { kind = 3; snprintf(out, n, "> php -l src/Kernel.php"); }
+    else if (step <= 27) {
+      if (step == warnStep) { kind = 4; snprintf(out, n, "%s:%lu deprecated", f, (unsigned long)(31u + seed % 150u)); }
+      else { kind = 0; snprintf(out, n, "[%3lu%%] lint %s", (unsigned long)pct, f); }
+    } else {
+      switch (step) {
+        case 28: kind = 3; snprintf(out, n, "Generating autoload files"); break;
+        case 29: kind = 2; snprintf(out, n, "[OK] autoload optimized"); break;
+        case 30: kind = 1; snprintf(out, n, "$ php artisan config:cache"); break;
+        case 31: kind = 2; snprintf(out, n, "[OK] config cached"); break;
+        case 32: kind = 1; snprintf(out, n, "$ php artisan route:cache"); break;
+        case 33: kind = 2; snprintf(out, n, "[OK] routes cached (%lu)", (unsigned long)(18u + seed % 16u)); break;
+        case 34: kind = 1; snprintf(out, n, "$ php artisan view:cache"); break;
+        case 35: kind = 2; snprintf(out, n, "[OK] views compiled (%lu)", (unsigned long)(24u + seed % 22u)); break;
+        case 36: kind = 2; snprintf(out, n, "[OK] opcache %lu scripts", (unsigned long)(18u + seed % 30u)); break;
+        default: kind = 5; snprintf(out, n, "Done in %lu.%02lus", (unsigned long)(1u + seed % 2u), (unsigned long)(seed % 100u)); break;
+      }
+    }
+  } else if (lang == BUILD_LANG_JAVA) {
+    const uint32_t variant = cycle & 1u;
+    const uint32_t classes = 38u + (seed % 18u);
+    if (variant == 0u) {
+      if (step == 0) { kind = 1; snprintf(out, n, "$ mvn -DskipTests package"); }
+      else if (step == 1) { kind = 3; snprintf(out, n, "Scanning for projects..."); }
+      else if (step == 2) { kind = 3; snprintf(out, n, "Building app-2.4.1.jar"); }
+      else if (step <= 27) {
+        if (step == warnStep) { kind = 4; snprintf(out, n, "[WARN] unchecked cast in Cache"); }
+        else { kind = 0; snprintf(out, n, "[%3lu%%] Compiling %s", (unsigned long)pct, f); }
+      } else {
+        switch (step) {
+          case 28: kind = 3; snprintf(out, n, "[INFO] Copying 6 resources"); break;
+          case 29: kind = 3; snprintf(out, n, "[INFO] %lu sources compiled", (unsigned long)(classes + 4u)); break;
+          case 30: kind = 3; snprintf(out, n, "Building target/app.jar"); break;
+          case 31: kind = 2; snprintf(out, n, "[INFO] BUILD SUCCESS"); break;
+          case 32: kind = 3; snprintf(out, n, "Total time: %lu.%02lu s", (unsigned long)(2u + seed % 4u), (unsigned long)(seed % 100u)); break;
+          case 33: kind = 3; snprintf(out, n, "Finished: 2026-12-20"); break;
+          case 34: kind = 2; snprintf(out, n, "[OK] %lu classes packaged", (unsigned long)classes); break;
+          case 35: kind = 3; snprintf(out, n, "jar %lu.%lukB -> target/", (unsigned long)(170u + seed % 40u), (unsigned long)(seed % 10u)); break;
+          case 36: kind = 2; snprintf(out, n, "[OK] 0 errors, 1 warning"); break;
+          default: kind = 5; snprintf(out, n, "Maven build complete"); break;
+        }
+      }
+    } else {
+      if (step == 0) { kind = 1; snprintf(out, n, "$ gradle build -x test"); }
+      else if (step == 1) { kind = 3; snprintf(out, n, "> Configure project :app"); }
+      else if (step == 2) { kind = 3; snprintf(out, n, "> Task :compileJava"); }
+      else if (step <= 27) {
+        if (step == warnStep) { kind = 4; snprintf(out, n, "[WARN] deprecation in Router"); }
+        else { kind = 0; snprintf(out, n, "[%3lu%%] javac %s", (unsigned long)pct, f); }
+      } else {
+        switch (step) {
+          case 28: kind = 3; snprintf(out, n, "> Task :processResources"); break;
+          case 29: kind = 3; snprintf(out, n, "> Task :classes"); break;
+          case 30: kind = 3; snprintf(out, n, "> Task :jar"); break;
+          case 31: kind = 3; snprintf(out, n, "> Task :bootJar"); break;
+          case 32: kind = 2; snprintf(out, n, "BUILD SUCCESSFUL in 4s"); break;
+          case 33: kind = 3; snprintf(out, n, "%lu actionable tasks: done", (unsigned long)(3u + seed % 3u)); break;
+          case 34: kind = 2; snprintf(out, n, "[OK] %lu classes packaged", (unsigned long)classes); break;
+          case 35: kind = 3; snprintf(out, n, "build/libs/app-2.4.1.jar"); break;
+          case 36: kind = 2; snprintf(out, n, "[OK] 0 errors, 1 warning"); break;
+          default: kind = 5; snprintf(out, n, "Gradle build complete"); break;
+        }
+      }
+    }
+  } else {
+    const uint32_t variant = cycle & 1u;
+    if (step == 0) { kind = 1; snprintf(out, n, variant ? "$ python -m compileall ." : "$ python -m compileall src"); }
+    else if (step == 1) { kind = 3; snprintf(out, n, variant ? "Compiling all .py files" : "Listing 'src'..."); }
+    else if (step == 2) { kind = 3; snprintf(out, n, variant ? "$ py_compile src/app.py" : "$ py_compile src/main.py"); }
+    else if (step <= 27) {
+      if (step == warnStep) { kind = 4; snprintf(out, n, "%s:%lu invalid escape", f, (unsigned long)(9u + seed % 120u)); }
+      else { kind = 0; snprintf(out, n, variant ? "[%3lu%%] bytecode %s" : "[%3lu%%] compile %s", (unsigned long)pct, f); }
+    } else {
+      switch (step) {
+        case 28: kind = 2; snprintf(out, n, variant ? "[OK] %lu modules compiled" : "[OK] %lu .pyc files written", (unsigned long)(16u + seed % 8u)); break;
+        case 29: kind = 1; snprintf(out, n, variant ? "$ pip wheel . -w dist" : "$ python -m build --wheel"); break;
+        case 30: kind = 3; snprintf(out, n, "Building wheel app-2.4.1"); break;
+        case 31: kind = 3; snprintf(out, n, variant ? "deps already satisfied" : "reading pyproject.toml"); break;
+        case 32: kind = 3; snprintf(out, n, "running bdist_wheel"); break;
+        case 33: kind = 2; snprintf(out, n, "[OK] wheel built"); break;
+        case 34: kind = 3; snprintf(out, n, "dist/app-2.4.1.whl %lukB", (unsigned long)(78u + seed % 20u)); break;
+        case 35: kind = 2; snprintf(out, n, variant ? "[OK] 0 errors, 0 warnings" : "[OK] 0 errors, 1 warning"); break;
+        case 36: kind = 2; snprintf(out, n, "Build finished in %lu.%02lus", (unsigned long)(seed % 2u), (unsigned long)(40u + seed % 60u)); break;
+        default: kind = 5; snprintf(out, n, "[DONE] Python build ok"); break;
+      }
+    }
+  }
+
+  // 屏幕日志区约 26 个半角字符宽：硬限制长度，避免任何一行溢出屏幕
+  if (n > 0) out[n - 1] = '\0';
+  if (n > 27 && strlen(out) > 26) out[26] = '\0';
+}
+
+static void drawCompileAnim(uint32_t now, uint8_t lang) {
+  const uint16_t bg = rgb565(4, 8, 15);
+  const uint16_t headerBg = rgb565(9, 15, 27);
+  const uint16_t accent = buildAccent(lang);
+  ui->fillScreen(bg);
+  // 细扫描线背景，模拟终端屏幕
+  for (int y = 1; y < TFT_HEIGHT; y += 4) ui->fillRect(0, y, TFT_WIDTH, 1, rgb565(6, 11, 19));
+
+  const uint16_t stepMs = buildStepMs(lang);
+  const float lt = (float)now / (float)stepMs;
   const uint32_t head = (uint32_t)lt;
   const float frac = lt - (float)head;
+  const uint32_t cycle = head / (uint32_t)BUILD_STEPS;
+  const uint8_t step = (uint8_t)(head % (uint32_t)BUILD_STEPS);
+
+  // 顶栏：语言徽章 + 当前构建目标 + 百分比
+  ui->fillRect(0, 0, TFT_WIDTH, 14, headerBg);
+  ui->fillRect(0, 13, TFT_WIDTH, 1, blend565(accent, bg, 95));
+  const char* badge = buildBadge(lang);
+  const int bw = (int)strlen(badge) * 6 + 8;
+  ui->fillRoundRect(3, 2, bw, 10, 3, accent);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(rgb565(4, 8, 15), accent);
+  ui->drawString(badge, 3 + bw / 2, 7);
+  char title[24];
+  buildTitle(lang, cycle, title, sizeof(title));
+  ui->setTextDatum(lgfx::textdatum_t::middle_left);
+  ui->setTextColor(rgb565(150, 176, 200), headerBg);
+  ui->drawString(title, 3 + bw + 5, 7);
+  int pct = (int)(((float)step + frac) * 100.0f / (float)(BUILD_STEPS - 1));
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  char pb[8];
+  snprintf(pb, sizeof(pb), "%d%%", pct);
+  ui->setTextDatum(lgfx::textdatum_t::middle_right);
+  ui->setTextColor(accent, headerBg);
+  ui->drawString(pb, TFT_WIDTH - 4, 7);
+
+  // 日志区：10 行向上滚动，最新一行逐字打出并带光标
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_left);
-  for (int age = 13; age >= 0; age--) {
+  for (int age = (int)BUILD_LOG_LINES - 1; age >= 0; age--) {
     if ((int)head - age < 0) continue;
     const uint32_t k = head - (uint32_t)age;
-    const int y = 119 - (int)(((float)age + frac) * 9.0f + 0.5f);
-    if (y < -8 || y >= TFT_HEIGHT) continue;
+    const uint32_t c = k / (uint32_t)BUILD_STEPS;
+    const uint8_t st = (uint8_t)(k % (uint32_t)BUILD_STEPS);
     char line[40];
-    int kind = 0;
-    scanBuildLine(k, line, sizeof(line), kind);
+    uint8_t kind = 0;
+    buildLogLine(lang, c, st, line, sizeof(line), kind);
     const int len = (int)strlen(line);
     char buf[40];
     int ch = len;
     if (age == 0) {
-      ch = (int)(frac * 1.6f * (float)len) + 1;
+      ch = (int)(frac * 1.9f * (float)len) + 1;
       if (ch > len) ch = len;
     }
-    if (ch > (int)sizeof(buf) - 1) ch = (int)sizeof(buf) - 1;
+    if (ch > 38) ch = 38;
     memcpy(buf, line, (size_t)ch);
     buf[ch] = '\0';
-    uint16_t col = rgb565(150, 176, 190);
-    if (kind == 0 || kind == 2) col = C_GREEN;
-    else if (kind == 1) col = C_CYAN;
-    else if (kind == 4) col = C_YELLOW;
-    ui->setTextColor(col, bg);
-    ui->drawString(buf, 5, y);
-    if (age == 0 && ch < len && ((now / 90U) & 1U) == 0U) {
-      ui->fillRect(5 + ch * 6, y + 1, 5, 7, C_TEXT);
+    const int y = 16 + ((int)BUILD_LOG_LINES - 1 - age) * 9;
+    uint16_t col;
+    switch (kind) {
+      case 1: col = C_CYAN; break;
+      case 2: col = C_GREEN; break;
+      case 3: col = rgb565(126, 166, 206); break;
+      case 4: col = C_YELLOW; break;
+      case 5: col = accent; break;
+      default: col = rgb565(168, 188, 206); break;
     }
+    if (age == 0) col = blend565(col, C_TEXT, 90);
+    ui->setTextColor(col, bg);
+    ui->drawString(buf, 3, y);
+    if (age == 0 && ch < len && ((now / 90U) & 1U) == 0U) {
+      ui->fillRect(3 + ch * 6, y + 1, 5, 7, accent);
+    }
+  }
+
+  // 底部状态行 + 进度条
+  const uint32_t elapsedTenths = (uint32_t)(((float)step + frac) * (float)stepMs / 100.0f);
+  char stbuf[32];
+  snprintf(stbuf, sizeof(stbuf), "%s %u/%u", buildStatusVerb(lang), (unsigned)(step + 1u), (unsigned)BUILD_STEPS);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(rgb565(132, 156, 182), bg);
+  ui->drawString(stbuf, 4, 108);
+  char et[12];
+  snprintf(et, sizeof(et), "%lu.%lus", (unsigned long)(elapsedTenths / 10u), (unsigned long)(elapsedTenths % 10u));
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(accent, bg);
+  ui->drawString(et, TFT_WIDTH - 4, 108);
+  ui->fillRoundRect(4, 120, 152, 5, 2, rgb565(14, 22, 38));
+  const int fillW = (int)((float)pct * 152.0f / 100.0f + 0.5f);
+  if (fillW > 0) {
+    const int fw = (fillW < 5) ? 5 : fillW;
+    ui->fillRoundRect(4, 120, fw, 5, 2, step >= BUILD_STEPS - 2 ? C_GREEN : accent);
+    if (fw > 8) ui->fillRect(6, 121, fw - 4, 1, blend565(accent, C_TEXT, 130));
   }
 }
 
@@ -4095,16 +4556,305 @@ static void drawAnimRobotEyes(uint32_t now) {
   }
 }
 
+// 11 极光流带：夜空星点 + 三层波浪极光帘幕 + 远山剪影
+static void drawAnimAurora(uint32_t now) {
+  const uint16_t bgTop = rgb565(3, 5, 18);
+  const uint16_t bgBot = rgb565(9, 18, 42);
+  for (int y = 0; y < TFT_HEIGHT; y += 8) {
+    ui->fillRect(0, y, TFT_WIDTH, 8, blend565(bgTop, bgBot, (uint8_t)((y * 255) / 124)));
+  }
+  const float t = (float)now * 0.001f;
+  // 闪烁星点
+  for (int i = 0; i < 46; i++) {
+    const uint32_t h = (uint32_t)(i + 1) * 2654435761u;
+    const int x = (int)((h >> 8) % (uint32_t)TFT_WIDTH);
+    const int y = (int)((h >> 16) % 82u);
+    const float tw = 0.55f + 0.45f * sinf(t * (1.2f + (float)(i % 5) * 0.35f) + (float)i * 0.7f);
+    const uint16_t c = blend565(bgTop, rgb565(214, 232, 255), (uint8_t)(tw * 170.0f));
+    ui->drawPixel(x, y, c);
+    if ((i % 9) == 0) {
+      ui->drawPixel(x + 1, y, c);
+      ui->drawPixel(x, y + 1, blend565(bgTop, c, 120));
+    }
+  }
+  // 三层极光帘幕：底部亮、向上渐隐并偏紫蓝
+  for (int r = 0; r < 3; r++) {
+    const float baseY = 48.0f + (float)r * 18.0f;
+    const float speed = (r == 1) ? -0.50f : (0.40f + (float)r * 0.08f);
+    const float freq = 0.032f + (float)r * 0.006f;
+    const float amp = 9.0f + (float)r * 2.5f;
+    uint16_t cLow, cHigh;
+    if (r == 0) { cLow = rgb565(72, 255, 156); cHigh = rgb565(60, 180, 255); }
+    else if (r == 1) { cLow = rgb565(64, 224, 255); cHigh = rgb565(130, 130, 255); }
+    else { cLow = rgb565(190, 120, 255); cHigh = rgb565(255, 110, 200); }
+    for (int x = 0; x < TFT_WIDTH; x++) {
+      const float fx = (float)x;
+      const float yb = baseY
+        + sinf(fx * freq + t * speed + (float)r * 1.7f) * amp
+        + sinf(fx * freq * 2.3f - t * (speed * 0.6f) + (float)r * 0.9f) * (amp * 0.35f);
+      for (int b = 0; b < 6; b++) {
+        const int yy = (int)yb - b * 4;
+        if (yy < 0 || yy >= 108) continue;
+        const uint8_t alpha = (uint8_t)(210 - b * 32);
+        const uint16_t hue = blend565(cLow, cHigh, (uint8_t)(b * 46));
+        ui->fillRect(x, yy, 1, 4, blend565(rgb565(5, 9, 26), hue, alpha));
+      }
+    }
+  }
+  // 远山剪影
+  for (int x = 0; x < TFT_WIDTH; x++) {
+    int h1 = 110 + (int)(sinf((float)x * 0.045f + 0.6f) * 5.0f + sinf((float)x * 0.11f) * 2.0f);
+    if (h1 < 100) h1 = 100;
+    if (h1 > 126) h1 = 126;
+    ui->fillRect(x, h1, 1, TFT_HEIGHT - h1, rgb565(3, 6, 15));
+    int h2 = 119 + (int)(sinf((float)x * 0.07f + 2.1f) * 4.0f);
+    if (h2 < 112) h2 = 112;
+    if (h2 > 127) h2 = 127;
+    ui->fillRect(x, h2, 1, TFT_HEIGHT - h2, rgb565(1, 3, 9));
+  }
+}
+
+// 12 星际穿梭：从中心向外加速飞出的星流拖尾
+static void drawAnimWarp(uint32_t now) {
+  const uint16_t bg = rgb565(2, 4, 12);
+  ui->fillScreen(bg);
+  const int cx = 80, cy = 64;
+  for (int i = 0; i < 5; i++) {
+    const int r = 30 - i * 5;
+    const uint8_t a = (uint8_t)(20 + i * 24);
+    ui->fillCircle(cx, cy, r, blend565(bg, rgb565(24, 52, 120), a));
+  }
+  const float t = (float)now * 0.001f;
+  const float tau = 6.2831853f;
+  for (int i = 0; i < 120; i++) {
+    const uint32_t h1 = (uint32_t)(i + 1) * 2654435761u;
+    const uint32_t h2 = (uint32_t)(i + 7) * 40503u + 11u;
+    const float ang = (float)(h1 & 0xFFFFu) * (tau / 65536.0f);
+    const float baseR = 0.16f + (float)((h2 >> 8) & 0xFFu) * (0.84f / 255.0f);
+    const float speed = 0.16f + (float)(h2 % 29u) * 0.008f;
+    const float phase = fmodf(t * speed + (float)((h2 >> 3) % 251u) / 251.0f, 1.0f);
+    const float sc = phase * phase;
+    const int x = cx + (int)(cosf(ang) * baseR * sc * 118.0f * 1.28f);
+    const int y = cy + (int)(sinf(ang) * baseR * sc * 118.0f * 0.92f);
+    if (x < -4 || x > TFT_WIDTH + 4 || y < -4 || y > TFT_HEIGHT + 4) continue;
+    uint16_t base = rgb565(232, 242, 255);
+    if ((i % 5) == 1) base = rgb565(110, 214, 255);
+    else if ((i % 5) == 3) base = rgb565(196, 150, 255);
+    else if ((i % 7) == 2) base = rgb565(255, 188, 130);
+    const uint16_t col = blend565(bg, base, (uint8_t)(55.0f + phase * 200.0f));
+    const float prev = phase - 0.05f;
+    if (prev > 0.0f) {
+      const float psc = prev * prev;
+      const int px = cx + (int)(cosf(ang) * baseR * psc * 118.0f * 1.28f);
+      const int py = cy + (int)(sinf(ang) * baseR * psc * 118.0f * 0.92f);
+      if (px >= -2 && px <= TFT_WIDTH + 2 && py >= -2 && py <= TFT_HEIGHT + 2) {
+        ui->drawLine(px, py, x, y, blend565(bg, col, 170));
+      }
+    }
+    if (x >= 0 && x < TFT_WIDTH && y >= 0 && y < TFT_HEIGHT) {
+      ui->drawPixel(x, y, col);
+      if (phase > 0.62f) {
+        ui->drawPixel(x + 1, y, col);
+        ui->drawPixel(x, y + 1, blend565(bg, col, 140));
+      }
+    }
+  }
+  ui->fillCircle(cx, cy, 5, blend565(bg, rgb565(110, 200, 255), 130));
+  ui->fillCircle(cx, cy, 2, blend565(bg, C_TEXT, 220));
+}
+
+// 13 赛博隧道：旋转收缩的霓虹方环向中心无限延伸
+static void drawAnimTunnel(uint32_t now) {
+  const uint16_t bg = rgb565(5, 3, 16);
+  ui->fillScreen(bg);
+  const int cx = 80, cy = 64;
+  const float t = (float)now * 0.001f;
+  ui->fillCircle(cx, cy, 16, rgb565(11, 7, 30));
+  ui->fillCircle(cx, cy, 10, rgb565(20, 10, 44));
+  for (int s = 0; s < 8; s++) {
+    const float a = (float)s * 0.7853982f + t * 0.12f;
+    const int x = cx + (int)(cosf(a) * 130.0f);
+    const int y = cy + (int)(sinf(a) * 130.0f);
+    ui->drawLine(cx, cy, x, y, rgb565(19, 10, 40));
+  }
+  const int RINGS = 16;
+  for (int k = 0; k < RINGS; k++) {
+    const float z = fmodf(t * 0.24f + (float)k / (float)RINGS, 1.0f);
+    const float size = 4.0f + z * z * 92.0f;
+    const float rot = t * 0.55f + z * 1.7f + (float)k * 0.23f;
+    uint16_t hue = blend565(rgb565(64, 220, 255), rgb565(255, 80, 190), (uint8_t)(z * 255.0f));
+    hue = blend565(hue, rgb565(160, 110, 255),
+                   (uint8_t)((sinf((float)k * 1.1f + t * 0.8f) * 0.5f + 0.5f) * 100.0f));
+    const uint16_t col = blend565(bg, hue, (uint8_t)(90.0f + z * 160.0f));
+    int px[4], py[4];
+    for (int c = 0; c < 4; c++) {
+      const float a = rot + (float)c * 1.5707963f;
+      px[c] = cx + (int)(cosf(a) * size + 0.5f);
+      py[c] = cy + (int)(sinf(a) * size * 0.82f + 0.5f);
+    }
+    for (int c = 0; c < 4; c++) {
+      const int n = (c + 1) & 3;
+      if (z > 0.28f) ui->drawLine(px[c] + 1, py[c], px[n] + 1, py[n], blend565(bg, col, 110));
+      ui->drawLine(px[c], py[c], px[n], py[n], col);
+    }
+    if (z > 0.55f) {
+      for (int c = 0; c < 4; c++) ui->drawPixel(px[c], py[c], blend565(col, C_TEXT, 130));
+    }
+  }
+  ui->fillCircle(cx, cy, 5, blend565(bg, C_CYAN, 130));
+  ui->fillCircle(cx, cy, 2, blend565(bg, C_TEXT, 230));
+}
+
+// 14 霓虹立方：外层主立方 + 内层反向旋转小立方（3D 线框透视投影）
+static void cubeProject(int idx, float ry, float rx, float scale, float persp, int& sx, int& sy) {
+  const float x = (idx & 1) ? 1.0f : -1.0f;
+  const float y = (idx & 2) ? 1.0f : -1.0f;
+  const float z = (idx & 4) ? 1.0f : -1.0f;
+  const float x1 = x * cosf(ry) + z * sinf(ry);
+  const float z1 = -x * sinf(ry) + z * cosf(ry);
+  const float y1 = y * cosf(rx) - z1 * sinf(rx);
+  const float z2 = y * sinf(rx) + z1 * cosf(rx);
+  const float p = persp / (persp + z2);
+  sx = 80 + (int)(x1 * scale * p + 0.5f);
+  sy = 64 + (int)(y1 * scale * p + 0.5f);
+}
+
+static void drawCubeWire(float ry, float rx, float scale, float persp,
+                         uint16_t colA, uint16_t colB, uint16_t bg, float t, bool dots) {
+  int vx[8], vy[8];
+  for (int i = 0; i < 8; i++) cubeProject(i, ry, rx, scale, persp, vx[i], vy[i]);
+  int edge = 0;
+  for (int i = 0; i < 8; i++) {
+    for (int b = 0; b < 3; b++) {
+      if (i & (1 << b)) continue;
+      const int j = i | (1 << b);
+      const uint16_t hue = blend565(colA, colB,
+        (uint8_t)((sinf(t * 0.8f + (float)edge * 0.55f) * 0.5f + 0.5f) * 255.0f));
+      const uint16_t col = blend565(bg, hue, 225);
+      ui->drawLine(vx[i] + 1, vy[i], vx[j] + 1, vy[j], blend565(bg, col, 105));
+      ui->drawLine(vx[i], vy[i], vx[j], vy[j], col);
+      edge++;
+    }
+  }
+  if (dots) {
+    for (int i = 0; i < 8; i++) {
+      ui->fillCircle(vx[i], vy[i], 2, blend565(bg, colA, 150));
+      ui->fillCircle(vx[i], vy[i], 1, C_TEXT);
+    }
+  }
+}
+
+static void drawAnimCube(uint32_t now) {
+  const uint16_t bg = rgb565(4, 5, 16);
+  ui->fillScreen(bg);
+  ui->fillCircle(80, 64, 58, rgb565(7, 8, 26));
+  ui->fillCircle(80, 64, 40, rgb565(10, 11, 34));
+  const float t = (float)now * 0.001f;
+  // 背景轨道粒子
+  for (int i = 0; i < 26; i++) {
+    const float a = (float)i * (6.2831853f / 26.0f) + t * 0.5f;
+    const int x = 80 + (int)(cosf(a) * 64.0f);
+    const int y = 64 + (int)(sinf(a) * 24.0f);
+    ui->drawPixel(x, y, blend565(bg, rgb565(90, 140, 255), 150));
+  }
+  drawCubeWire(-t * 1.15f + 0.5f, t * 0.85f, 15.5f, 5.0f,
+               rgb565(255, 170, 70), rgb565(255, 96, 170), bg, t + 1.7f, false);
+  drawCubeWire(t * 0.9f, 0.58f + sinf(t * 0.6f) * 0.24f, 29.0f, 4.8f,
+               rgb565(64, 224, 255), rgb565(180, 110, 255), bg, t, true);
+}
+
+// 15 心跳脉冲：心电监护仪网格 + 滚动 ECG 波形 + 呼吸心形
+static float ecgWaveAt(float p) {
+  if (p < 0.10f) return 0.0f;
+  if (p < 0.16f) return 4.0f * (p - 0.10f) / 0.06f;          // P 波上升
+  if (p < 0.22f) return 4.0f * (0.22f - p) / 0.06f;          // P 波下降
+  if (p < 0.26f) return 0.0f;
+  if (p < 0.28f) return -3.0f * (p - 0.26f) / 0.02f;         // Q 小凹
+  if (p < 0.305f) return -3.0f + 43.0f * (p - 0.28f) / 0.025f;  // R 尖峰
+  if (p < 0.33f) return 40.0f - 52.0f * (p - 0.305f) / 0.025f;  // S 回落
+  if (p < 0.37f) return -12.0f + 12.0f * (p - 0.33f) / 0.04f;
+  if (p < 0.44f) return 0.0f;
+  if (p < 0.50f) return 7.0f * (p - 0.44f) / 0.06f;          // T 波上升
+  if (p < 0.60f) return 7.0f * (0.60f - p) / 0.10f;          // T 波下降
+  return 0.0f;
+}
+
+static void drawAnimEcg(uint32_t now) {
+  const uint16_t bg = rgb565(2, 10, 12);
+  const uint16_t grid = rgb565(7, 28, 30);
+  const uint16_t gridHi = rgb565(13, 46, 46);
+  ui->fillScreen(bg);
+  for (int x = 0; x < TFT_WIDTH; x += 8) ui->fillRect(x, 0, 1, TFT_HEIGHT, ((x % 32) == 0) ? gridHi : grid);
+  for (int y = 0; y < TFT_HEIGHT; y += 8) ui->fillRect(0, y, TFT_WIDTH, 1, ((y % 32) == 0) ? gridHi : grid);
+  // 顶部状态条
+  ui->fillRect(0, 0, TFT_WIDTH, 12, rgb565(3, 16, 18));
+  ui->fillRect(0, 11, TFT_WIDTH, 1, rgb565(20, 78, 62));
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(rgb565(80, 150, 130), rgb565(3, 16, 18));
+  ui->drawString("HR", 4, 2);
+  ui->setTextColor(rgb565(130, 255, 180), rgb565(3, 16, 18));
+  ui->drawString("72", 20, 2);
+  ui->setTextColor(rgb565(80, 150, 130), rgb565(3, 16, 18));
+  ui->drawString("BPM", 38, 2);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(rgb565(100, 220, 200), rgb565(3, 16, 18));
+  ui->drawString("SpO2 98%", 155, 2);
+  const float t = (float)now * 0.001f;
+  // 随心跳脉动的小心形
+  const float beat = fmodf(t * 1.2f, 1.0f);
+  const bool pulse = beat < 0.15f;
+  const uint16_t hc = pulse ? rgb565(255, 96, 126) : rgb565(120, 42, 58);
+  const int hx = 11, hy = 23;
+  ui->fillCircle(hx - 3, hy, 3, hc);
+  ui->fillCircle(hx + 3, hy, 3, hc);
+  for (int dy = 0; dy < 5; dy++) {
+    const int half = 4 - dy;
+    ui->fillRect(hx - half, hy + 2 + dy, half * 2 + 1, 1, hc);
+  }
+  // 滚动 ECG 波形（约 72 BPM）
+  const float scroll = t * 76.8f;
+  const int baseY = 72;
+  for (int x = 0; x < TFT_WIDTH; x++) {
+    const float p = fmodf(((float)x + scroll) / 64.0f, 1.0f);
+    const float v = ecgWaveAt(p);
+    int y = baseY - (int)(v >= 0.0f ? (v + 0.5f) : (v - 0.5f));
+    if (y < 14) y = 14;
+    if (y > 115) y = 115;
+    const uint16_t core = (v > 18.0f) ? rgb565(210, 255, 225) : rgb565(96, 255, 164);
+    ui->drawPixel(x, y, core);
+    ui->drawPixel(x, y + 1, blend565(bg, rgb565(50, 220, 130), 150));
+    ui->drawPixel(x, y - 1, blend565(bg, rgb565(40, 160, 110), 90));
+  }
+  // 底部导联标识
+  ui->setTextDatum(lgfx::textdatum_t::bottom_left);
+  ui->setTextColor(rgb565(54, 112, 100), bg);
+  ui->drawString("LEAD II", 4, 126);
+  ui->setTextDatum(lgfx::textdatum_t::bottom_right);
+  ui->drawString("25mm/s", 156, 126);
+}
+
 void drawBuiltinAnim(uint32_t now) {
   switch (animPreset) {
-    case 1: drawAnimScan(now); break;
+    case 1: drawCompileAnim(now, BUILD_LANG_CPP); break;
     case 2: drawAnimWave(now); break;
     case 3: drawAnimStars(now); break;
     case 4: drawAnimBounce(now); break;
     case 5: drawAnimRobotEyes(now); break;
+    case 6: drawCompileAnim(now, BUILD_LANG_JS); break;
+    case 7: drawCompileAnim(now, BUILD_LANG_PHP); break;
+    case 8: drawCompileAnim(now, BUILD_LANG_JAVA); break;
+    case 9: drawCompileAnim(now, BUILD_LANG_PY); break;
+    case 10: drawAnimAurora(now); break;
+    case 11: drawAnimWarp(now); break;
+    case 12: drawAnimTunnel(now); break;
+    case 13: drawAnimCube(now); break;
+    case 14: drawAnimEcg(now); break;
     default: drawAnimRain(now); break;
   }
 }
+
 
 void displayPushAnimFrame() {
   if (!animFrameBuf) return;
@@ -4115,6 +4865,8 @@ void displayPushAnimFrame() {
   const uint32_t t0 = micros();
   tft.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(animFrameBuf));
   perfNotePush((uint32_t)(micros() - t0));
+  // 自定义帧 / GIF 直接推送到屏幕，模式切换弹窗同样叠加显示在帧上
+  drawModeToastOn(&tft, millis());
 }
 
 void drawAnimPage(uint32_t now) {
@@ -4123,6 +4875,7 @@ void drawAnimPage(uint32_t now) {
     return;
   }
   drawBuiltinAnim(now);
+  drawModeToast(now);
   uiPush();
 }
 
@@ -5870,6 +6623,7 @@ void drawCurrentPage(uint32_t now) {
     case DPAGE_STATUS:
     default:            drawStatusPage(now); break;
   }
+  drawModeToast(now);
   uiPush();
 }
 
@@ -6053,12 +6807,18 @@ static void drawMenuList(uint32_t now) {
 // v5.5：动态屏保选择器（2 列 × 3 行卡片；短按播放并退出 / 长按返回）
 static void drawAnimPicker() {
   drawBackdrop();
+  const int perPage = 6;   // 2 列 × 3 行
+  const int pages = ((int)ANIM_BUILTIN_COUNT + perPage - 1) / perPage;
+  const int page = (int)animPickIdx / perPage;
   char rb[12];
-  snprintf(rb, sizeof(rb), "%d/%d", animPickIdx + 1, (int)ANIM_BUILTIN_COUNT);
+  snprintf(rb, sizeof(rb), "%d/%d", page + 1, pages);
   drawMenuHeader(pageTitleCn(DPAGE_ANIM), rb, C_GREEN);
-  for (int r = 0; r < (int)ANIM_BUILTIN_COUNT; r++) {
-    const int col = r % 2;
-    const int row = r / 2;
+  const int first = page * perPage;
+  for (int slot = 0; slot < perPage; slot++) {
+    const int r = first + slot;
+    if (r >= (int)ANIM_BUILTIN_COUNT) break;
+    const int col = slot % 2;
+    const int row = slot / 2;
     const int x = 4 + col * 78;
     const int y = 22 + row * 30;
     const bool sel = (r == animPickIdx);
@@ -6073,13 +6833,13 @@ static void drawAnimPicker() {
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(acc, bg);
-    ui->drawString(num, x + 6, y + 14);
+    ui->drawString(num, x + 5, y + 14);
     char nm[24];
-    fitUtf8(nm, sizeof(nm), animPresetShortCn(r), 7, false);
-    drawCn(x + 23, y + 7, nm, sel ? C_TEXT : C_DIM, bg);
-    if (r == animPreset && !animHasFrame) ui->fillCircle(x + 68, y + 6, 2, C_GREEN);
+    fitUtf8(nm, sizeof(nm), animPresetShortCn(r), 8, false);
+    drawCn(x + 20, y + 7, nm, sel ? C_TEXT : C_DIM, bg);
+    if (r == animPreset && !animHasFrame) ui->fillCircle(x + 68, y + 21, 2, C_GREEN);
   }
-  drawHintCenter("短按播放 · 长按返回", C_DIM, C_HEADER);
+  drawHintCenter("旋转翻页 · 短按播放", C_DIM, C_HEADER);
 }
 
 static void menuSetToast(const char* msg) {
@@ -6209,6 +6969,7 @@ static void drawMenuScreen(uint32_t now) {
     case UI_MENU:
     default:             drawMenuList(now); break;
   }
+  drawModeToast(now);
   uiPush();
   menuNeedsRedraw = false;
 }
@@ -6971,12 +7732,28 @@ void applyModeLeds() {
 void displayTick(uint32_t now) {
   if (!disp.present) return;
 
+  // v5.7：模式切换弹窗生命周期——到期后清除状态并强制重绘一次当前页面以擦除弹窗
+  const bool modeToastAlive = modeToastActive(now);
+  bool modeToastSliding = false;
+  if (modeToastMode != MODE_NONE && !modeToastAlive) {
+    modeToastMode = MODE_NONE;
+    disp.dirty = true;
+    disp.lastDraw = 0;
+    menuNeedsRedraw = true;
+    if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+  } else if (modeToastAlive) {
+    const uint32_t remain = (uint32_t)(modeToastUntil - now);
+    const uint32_t age = (remain < MODE_TOAST_MS) ? (MODE_TOAST_MS - remain) : 0;
+    modeToastSliding = (age < 220UL);
+  }
+
   // 系统菜单打开：只绘制菜单界面，暂停自动轮播与其他页面刷新
   // v5.6.1：菜单内容静态，仅在菜单变化或底部临时提示（1.8s）显示期间重绘；
   // 提示到期后 +150ms 内再补绘一次恢复默认底栏，不再无脑 120ms 轮询
   if (uiMode != UI_NORMAL) {
     const bool toastAlive = menuToast[0] && (int32_t)(menuToastUntil + 150UL - now) > 0;
-    if (menuNeedsRedraw || (toastAlive && (uint32_t)(now - disp.lastDraw) >= 120UL)) {
+    const bool modeSlideTick = modeToastSliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
+    if (menuNeedsRedraw || (toastAlive && (uint32_t)(now - disp.lastDraw) >= 120UL) || modeSlideTick) {
       disp.lastDraw = now;
       disp.dirty = false;
       drawMenuScreen(now);
@@ -6998,7 +7775,13 @@ void displayTick(uint32_t now) {
       displayPushAnimFrame();
       return;
     }
-    if (animHasFrame) return;           // 保持最后一帧自定义画面
+    if (animHasFrame) {                 // 保持最后一帧自定义画面；弹窗入场动画期间补推几帧
+      if (modeToastSliding && (uint32_t)(now - disp.lastDraw) >= 30UL) {
+        disp.lastDraw = now;
+        displayPushAnimFrame();
+      }
+      return;
+    }
     if (animStreamActive) return;       // 正在收流：先不抢 SPI，等第一帧
     if ((uint32_t)(now - disp.lastDraw) >= (1000UL / DISPLAY_ANIM_FPS)) {
       disp.lastDraw = now;
@@ -7019,7 +7802,8 @@ void displayTick(uint32_t now) {
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
-  if (!due && !urgent) return;
+  const bool modeSlideTick = modeToastSliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
+  if (!due && !urgent && !modeSlideTick) return;
 
   disp.lastDraw = now;
   disp.dirty = false;
@@ -7997,7 +8781,7 @@ void cmdDisp(const String& args) {
   txOk();
 }
 
-// ANIM preset=<0..4|next|prev>  → 选择内置动画预设并清除自定义帧（立即显示所选内置动画）
+// ANIM preset=<0..14|next|prev>  → 选择内置动画预设并清除自定义帧（立即显示所选内置动画）
 void cmdAnim(const String& args) {
   KvPair kv[4];
   const int n = parsePairs(args, kv, 4);
@@ -8844,7 +9628,7 @@ void setup() {
   Serial.println("ESP32-S3 MacroPad ready (USB HID + WiFi)");
   Serial.printf("Firmware: %s (%s) protocol %d\n", FW_VERSION, FW_BUILD, FW_PROTOCOL);
   Serial.printf("WiFi: %s, state=%s\n", wifiOn ? "enabled" : "disabled", wifiStateKey());
-  Serial.println("Display: ST7735S 160x128, pages=6, Chinese UI, hold knob for menu / game hub");
+  Serial.println("Display: ST7735S 160x128, pages=8, Chinese UI, hold knob for menu / game hub");
   Serial.println("Config: USB serial, type HELP? for commands");
   Serial.println("====================================");
 }

@@ -4,7 +4,13 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
-**v5.6.2 修复（HID 释放加固，防止主机按键 / 修饰键卡住）**：
+**v5.7.0 更新（动态屏保大升级 + 模式切换弹窗）**：
+① **15 个实时生成的动态屏保**：原 6 个动画保留并升级，新增 **JS / PHP / Java / Python 编译**（连同重做的 C++ 编译共 5 种语言编译动画）以及 **极光流带 11 / 星际穿梭 12 / 赛博隧道 13 / 霓虹立方 14 / 心跳脉冲 15**。所有内置动画都由程序按 `millis()` 实时计算并逐帧重绘（30fps），不是预录视频，也不是把固定小段内容反复播放；动画选择器支持 3 页 × 6 个卡片分页（旋转翻页）。
+② **编译动画重做**：原“磁盘编译 02”改为 **C++ 编译 02**，采用终端风格的真实构建流程（配置 → 逐文件编译 → 警告 → 链接 → 产物 / 体积 / 耗时汇总），每轮轮换目标 / 工具链 / 文件顺序，不再出现 3 段内容近距离重复；新增 **JS 编译 07**（Vite / tsc / esbuild 三套流程切换）、**PHP 编译 08**（Composer + `php -l` + Artisan 缓存）、**Java 编译 09**（Maven / Gradle 切换）、**Python 编译 10**（`compileall` / `py_compile` + wheel 打包）。
+③ **模式名不再常驻页面**：设备概览页移除模式名，改为在切换模式时弹出约 1.6 秒的滑入弹窗（中文模式名 + 英文副标题 + 模式徽章），到期自动消失；普通页面、动态屏保（含自定义 GIF 帧）与系统菜单上均生效。
+④ 固件 / 配置工具 / `pc-agent.py` 升级到 **v5.7.0**；串口 **protocol 10** 向后兼容，`CONFIG_VERSION` 保持 5，无新增 NVS 键。
+
+**v5.6.2 修复（历史 · HID 释放加固，防止主机按键 / 修饰键卡住）**：
 ① **组合键 / 媒体键结束补发零报文**：`executeKeyCombo()` / `tapConsumer()` / 横向滚动 / `resetHIDStates()` 在松开时连续补发“全部松开”报文，并处理 `Consumer.release()` 失败重试，避免 USB 端点忙或主机未就绪时松开报文静默丢失。
 ② **空闲周期兜底**：主循环每 400ms 向主机补发键盘 / 媒体键零报文并松开鼠标按键（`hidIdleGuard()`），即使某次松开报文丢失，卡住的 Ctrl / Alt / Shift / Win 也会在 0.4s 内自动清除；`PERF?` 追加 `hidGuards` 诊断计数。
 ③ **`LOCK` 自动解锁防误触**：只有持续 ≥4s 的配置工具连接断开才自动解锁，`pc-agent --yield-port` 的短 DTR 脉冲不再误清锁定；版本 **v5.6.2** / 串口 **protocol 10**（向后兼容）。
@@ -44,10 +50,10 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.6.2-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.7.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v5.6.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.7.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -117,13 +123,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **改键时自动锁定**：网页连接设备后按键不会发到电脑，可以放心按。
 - **布局总览**：网页里一眼看到当前模式下每个键、编码器的作用，按实体键会实时高亮。
 - **预设模板**：办公 / 媒体 / 游戏三套布局一键应用，也可导出 JSON 分享给别人。
-- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 6 页屏幕状态与游戏模式页面）。
+- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 8 页屏幕状态 / 游戏中心 / 音乐中心 / 时钟中心 / 15 个动态屏保）。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
 - **1.8 寸彩色中文屏幕（v5.5 共 8 页）**：ST7735S 160×128 横屏，正式模式名称：**设备概览 / 主机监控 / 天气信息 / 动态屏保 / 网络信息 / 游戏中心（仅手柄模式）/ 音乐中心 / 时钟中心**；
   音乐中心 3 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台，长按切换）+ **真实 16 段音频频谱律动**（WASAPI 回环）+ 平滑滚动歌词 + 歌名 / 歌手 / 进度（`pc-agent.py` SMTC + 酷狗只读内存时间轴 + 网易云歌词，UDP 20780）；时钟中心 4 套表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日，秒表与倒计时为独立全屏动画界面（漏斗 + 环形进度，单击暂停 / 长按退回时钟表盘）；
   渐变背景、圆角卡片、图标顶栏、药丸页码与提示、渐变进度条；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
 - **流畅动画（v5.2）**：TFT SPI 写时钟 27→40MHz（`TFT_SPI_WRITE_HZ` 可调回 27MHz）；动画页 30fps；游戏模式 30fps。
-- **6 个动态屏保（v5.5）**：动态屏保页**全屏纯展示（无标题 / 无页码）**——`0` 代码雨 01、`1` **磁盘编译 02**（无限扫描 / 编译日志流，无进度条）、`2` 霓虹示波 03、`3` **黑洞视界 04**（吸积盘 + 事件视界 + 光子环，星流被吸入）、`4` 霓虹弹球 05、`5` **智能之眼 06**（机器人双眼，时不时眨眼并灵动左右看）；未收到自定义帧时播放所选屏保，屏保页**长按**打开动画选择器（或配置工具 / `ANIM preset=` 切换并写入 NVS `animPreset`）。
+- **15 个动态屏保（v5.7）**：动态屏保页**全屏纯展示（无标题 / 无页码）**——`0` 代码雨 01、`1` **C++ 编译 02**（真实终端构建日志）、`2` 霓虹示波 03、`3` 黑洞视界 04、`4` 霓虹弹球 05、`5` 智能之眼 06、`6` **JS 编译 07**（Vite / tsc / esbuild）、`7` **PHP 编译 08**（Composer / Artisan）、`8` **Java 编译 09**（Maven / Gradle）、`9` **Python 编译 10**（compileall / wheel）、`10` **极光流带 11**、`11` **星际穿梭 12**、`12` **赛博隧道 13**、`13` **霓虹立方 14**、`14` **心跳脉冲 15**；全部由程序按 `millis()` 实时绘制（30fps）。未收到自定义帧时播放所选屏保，屏保页**长按**打开动画选择器（15 个动画 2×3 分页，旋转翻页；或配置工具 / `ANIM preset=0..14` 切换并写入 NVS `animPreset`）。
 - **在线工具直接推本地 GIF / 图片（v5.2 / v5.3 / v5.4）**：配置工具“动态屏保 · 内置动画 / 本地 GIF / 图片推流”卡片选择本地 GIF / PNG / JPG / WebP，浏览器内解码并缩放居中为 160×128 RGB565，通过 `ANIMSTREAM` 直接推送到动态屏保页，**无需运行 pc-agent.py**。
   v5.3 修复图片 / GIF 颜色错乱（RGB565 字节序 + v5.3.1 `TFT_RGB_ORDER 1` 红蓝通道修正），**单张静态图片只发送 1 帧并直接保持显示**（不再循环推流）；静态图片限制 ≤ **1 MB**、≤ **1000×1000 像素**，GIF 限制 ≤ 4 MB、≤ 1000×1000、**≤ 10 帧**（v5.4 为流畅度降低上限并优化 32KB/轮搬运消除起始卡顿），超限直接拒绝解析。
 - **游戏中心（v5.1 / v5.3）**：模式开关拨到**手柄（GAMEPAD）**时屏幕自动显示第 6 页「游戏模式」，其他模式下不会出现、也无法切换。
@@ -168,14 +174,14 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
-│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.6.2 固件（Arduino IDE 打开这个）
+│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.7.0 固件（Arduino IDE 打开这个）
 │   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
 │       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       ├── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       └── v4.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   ├── config-tool.html            # 当前 v5.6.2 配置工具（Chrome / Edge；8 页屏幕 + 6 动态屏保 + 本地图片/GIF 推流 + 文件限制）
-│   ├── pc-agent.py                 # v5.6.2 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
+│   ├── config-tool.html            # 当前 v5.7.0 配置工具（Chrome / Edge；8 页屏幕 + 15 动态屏保 + 本地图片/GIF 推流 + 文件限制）
+│   ├── pc-agent.py                 # v5.7.0 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
 │   ├── install-autostart.ps1       # v5.1.0：一键安装 / 卸载 pc-agent 开机自启（默认共享串口、隐藏运行，-Remove 卸载）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html

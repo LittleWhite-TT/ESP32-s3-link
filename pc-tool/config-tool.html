@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.6.2 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.7.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -784,14 +784,23 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <div class="row" id="animPresetRow">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="animPresetSel">内置动画（没有自定义帧时循环播放，共 6 个；屏保页长按也可选择）</label>
+          <label class="field" for="animPresetSel">内置动画（没有自定义帧时循环播放，共 15 个；屏保页长按也可选择）</label>
           <select id="animPresetSel">
             <option value="0">代码雨 01</option>
-            <option value="1">磁盘编译 02</option>
+            <option value="1">C++ 编译 02</option>
             <option value="2">霓虹示波 03</option>
             <option value="3">黑洞视界 04</option>
             <option value="4">霓虹弹球 05</option>
             <option value="5">智能之眼 06</option>
+            <option value="6">JS 编译 07</option>
+            <option value="7">PHP 编译 08</option>
+            <option value="8">Java 编译 09</option>
+            <option value="9">Python 编译 10</option>
+            <option value="10">极光流带 11</option>
+            <option value="11">星际穿梭 12</option>
+            <option value="12">赛博隧道 13</option>
+            <option value="13">霓虹立方 14</option>
+            <option value="14">心跳脉冲 15</option>
           </select>
         </div>
         <div class="grow" style="min-width:110px;max-width:170px;display:flex;align-items:flex-end">
@@ -1100,8 +1109,21 @@ const IMG_MAX_DIM = 1000;                     // 单边最大 1000px
 const IMG_MAX_AREA = 1000 * 1000;             // 像素面积最大 1,000,000
 const ANIM_END_BYTES = new Uint8Array([0xA5, 0x5A, 0x00]);
 const ANIM_PRESET_FALLBACK = [
-  { id: 0, name: '代码雨 01' }, { id: 1, name: '磁盘编译 02' }, { id: 2, name: '霓虹示波 03' },
-  { id: 3, name: '黑洞视界 04' }, { id: 4, name: '霓虹弹球 05' }, { id: 5, name: '智能之眼 06' }
+  { id: 0, name: '代码雨 01' },
+  { id: 1, name: 'C++ 编译 02' },
+  { id: 2, name: '霓虹示波 03' },
+  { id: 3, name: '黑洞视界 04' },
+  { id: 4, name: '霓虹弹球 05' },
+  { id: 5, name: '智能之眼 06' },
+  { id: 6, name: 'JS 编译 07' },
+  { id: 7, name: 'PHP 编译 08' },
+  { id: 8, name: 'Java 编译 09' },
+  { id: 9, name: 'Python 编译 10' },
+  { id: 10, name: '极光流带 11' },
+  { id: 11, name: '星际穿梭 12' },
+  { id: 12, name: '赛博隧道 13' },
+  { id: 13, name: '霓虹立方 14' },
+  { id: 14, name: '心跳脉冲 15' }
 ];
 const gif = {
   playing: false, decoding: false, decoded: null, fileName: '', loopPromise: null,
@@ -1112,9 +1134,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.6.2';
+const TOOL_VERSION = '5.7.0';
 const UI_VERSIONS = [
-  { id: 'v5.6.2', label: 'v5.6.2 · 最新固件（HID 释放加固：防修饰键卡住 + LOCK 自动解锁防误触）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.7.0', label: 'v5.7.0 · 最新固件（15 个动态屏保 / 5 种语言编译动画 / 模式切换弹窗）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1811,7 +1833,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.6.2-demo', build: 'demo', protocol: 10,
+      version: '5.7.0-demo', build: 'demo', protocol: 10,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 8 },
@@ -1834,7 +1856,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.6.2-demo',
+      version: '5.7.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2293,7 +2315,7 @@ async function demoConnect() {
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats'];
-  state.version = '5.6.2-demo';
+  state.version = '5.7.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
