@@ -118,6 +118,18 @@
  *     到期自动重绘擦除；开机首次上电不弹窗
  *   - 动态屏保选择器改为 2×3 分页（3 页），旋转到页边缘自动翻页
  *   - 串口协议保持 protocol 10；INFO? animPresets[] 返回 15 项；ANIM preset=0..14|next|prev
+ *
+ * v5.8.0 变更要点：
+ *   - 天气中心 4 套动态界面：0 晴空卡片 / 1 动态天空 / 2 气象仪表 / 3 雷达回波（25fps 实时动画：
+ *     动态天气图标、云层 / 雨雪 / 雷暴 / 雾、温度仪表、水波湿度、旋转风车、雷达扫描与目标光点）
+ *   - 音乐中心扩展到 6 种播放器样式：原 0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台 + 3 频谱舞台 /
+ *     4 复古磁带 / 5 声波星球；时钟中心扩展到 7 种表盘：原 4 种 + 4 翻页时钟 / 5 辉光管 / 6 世界时钟
+ *   - 页面标题（“音乐中心 7/8”“时钟中心”等）不再常驻页面顶栏，改为切页时弹出约 1.5s 滑入弹窗
+ *     （页面标题 + 页码 + 英文副标题），到期自动擦除；模式切换弹窗保留
+ *   - 三款游戏等待动画全部重做：DiRT 起步灯架 + 尾灯红光 + 尘土；ETS2 城市天际线 + 路灯 + 双闪 + 排烟；
+ *     CS2 战术雷达扫描 + 移动目标 + 锁定框
+ *   - 新增 WX / WX? 命令与 wxStyle NVS 键；INFO? 追加 weatherStyles[]；DISP? / WEA? 追加 wxStyle 等字段；
+ *     FW_PROTOCOL 保持 10，CONFIG_VERSION 保持 5
  */
 
 #include <Preferences.h>
@@ -136,7 +148,7 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.7.0"
+#define FW_VERSION "5.8.0"
 #define FW_BUILD   "2026-12-20"
 #define FW_PROTOCOL 10
 
@@ -286,6 +298,9 @@ Mode currentMode = MODE_NONE;
 // v5.7：模式切换弹窗（仅切换时短暂显示，页面内不再常驻模式名）
 Mode modeToastMode = MODE_NONE;
 uint32_t modeToastUntil = 0;
+// v5.8：切页弹窗（页面标题 / 页码只在切换页面时短暂显示，页面内不再常驻标题）
+int8_t pageToastPage = -1;
+uint32_t pageToastUntil = 0;
 
 int btnAction[10];
 KeyMap neutralMap[10];
@@ -498,6 +513,10 @@ char     wxLastError[32]   = "";
 bool     wxGeoResolved     = false;
 float    wxResolvedLat     = 0.0f;
 float    wxResolvedLon     = 0.0f;
+// v5.4/v5.8：天气页面样式（0 晴空卡片 / 1 动态天空 / 2 气象仪表 / 3 雷达回波）
+const uint8_t WEATHER_STYLE_COUNT = 4;
+uint8_t  weatherStyle      = 0;       // NVS wxStyle
+const char* weatherStyleNameCn(int style);
 
 // 屏幕系统菜单状态机：常态 / 主菜单(含页面快捷设置) / 子页面选择 / 数值编辑 / 确认框 / v5.5 动态屏保选择器
 enum UiMode : uint8_t { UI_NORMAL = 0, UI_MENU, UI_PAGE_SELECT, UI_EDIT, UI_CONFIRM, UI_ANIM_PICK };
@@ -552,6 +571,9 @@ void cmdClock(const String& args);
 void cmdClockQuery();
 void cmdMusic(const String& args);
 void cmdMusicQuery();
+void cmdWeatherStyle(const String& args);
+void showModeToast(Mode m);
+void showPageToast(int page);
 void clockToolsTick(uint32_t now);
 void musicTick(uint32_t now);
 const char* clockStyleShortCn(int style);
@@ -574,6 +596,7 @@ const uint32_t ANIM_STREAM_TIMEOUT_MS = 3000;   // 超过 3 秒没有新字节�
 const uint32_t DISPLAY_AUTO_ROTATE_MS = 8000;   // 自动轮播间隔
 const uint8_t  DISPLAY_ANIM_FPS = 30;           // 内置动画帧率（30 fps，每帧由程序实时计算重绘）
 const uint32_t MODE_TOAST_MS = 1600;            // v5.7：模式切换弹窗显示时长
+const uint32_t PAGE_TOAST_MS = 1500;            // v5.8：切页弹窗显示时长
 const uint32_t ENC_SW_LONG_PRESS_MS = 650;      // 编码器按键长按阈值：常态打开系统菜单，菜单内返回/取消
 const uint32_t ENC_SW_DOUBLE_CLICK_MS = 320;    // v5.1：常态下两次短按的间隔窗口（窗口内第二下 = 双击切页；单按动作延后窗口执行）
 
@@ -722,14 +745,14 @@ float musicSpecPeak[MUSIC_BAND_COUNT] = {};
 float musicLevelSmooth = 0.0f;
 float musicBeatSmooth = 0.0f;
 uint32_t musicVisualLastAt = 0;
-// v5.5：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台）
-const uint8_t MUSIC_STYLE_COUNT = 3;
+// v5.5/v5.8：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台 / 3 频谱舞台 / 4 复古磁带 / 5 声波星球）
+const uint8_t MUSIC_STYLE_COUNT = 6;
 uint8_t musicStyle = 0;   // NVS musicStyle
 const char* musicStyleNameCn(int style);
 
-// ================= v5.4 时钟模式（样式 / 秒表 / 倒计时 / 农历） =================
-const uint8_t CLOCK_STYLE_COUNT = 4;
-uint8_t clockStyle = 0;        // NVS clockStyle 0..3
+// ================= v5.4/v5.8 时钟模式（样式 / 秒表 / 倒计时 / 农历） =================
+const uint8_t CLOCK_STYLE_COUNT = 7;   // 0 流光极简 / 1 霓虹矩阵 / 2 经典腕表 / 3 巨幕秒数 / 4 翻页时钟 / 5 辉光管 / 6 世界时钟
+uint8_t clockStyle = 0;        // NVS clockStyle 0..6
 bool clockBeep = true;         // NVS clockBeep：计时蜂鸣
 uint16_t cdSetMin = 5;         // NVS cdMin：倒计时设定（分钟，1..180）
 bool swRunning = false;
@@ -1762,8 +1785,7 @@ void updateMode(bool force) {
   if (oldMode != newMode) {
     if (oldMode != MODE_NONE) {
       // 开机首次上电不弹窗；只有真正切档时才弹出短暂提示（约 1.6s 后自动消失）
-      modeToastMode = newMode;
-      modeToastUntil = millis() + MODE_TOAST_MS;
+      showModeToast(newMode);
       disp.lastDraw = 0;
       disp.dirty = true;
       menuNeedsRedraw = true;
@@ -2069,6 +2091,11 @@ void cmdInfo() {
   for (int i = 0; i < (int)ANIM_BUILTIN_COUNT; i++) {
     if (i) j += ",";
     j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += animPresetNameCn(i); j += "\"}";
+  }
+  j += "],\"weatherStyles\":[";
+  for (int i = 0; i < (int)WEATHER_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += weatherStyleNameCn(i); j += "\"}";
   }
   j += "],\"clockStyles\":[";
   for (int i = 0; i < (int)CLOCK_STYLE_COUNT; i++) {
@@ -2440,11 +2467,12 @@ void handleCommand(const String& raw) {
   if (line == "MUSIC?") { cmdMusicQuery(); return; }
   if (line == "PC?") { cmdPcQuery(); return; }
   if (line == "WEA?") { cmdWeatherQuery(); return; }
+  if (line == "WX?") { cmdWeatherQuery(); return; }
   if (line == "WIFI?") { cmdWifiQuery(); return; }
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIM preset=0..5|next|prev | CLOCK style=0..3|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..2|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? WX? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..6|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..5|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -2481,6 +2509,7 @@ void handleCommand(const String& raw) {
   if (line.startsWith("DISP ")) { cmdDisp(line.substring(5)); return; }
   if (line.startsWith("CLOCK ")) { cmdClock(line.substring(6)); return; }
   if (line.startsWith("MUSIC ")) { cmdMusic(line.substring(6)); return; }
+  if (line.startsWith("WX ")) { cmdWeatherStyle(line.substring(3)); return; }
   if (line.startsWith("ANIM ")) { cmdAnim(line.substring(5)); return; }
   if (line == "ANIMSTREAM") { cmdAnimStream(); return; }
   if (line == "ANIMCLEAR") { cmdAnimClear(); return; }
@@ -3081,8 +3110,10 @@ static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_
   ui->drawString(text, x, y);
 }
 
-// 普通页面顶栏：深色顶栏 + 左侧主题色图标徽章 + 底部渐隐彩线 + 右侧页码胶囊
+// 普通页面顶栏（v5.8）：不再常驻页面标题与页码，只保留深色顶栏 + 主题色徽章 + 渐隐彩线；
+// 标题（如“音乐中心 7/8”）改为切页时由 drawOverlayToast() 短暂弹窗显示。
 static void drawHeader(const char* title, uint16_t accent) {
+  (void)title;
   ui->fillRect(0, 0, TFT_WIDTH, 18, C_HEADER);
   for (int x = 0; x < TFT_WIDTH; x += 8) {
     const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
@@ -3091,20 +3122,6 @@ static void drawHeader(const char* title, uint16_t accent) {
   ui->fillRoundRect(4, 2, 14, 13, 4, accent);
   ui->fillCircle(11, 8, 3, C_HEADER);
   ui->fillCircle(11, 8, 1, C_TEXT);
-  char tbuf[48];
-  fitUtf8(tbuf, sizeof(tbuf), title, 16, true);
-  ui->setFont(cnFont());
-  ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(C_TEXT, C_HEADER);
-  ui->drawString(tbuf, 22, 9);
-  char buf[10];
-  snprintf(buf, sizeof(buf), "%d/%d", (int)disp.page + 1, (int)DPAGE_COUNT);
-  ui->fillRoundRect(132, 3, 24, 11, 5, C_CARD_HI);
-  ui->drawRoundRect(132, 3, 24, 11, 5, blend565(accent, C_LINE, 110));
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::middle_center);
-  ui->setTextColor(C_TEXT, C_CARD_HI);
-  ui->drawString(buf, 144, 9);
 }
 
 // 系统菜单 / 子页面顶栏：深色顶栏 + 主题色图标 + 右侧信息胶囊
@@ -3279,6 +3296,9 @@ const char* musicStyleNameCn(int style) {
   switch (style) {
     case 1: return "沉浸歌词";
     case 2: return "霓虹电台";
+    case 3: return "频谱舞台";
+    case 4: return "复古磁带";
+    case 5: return "声波星球";
     default: return "流光唱片";
   }
 }
@@ -3323,15 +3343,53 @@ static const char* modeGlyph(Mode m) {
   }
 }
 
+static const char* pageSubTitleEn(int page) {
+  switch (page) {
+    case DPAGE_STATUS:  return "DEVICE STATUS";
+    case DPAGE_PC:      return "HOST MONITOR";
+    case DPAGE_WEATHER: return "WEATHER INFO";
+    case DPAGE_ANIM:    return "SCREENSAVER";
+    case DPAGE_NET:     return "NETWORK INFO";
+    case DPAGE_GAME:    return "GAME CENTER";
+    case DPAGE_MUSIC:   return "MUSIC CENTER";
+    case DPAGE_CLOCK:   return "CLOCK CENTER";
+    default:            return "PAGE";
+  }
+}
+
 static inline bool modeToastActive(uint32_t now) {
   return modeToastMode != MODE_NONE && (int32_t)(modeToastUntil - now) > 0;
 }
+static inline bool pageToastActive(uint32_t now) {
+  return pageToastPage >= 0 && (int32_t)(pageToastUntil - now) > 0;
+}
+static inline bool overlayToastActive(uint32_t now) {
+  return modeToastActive(now) || pageToastActive(now);
+}
 
-// v5.7：模式切换弹窗（画在页面内容之上，约 1.6 秒后自动消失；仅切换模式时出现）
-static void drawModeToastOn(lgfx::LovyanGFX* g, uint32_t now) {
-  if (!modeToastActive(now)) return;
-  const uint32_t remain = (uint32_t)(modeToastUntil - now);
-  const uint32_t age = (remain < MODE_TOAST_MS) ? (MODE_TOAST_MS - remain) : 0;
+// 弹窗触发入口：模式切换 / 页面切换各自调用，后触发者覆盖前一个
+void showModeToast(Mode m) {
+  modeToastMode = m;
+  modeToastUntil = millis() + MODE_TOAST_MS;
+  pageToastPage = -1;
+  pageToastUntil = 0;
+}
+
+void showPageToast(int page) {
+  if (page < 0 || page >= (int)DPAGE_COUNT) return;
+  if (uiMode != UI_NORMAL) return;   // 菜单内切页沿用菜单自身的“已切换到”提示
+  pageToastPage = (int8_t)page;
+  pageToastUntil = millis() + PAGE_TOAST_MS;
+  modeToastMode = MODE_NONE;
+  modeToastUntil = 0;
+}
+
+// v5.7/v5.8：通用滑入弹窗（画在页面内容之上，短暫显示后自动消失）
+static void drawToastCard(lgfx::LovyanGFX* g, uint32_t now, uint32_t until, uint32_t dur,
+                          uint16_t accent, const char* glyph, const char* title, const char* subtitle) {
+  const uint32_t remain = (uint32_t)(until - now);
+  if (remain == 0 || remain > dur + 50UL) return;
+  const uint32_t age = (remain < dur) ? (dur - remain) : 0;
   int oy = 0;
   if (age < 220UL) {
     const float u = (float)age / 220.0f;
@@ -3340,39 +3398,53 @@ static void drawModeToastOn(lgfx::LovyanGFX* g, uint32_t now) {
   }
   const int x = 18, y = 44 + oy, w = 124, h = 40;
   if (y + h < 0) return;
-  const uint16_t accent = modeAccentColor(modeToastMode);
   const uint16_t body = rgb565(15, 23, 46);
   const uint16_t bodyHi = rgb565(26, 40, 76);
   const uint16_t shadow = rgb565(3, 5, 13);
+  const uint16_t badgeBg = blend565(accent, body, 160);
   g->fillRoundRect(x + 2, y + 3, w, h, 9, shadow);
   g->fillRoundRect(x, y, w, h, 9, body);
   g->fillRoundRect(x + 2, y + 1, w - 4, 2, 1, bodyHi);
   g->drawRoundRect(x, y, w, h, 9, accent);
   g->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 8, blend565(accent, body, 130));
-  // 左侧模式徽章
-  g->fillRoundRect(x + 7, y + 8, 26, 24, 7, blend565(accent, body, 160));
+  // 左侧徽章（模式字母 / 页码）
+  g->fillRoundRect(x + 7, y + 8, 26, 24, 7, badgeBg);
   g->drawRoundRect(x + 7, y + 8, 26, 24, 7, accent);
   g->setFont(&lgfx::fonts::Font2);
   g->setTextSize(1.0f);
   g->setTextDatum(lgfx::textdatum_t::middle_center);
-  g->setTextColor(accent, blend565(accent, body, 160));
-  g->drawString(modeGlyph(modeToastMode), x + 20, y + 20);
-  // 中文模式名 + 英文副标题
+  g->setTextColor(accent, badgeBg);
+  g->drawString(glyph, x + 20, y + 20);
+  // 中文标题 + 英文副标题
   g->setFont(cnFont());
   g->setTextSize(1.0f);
   g->setTextDatum(lgfx::textdatum_t::top_left);
   g->setTextColor(C_TEXT, body);
-  g->drawString(modeTitleCn(modeToastMode), x + 40, y + 6);
+  g->drawString(title, x + 40, y + 6);
   g->setFont(&lgfx::fonts::Font0);
   g->setTextSize(1.0f);
   g->setTextDatum(lgfx::textdatum_t::top_left);
   g->setTextColor(blend565(accent, C_TEXT, 120), body);
-  g->drawString(modeSubTitleEn(modeToastMode), x + 40, y + 24);
+  g->drawString(subtitle, x + 40, y + 24);
   g->fillCircle(x + w - 11, y + 10, 2, accent);
 }
 
-static void drawModeToast(uint32_t now) {
-  drawModeToastOn(ui, now);
+static void drawOverlayToastOn(lgfx::LovyanGFX* g, uint32_t now) {
+  if (modeToastActive(now)) {
+    drawToastCard(g, now, modeToastUntil, MODE_TOAST_MS, modeAccentColor(modeToastMode),
+                  modeGlyph(modeToastMode), modeTitleCn(modeToastMode), modeSubTitleEn(modeToastMode));
+  } else if (pageToastActive(now)) {
+    const int pg = (int)pageToastPage;
+    char title[40], glyph[4];
+    snprintf(title, sizeof(title), "%s %d/%d", pageTitleCn(pg), pg + 1, (int)DPAGE_COUNT);
+    snprintf(glyph, sizeof(glyph), "%d", pg + 1);
+    drawToastCard(g, now, pageToastUntil, PAGE_TOAST_MS, pageAccentColor(pg),
+                  glyph, title, pageSubTitleEn(pg));
+  }
+}
+
+static void drawOverlayToast(uint32_t now) {
+  drawOverlayToastOn(ui, now);
 }
 
 // ---------- WiFi 状态描述（页面 / 菜单 / 串口共用） ----------
@@ -3572,7 +3644,34 @@ void drawPcPage(uint32_t now) {
 
 }
 
-// ---------- 第 3 页：天气 ----------
+static void drawThickArc(int cx, int cy, int rOuter, int rInner, float aStart, float aEnd, uint16_t col);
+
+// ---------- 第 3 页：天气（v5.8：4 套动态样式 + 实时动画） ----------
+const char* weatherStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "动态天空";
+    case 2: return "气象仪表";
+    case 3: return "雷达回波";
+    default: return "晴空卡片";
+  }
+}
+const char* weatherStyleShortCn(int style) { return weatherStyleNameCn(style); }
+
+static uint16_t weatherStyleAccent(int style) {
+  switch (style) {
+    case 1: return C_SKY;
+    case 2: return C_CYAN;
+    case 3: return rgb565(80, 240, 170);
+    default: return C_BLUE;
+  }
+}
+
+static bool wxCodeRain(int code) { return (code >= 51 && code <= 67) || (code >= 80 && code <= 82); }
+static bool wxCodeSnow(int code) { return (code >= 71 && code <= 77) || code == 85 || code == 86; }
+static bool wxCodeThunder(int code) { return code >= 95; }
+static bool wxCodeFog(int code) { return code == 45 || code == 48; }
+static bool wxCodeClear(int code) { return code == 0 || code == 1; }
+
 static void drawSunIcon(int cx, int cy) {
   ui->fillCircle(cx, cy, 11, C_SUN);
   for (int i = 0; i < 8; i++) {
@@ -3592,6 +3691,17 @@ static void drawCloudShape(int cx, int cy, uint16_t col) {
   ui->fillRoundRect(cx - 18, cy + 2, 38, 12, 6, col);
 }
 
+static void drawCloudScaled(int cx, int cy, uint16_t col, float sc) {
+  int r1 = (int)(8.0f * sc); if (r1 < 2) r1 = 2;
+  int r2 = (int)(9.0f * sc); if (r2 < 2) r2 = 2;
+  int r3 = (int)(10.0f * sc); if (r3 < 2) r3 = 2;
+  int h = (int)(12.0f * sc); if (h < 4) h = 4;
+  ui->fillCircle(cx - (int)(10.0f * sc), cy + (int)(2.0f * sc), r1, col);
+  ui->fillCircle(cx + (int)(8.0f * sc), cy + (int)(2.0f * sc), r2, col);
+  ui->fillCircle(cx, cy - (int)(5.0f * sc), r3, col);
+  ui->fillRoundRect(cx - (int)(18.0f * sc), cy + (int)(2.0f * sc), (int)(38.0f * sc), h, h / 2, col);
+}
+
 void drawWeatherIcon(int cx, int cy, int code) {
   if (code == 0 || code == 1) {
     drawSunIcon(cx, cy);
@@ -3603,26 +3713,94 @@ void drawWeatherIcon(int cx, int cy, int code) {
     ui->drawLine(cx - 20, cy + 12, cx + 20, cy + 12, C_CLOUD);
     ui->drawLine(cx - 14, cy + 18, cx + 14, cy + 18, C_CLOUD);
     ui->drawLine(cx - 20, cy + 24, cx + 20, cy + 24, C_CLOUD);
-  } else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+  } else if (wxCodeRain(code)) {
     drawCloudShape(cx, cy - 6, C_CLOUD);
     for (int i = 0; i < 3; i++) {
       const int rx = cx - 12 + i * 12;
       ui->drawLine(rx, cy + 11, rx - 3, cy + 21, C_RAIN);
       ui->drawLine(rx + 1, cy + 11, rx - 2, cy + 21, C_RAIN);
     }
-  } else if ((code >= 71 && code <= 77) || code == 85 || code == 86) {
+  } else if (wxCodeSnow(code)) {
     drawCloudShape(cx, cy - 6, C_CLOUD);
     for (int i = 0; i < 3; i++) {
       const int sx = cx - 12 + i * 12;
       ui->fillCircle(sx, cy + 15, 2, C_TEXT);
       ui->fillCircle(sx + 6, cy + 22, 2, C_TEXT);
     }
-  } else if (code >= 95) {
+  } else if (wxCodeThunder(code)) {
     drawCloudShape(cx, cy - 8, C_CLOUD);
     ui->fillTriangle(cx + 4, cy + 4, cx - 6, cy + 18, cx + 3, cy + 18, C_SUN);
     ui->fillTriangle(cx + 1, cy + 13, cx + 9, cy + 13, cx - 3, cy + 26, C_SUN);
   } else {
     drawCloudShape(cx, cy, C_CLOUD);
+  }
+}
+
+// 动态天气图标（用于卡片 / 仪表等小尺寸场景）
+static void drawSunAnim(int cx, int cy, uint32_t now, uint16_t bg, float sc) {
+  const float t = (float)now * 0.001f;
+  const int r = (int)(11.0f * sc);
+  const int pulse = (int)(sinf(t * 2.4f) * 1.5f * sc);
+  ui->fillCircle(cx, cy, r + 4 + pulse, blend565(bg, C_SUN, 70));
+  ui->fillCircle(cx, cy, r + pulse / 2, C_SUN);
+  for (int i = 0; i < 8; i++) {
+    const float a = (float)i * 0.785398f + t * 0.65f;
+    const int x1 = cx + (int)(cosf(a) * (float)(r + 4));
+    const int y1 = cy + (int)(sinf(a) * (float)(r + 4));
+    const int x2 = cx + (int)(cosf(a) * (float)(r + 9));
+    const int y2 = cy + (int)(sinf(a) * (float)(r + 9));
+    ui->drawLine(x1, y1, x2, y2, C_YELLOW);
+  }
+}
+
+static void drawWeatherIconAnim(int cx, int cy, int code, uint32_t now, uint16_t bg) {
+  const float t = (float)now * 0.001f;
+  if (code == 0 || code == 1) {
+    drawSunAnim(cx, cy, now, bg, 1.0f);
+  } else if (code == 2) {
+    drawSunAnim(cx + 9, cy - 8, now, bg, 0.72f);
+    const int dx = (int)(sinf(t * 1.3f) * 2.0f);
+    drawCloudScaled(cx - 4 + dx, cy + 6, C_CLOUD, 0.95f);
+  } else if (wxCodeFog(code)) {
+    const int dx = (int)(sinf(t * 0.9f) * 2.0f);
+    drawCloudScaled(cx + dx, cy - 8, C_CLOUD_D, 0.95f);
+    for (int i = 0; i < 3; i++) {
+      const int off = (int)(sinf(t * 1.1f + (float)i * 1.4f) * 4.0f);
+      ui->fillRoundRect(cx - 20 + off, cy + 10 + i * 6, 40, 2, 1, C_CLOUD);
+    }
+  } else if (wxCodeRain(code)) {
+    const int dx = (int)(sinf(t * 1.2f) * 1.5f);
+    drawCloudScaled(cx + dx, cy - 7, C_CLOUD, 0.95f);
+    for (int i = 0; i < 6; i++) {
+      const uint32_t h = (uint32_t)(i + 3) * 2654435761u;
+      const float ph = fmodf(t * 1.6f + (float)((h >> 9) & 0xFFu) / 255.0f, 1.0f);
+      const int rx = cx - 14 + i * 6 + (int)((h >> 17) % 3u);
+      const int y = cy + 5 + (int)(ph * 16.0f);
+      ui->drawLine(rx, y, rx - 2, y + 5, blend565(bg, C_RAIN, (uint8_t)(255 - ph * 120.0f)));
+    }
+  } else if (wxCodeSnow(code)) {
+    const int dx = (int)(sinf(t * 1.0f) * 1.5f);
+    drawCloudScaled(cx + dx, cy - 7, C_CLOUD, 0.95f);
+    for (int i = 0; i < 6; i++) {
+      const uint32_t h = (uint32_t)(i + 5) * 40503u + 7u;
+      const float ph = fmodf(t * 0.8f + (float)((h >> 7) & 0xFFu) / 255.0f, 1.0f);
+      const int sx = cx - 14 + i * 6 + (int)(sinf(t * 1.8f + (float)i) * 2.0f);
+      const int sy = cy + 5 + (int)(ph * 16.0f);
+      if (sy < cy + 22) ui->fillCircle(sx, sy, (i & 1) ? 1 : 2, C_TEXT);
+    }
+  } else if (wxCodeThunder(code)) {
+    const bool flash = fmodf(t, 2.4f) < 0.16f;
+    drawCloudScaled(cx, cy - 7, flash ? C_TEXT : C_CLOUD, 0.95f);
+    const uint16_t bolt = flash ? C_TEXT : C_YELLOW;
+    ui->fillTriangle(cx + 4, cy + 4, cx - 6, cy + 16, cx + 3, cy + 16, bolt);
+    ui->fillTriangle(cx + 1, cy + 12, cx + 9, cy + 12, cx - 3, cy + 24, bolt);
+    for (int i = 0; i < 3; i++) {
+      const float ph = fmodf(t * 2.0f + (float)i * 0.33f, 1.0f);
+      const int rx = cx - 13 + i * 11;
+      ui->drawLine(rx, cy + 7 + (int)(ph * 8.0f), rx - 2, cy + 12 + (int)(ph * 8.0f), C_RAIN);
+    }
+  } else {
+    drawCloudScaled(cx, cy, C_CLOUD, 0.95f);
   }
 }
 
@@ -3637,40 +3815,63 @@ static const char* aqiGradeCn(int aqi, uint16_t& col) {
   col = C_RED; return "极差";
 }
 
-void drawWeatherPage(uint32_t now) {
+static void drawWeatherInvalid(uint32_t now) {
+  drawBackdrop();
+  drawHeader(pageTitleCn(DPAGE_WEATHER), C_SKY);
+  drawCard(14, 24, 132, 90);
+  const bool blink = ((now / 600UL) & 1U) != 0;
+  const int drift = (int)(sinf((float)now * 0.004f) * 4.0f);
+  drawCloudScaled(TFT_WIDTH / 2 + drift, 44, blink ? C_CLOUD : C_CLOUD_D, 1.0f);
+  drawCn(TFT_WIDTH / 2, 74, "暂无天气数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
+  const char* l2 = "等待 WiFi 连接";
+  uint16_t l2col = C_DIM;
+  if (!wifiOn) { l2 = "WiFi 已关闭"; l2col = C_DIM; }
+  else if (wifiSsid.length() == 0) { l2 = "未配置 WiFi"; l2col = C_ORANGE; }
+  else if (wifiState == WS_CONNECTING) { l2 = "正在连接 WiFi..."; l2col = C_YELLOW; }
+  else if (wifiState == WS_FAILED) { l2 = "WiFi 连接失败"; l2col = C_RED; }
+  else if (wifiState == WS_CONNECTED && !wxOn) { l2 = "在线天气已关闭"; l2col = C_DIM; }
+  else if (wifiState == WS_CONNECTED) { l2 = "正在获取天气..."; l2col = C_CYAN; }
+  drawCn(TFT_WIDTH / 2, 90, l2, l2col, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 104, "请在配置工具设置 WiFi", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+}
+
+// 样式 0：晴空卡片（保留原布局，增加动态天空图标与风线动画）
+static void drawWeatherStyleCard(uint32_t now) {
   drawBackdrop();
   drawHeader(weatherInfo.city[0] ? weatherInfo.city : pageTitleCn(DPAGE_WEATHER), C_SKY);
+  // 顶栏左侧显示城市名（数据标签，不是页面标题）
+  char cityb[28];
+  fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 10, true);
+  drawCn(23, 3, cityb, C_TEXT, C_HEADER);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(C_DIM, C_HEADER);
+  ui->drawString(weatherInfo.source[0] == 'p' ? "PC SYNC" : "WIFI LIVE", 154, 5);
 
-  if (!weatherInfo.valid) {
-    drawCard(14, 24, 132, 90);
-    const bool blink = ((now / 600UL) & 1U) != 0;
-    drawCloudShape(TFT_WIDTH / 2, 46, blink ? C_CLOUD : C_CLOUD_D);
-    drawCn(TFT_WIDTH / 2, 74, "暂无天气数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
-    const char* l2 = "等待 WiFi 连接";
-    uint16_t l2col = C_DIM;
-    if (!wifiOn) { l2 = "WiFi 已关闭"; l2col = C_DIM; }
-    else if (wifiSsid.length() == 0) { l2 = "未配置 WiFi"; l2col = C_ORANGE; }
-    else if (wifiState == WS_CONNECTING) { l2 = "正在连接 WiFi..."; l2col = C_YELLOW; }
-    else if (wifiState == WS_FAILED) { l2 = "WiFi 连接失败"; l2col = C_RED; }
-    else if (wifiState == WS_CONNECTED && !wxOn) { l2 = "在线天气已关闭"; l2col = C_DIM; }
-    else if (wifiState == WS_CONNECTED) { l2 = "正在获取天气..."; l2col = C_CYAN; }
-    drawCn(TFT_WIDTH / 2, 90, l2, l2col, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(TFT_WIDTH / 2, 104, "请在配置工具设置 WiFi", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
-      return;
-  }
-
-  // 主卡片：天空蓝圆角卡片 + 大号温度 + 天气图标 + AQI 胶囊
+  // 主卡片：天空蓝圆角卡片 + 大号温度 + 动态天气图标 + AQI 胶囊
   const uint16_t heroBg = rgb565(22, 56, 108);
   const uint16_t heroHi = rgb565(34, 82, 148);
   ui->fillRoundRect(5, 21, 150, 57, 6, heroBg);
   ui->fillRoundRect(6, 22, 148, 2, 1, heroHi);
   ui->drawRoundRect(5, 21, 150, 57, 6, blend565(C_SKY, C_TEXT, 90));
+  // 卡片内缓慢飘动的云影
+  {
+    const float t = (float)now * 0.001f;
+    const int cx1 = 20 + (int)(fmodf(t * 5.0f + 15.0f, 170.0f));
+    if (cx1 < 100) {
+      ui->fillCircle(cx1, 28, 5, blend565(heroBg, C_CLOUD, 35));
+      ui->fillCircle(cx1 + 7, 27, 6, blend565(heroBg, C_CLOUD, 35));
+      ui->fillRoundRect(cx1 - 4, 28, 22, 5, 2, blend565(heroBg, C_CLOUD, 35));
+    }
+  }
 
   char big[8];
   snprintf(big, sizeof(big), "%d", (int)weatherInfo.temp);
   const int tlen = (int)strlen(big);
   if (tlen >= 3) {
     ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(C_TEXT, heroBg);
     ui->drawString(big, 11, 46);
@@ -3681,6 +3882,7 @@ void drawWeatherPage(uint32_t now) {
     ui->drawString("C", 11 + tw + 3, 34);
   } else {
     ui->setFont(&lgfx::fonts::Font6);
+    ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(C_TEXT, heroBg);
     ui->drawString(big, 11, 45);
@@ -3691,10 +3893,11 @@ void drawWeatherPage(uint32_t now) {
     ui->drawString("C", 11 + tw + 3, 32);
   }
 
-  // 右侧天气图标（带深色圆形衬底）
-  ui->fillCircle(124, 41, 21, rgb565(16, 38, 78));
+  // 右侧动态天气图标（带深色圆形衬底）
+  const uint16_t iconBg = rgb565(16, 38, 78);
+  ui->fillCircle(124, 41, 21, iconBg);
   ui->drawCircle(124, 41, 21, blend565(C_SKY, C_TEXT, 100));
-  drawWeatherIcon(124, 41, (int)weatherInfo.code);
+  drawWeatherIconAnim(124, 41, (int)weatherInfo.code, now, iconBg);
 
   // AQI 胶囊（右下）
   char aqibuf[24];
@@ -3704,9 +3907,10 @@ void drawWeatherPage(uint32_t now) {
     snprintf(aqibuf, sizeof(aqibuf), "AQI %d %s", (int)weatherInfo.aqi, grade);
     const int aw = (int)utf8Cols(aqibuf) * 6 + 12;
     const int ax = 153 - aw;
-    ui->fillRoundRect(ax, 61, aw, 14, 7, blend565(gcol, C_BG, 110));
+    const uint16_t abg = blend565(gcol, C_BG, 110);
+    ui->fillRoundRect(ax, 61, aw, 14, 7, abg);
     ui->drawRoundRect(ax, 61, aw, 14, 7, gcol);
-    drawCn(ax + aw / 2, 68, aqibuf, C_TEXT, blend565(gcol, C_BG, 110), lgfx::textdatum_t::middle_center);
+    drawCn(ax + aw / 2, 68, aqibuf, C_TEXT, abg, lgfx::textdatum_t::middle_center);
   } else {
     drawCn(153, 68, "空气 --", C_DIM, heroBg, lgfx::textdatum_t::middle_right);
   }
@@ -3731,7 +3935,396 @@ void drawWeatherPage(uint32_t now) {
   snprintf(line, sizeof(line), "今日 %d~%dC  风 %s", (int)weatherInfo.tmin, (int)weatherInfo.tmax, wind);
   drawCard(5, 99, 150, 15, C_CARD, C_LINE, 5);
   drawCn(12, 101, line, C_DIM, C_CARD);
+  // 卡片右侧动态风线
+  for (int i = 0; i < 3; i++) {
+    const int off = (int)(fmodf((float)now * 0.035f + (float)i * 9.0f, 18.0f));
+    const int x0 = 148 - 18 + off;
+    ui->fillRect(x0, 103 + i * 3, 5, 1, blend565(C_CARD, C_CYAN, (uint8_t)(90 + i * 45)));
+  }
+}
 
+// 样式 1：动态天空（全屏天气场景：太阳 / 漂浮云 / 雨雪 / 雷暴 / 雾）
+static void drawWeatherStyleSky(uint32_t now) {
+  const int code = (int)weatherInfo.code;
+  const bool th = wxCodeThunder(code);
+  const float t = (float)now * 0.001f;
+  const float thCyc = th ? fmodf(t, 3.0f) : 9.0f;
+  const bool flash = th && thCyc < 0.14f;
+  uint16_t top, bot;
+  if (flash) { top = rgb565(70, 80, 130); bot = rgb565(120, 140, 190); }
+  else if (th) { top = rgb565(8, 6, 24); bot = rgb565(42, 28, 72); }
+  else if (wxCodeRain(code)) { top = rgb565(10, 18, 38); bot = rgb565(34, 58, 90); }
+  else if (wxCodeSnow(code)) { top = rgb565(20, 32, 58); bot = rgb565(86, 112, 150); }
+  else if (wxCodeFog(code)) { top = rgb565(28, 36, 54); bot = rgb565(84, 94, 112); }
+  else if (wxCodeClear(code)) { top = rgb565(12, 48, 110); bot = rgb565(70, 150, 220); }
+  else { top = rgb565(16, 40, 92); bot = rgb565(60, 110, 170); }
+  for (int y = 0; y < TFT_HEIGHT; y += 8) {
+    ui->fillRect(0, y, TFT_WIDTH, 8, blend565(top, bot, (uint8_t)((y * 255) / 124)));
+  }
+
+  // 太阳 / 月亮
+  if (!th && !wxCodeRain(code) && !wxCodeSnow(code)) {
+    drawSunAnim(126, 34, now, top, 1.25f);
+  }
+  // 漂浮云层
+  const int cloudCount = wxCodeClear(code) ? 2 : (code == 2 ? 3 : 5);
+  const uint16_t cloudCol = (wxCodeRain(code) || th) ? rgb565(128, 146, 172) :
+                            (wxCodeSnow(code) || wxCodeFog(code) ? rgb565(190, 202, 220) : rgb565(224, 236, 252));
+  for (int i = 0; i < cloudCount; i++) {
+    const float speed = 3.0f + (float)i * 1.4f;
+    const float x = fmodf((float)(i * 53 + 18) + t * speed, 230.0f) - 35.0f;
+    const float y = 22.0f + (float)(i % 3) * 13.0f + sinf(t * 0.7f + (float)i) * 2.0f;
+    drawCloudScaled((int)x, (int)y, cloudCol, 0.72f + (float)(i % 2) * 0.18f);
+  }
+
+  // 雾带
+  if (wxCodeFog(code)) {
+    for (int i = 0; i < 4; i++) {
+      const int off = (int)(sinf(t * 0.4f + (float)i * 1.3f) * 28.0f);
+      ui->fillRoundRect(-20 + off + i * 15, 78 + i * 8, 140, 4, 2, blend565(bot, C_CLOUD, 110));
+    }
+  }
+  // 雨
+  if (wxCodeRain(code) || th) {
+    for (int i = 0; i < 30; i++) {
+      const uint32_t h = (uint32_t)(i + 1) * 2654435761u;
+      const float sp = 0.9f + (float)((h >> 8) % 100u) * 0.012f;
+      const float ph = fmodf(t * sp + (float)((h >> 16) % 200u) / 200.0f, 1.0f);
+      const int x = (int)((h >> 4) % 190u) - 14 + (int)(ph * 12.0f);
+      const int y = (int)(ph * 148.0f) - 12;
+      const int len = 5 + (int)((h >> 12) % 4u);
+      ui->drawLine(x, y, x - 3, y + len, blend565(bot, C_RAIN, 210));
+    }
+  }
+  // 雪
+  if (wxCodeSnow(code)) {
+    for (int i = 0; i < 30; i++) {
+      const uint32_t h = (uint32_t)(i + 4) * 40503u + 17u;
+      const float sp = 0.16f + (float)((h >> 8) % 60u) * 0.004f;
+      const float ph = fmodf(t * sp + (float)((h >> 16) % 200u) / 200.0f, 1.0f);
+      const int x = (int)((h >> 4) % 180u) + (int)(sinf(t * 1.4f + (float)i) * 9.0f);
+      const int y = (int)(ph * 148.0f) - 8;
+      ui->fillCircle(x, y, ((i % 3) == 0) ? 2 : 1, C_TEXT);
+    }
+  }
+  // 闪电
+  if (flash) {
+    const int bx = 116, by = 30;
+    const int pts[][2] = {{bx, by}, {bx - 10, by + 22}, {bx - 1, by + 22}, {bx - 13, by + 48},
+                          {bx - 3, by + 48}, {bx - 18, by + 76}};
+    for (int i = 0; i < 5; i++) {
+      ui->drawLine(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], C_TEXT);
+      ui->drawLine(pts[i][0] + 1, pts[i][1], pts[i + 1][0] + 1, pts[i + 1][1], C_YELLOW);
+    }
+  }
+
+  // 顶部城市胶囊 + 右上 AQI 胶囊
+  char cityb[28];
+  fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 9, true);
+  const int cw = (int)utf8Cols(cityb) * 6 + 14;
+  ui->fillRoundRect(5, 5, cw, 15, 7, rgb565(8, 14, 30));
+  ui->drawRoundRect(5, 5, cw, 15, 7, blend565(C_SKY, C_LINE, 130));
+  drawCn(12, 7, cityb, C_TEXT, rgb565(8, 14, 30));
+  if (weatherInfo.aqi >= 0) {
+    uint16_t gcol = C_DIM;
+    const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
+    char ab[24];
+    snprintf(ab, sizeof(ab), "AQI %d %s", (int)weatherInfo.aqi, grade);
+    const int aw = (int)utf8Cols(ab) * 6 + 14;
+    const int ax = 155 - aw;
+    const uint16_t abg = blend565(gcol, rgb565(8, 14, 30), 120);
+    ui->fillRoundRect(ax, 5, aw, 15, 7, abg);
+    ui->drawRoundRect(ax, 5, aw, 15, 7, gcol);
+    drawCn(ax + 7, 7, ab, C_TEXT, abg);
+  }
+
+  // 大号温度
+  char big[8];
+  snprintf(big, sizeof(big), "%d", (int)weatherInfo.temp);
+  const uint16_t skyAtTemp = blend565(top, bot, (uint8_t)((66 * 255) / 124));
+  ui->setFont(&lgfx::fonts::Font6);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::middle_left);
+  ui->setTextColor(C_TEXT, skyAtTemp);
+  ui->drawString(big, 12, 66);
+  const int tw = ui->textWidth(big);
+  ui->setFont(&lgfx::fonts::Font2);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(C_YELLOW, skyAtTemp);
+  ui->drawString("C", 12 + tw + 3, 48);
+
+  // 底部信息卡（深色半透明感卡片，保证可读性）
+  const uint16_t cardBg = rgb565(8, 14, 30);
+  drawCard(4, 90, 152, 35, cardBg, blend565(C_SKY, C_LINE, 150), 6);
+  char desc[40];
+  fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 7, true);
+  drawCn(10, 92, desc, C_TEXT, cardBg);
+  char range[24];
+  snprintf(range, sizeof(range), "今日 %d~%dC", (int)weatherInfo.tmin, (int)weatherInfo.tmax);
+  drawCn(152, 92, range, C_CYAN, cardBg, lgfx::textdatum_t::top_right);
+  char met[48];
+  char hum[12], wind[16];
+  if (weatherInfo.humidity >= 0) snprintf(hum, sizeof(hum), "%d%%", (int)weatherInfo.humidity);
+  else strlcpy(hum, "--", sizeof(hum));
+  if (weatherInfo.wind >= 0) snprintf(wind, sizeof(wind), "%dkm/h", (int)weatherInfo.wind);
+  else strlcpy(wind, "--", sizeof(wind));
+  snprintf(met, sizeof(met), "湿 %s   风 %s", hum, wind);
+  drawCn(10, 106, met, C_DIM, cardBg);
+  // 底部小进度/呼吸点：表示数据实时
+  const uint8_t pulse = (uint8_t)((now / 45U) & 0x3FU);
+  ui->fillCircle(147, 111, 2, blend565(cardBg, C_GREEN, (uint8_t)(120 + pulse)));
+}
+
+// 样式 2：气象仪表（温度弧形仪表 + 湿度水波 + 风车 + AQI / 温度范围卡片）
+static void drawWeatherStyleGauge(uint32_t now) {
+  drawBackdrop();
+  drawHeader(weatherInfo.city[0] ? weatherInfo.city : pageTitleCn(DPAGE_WEATHER), C_CYAN);
+  char cityb[28];
+  fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 10, true);
+  drawCn(23, 3, cityb, C_TEXT, C_HEADER);
+  char desch[32];
+  fitUtf8(desch, sizeof(desch), weatherInfo.desc[0] ? weatherInfo.desc : "--", 9, true);
+  drawCn(152, 3, desch, C_SKY, C_HEADER, lgfx::textdatum_t::top_right);
+  const uint16_t cardBg = C_CARD;
+  const uint16_t accent = C_CYAN;
+
+  // 左侧温度仪表
+  drawCard(4, 22, 76, 66, cardBg, blend565(accent, C_LINE, 150), 7);
+  const int cx = 42, cy = 54, rOut = 29, rIn = 25;
+  const float a0 = 2.35619f, a1 = 7.06858f;
+  drawThickArc(cx, cy, rOut, rIn, a0, a1, rgb565(22, 36, 66));
+  int tv = clampInt((int)weatherInfo.temp, -15, 45);
+  const float p = (float)(tv + 15) / 60.0f;
+  const float wob = sinf((float)now * 0.0022f) * 0.012f;
+  const float ang = a0 + p * (a1 - a0) + wob;
+  uint16_t gcol;
+  if (p < 0.33f) gcol = blend565(C_BLUE, C_GREEN, (uint8_t)(p / 0.33f * 255.0f));
+  else if (p < 0.66f) gcol = blend565(C_GREEN, C_YELLOW, (uint8_t)((p - 0.33f) / 0.33f * 255.0f));
+  else gcol = blend565(C_YELLOW, C_RED, (uint8_t)((p - 0.66f) / 0.34f * 255.0f));
+  drawThickArc(cx, cy, rOut, rIn, a0, ang, gcol);
+  // 仪表刻度
+  for (int i = 0; i <= 6; i++) {
+    const float ta = a0 + ((float)i / 6.0f) * (a1 - a0);
+    ui->drawLine(cx + (int)(cosf(ta) * (float)(rOut + 2)), cy + (int)(sinf(ta) * (float)(rOut + 2)),
+                 cx + (int)(cosf(ta) * (float)(rOut + 5)), cy + (int)(sinf(ta) * (float)(rOut + 5)),
+                 rgb565(80, 110, 160));
+  }
+  // 指针与光点
+  const int nx = cx + (int)(cosf(ang) * (float)(rIn - 5));
+  const int ny = cy + (int)(sinf(ang) * (float)(rIn - 5));
+  ui->drawLine(cx, cy, nx, ny, C_TEXT);
+  ui->drawLine(cx + 1, cy, nx + 1, ny, blend565(gcol, C_TEXT, 120));
+  const int gx = cx + (int)(cosf(ang) * (float)((rOut + rIn) / 2));
+  const int gy = cy + (int)(sinf(ang) * (float)((rOut + rIn) / 2));
+  ui->fillCircle(gx, gy, 3, C_TEXT);
+  ui->fillCircle(gx, gy, 2, gcol);
+  ui->fillCircle(cx, cy, 4, C_CARD_HI);
+  ui->fillCircle(cx, cy, 2, C_TEXT);
+  char big[8];
+  snprintf(big, sizeof(big), "%d", (int)weatherInfo.temp);
+  ui->setFont(&lgfx::fonts::Font4);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(C_TEXT, cardBg);
+  ui->drawString(big, cx, cy - 2);
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextDatum(lgfx::textdatum_t::top_center);
+  ui->setTextColor(accent, cardBg);
+  ui->drawString("TEMP C", cx, 75);
+
+  // 右上：湿度卡（水波水箱）
+  drawCard(84, 22, 72, 30, cardBg, blend565(C_BLUE, C_LINE, 160), 6);
+  drawCn(88, 24, "湿度", C_HINT, cardBg);
+  char vb[16];
+  if (weatherInfo.humidity >= 0) snprintf(vb, sizeof(vb), "%d%%", (int)weatherInfo.humidity);
+  else strlcpy(vb, "--", sizeof(vb));
+  drawCn(88, 37, vb, C_BLUE, cardBg);
+  const int tx = 128, ty = 25, tw = 23, th = 24;
+  ui->fillRoundRect(tx, ty, tw, th, 4, rgb565(10, 22, 44));
+  ui->drawRoundRect(tx, ty, tw, th, 4, blend565(C_BLUE, C_LINE, 120));
+  const int hum = (weatherInfo.humidity < 0) ? 0 : clampInt((int)weatherInfo.humidity, 0, 100);
+  const int waterH = (hum * (th - 2)) / 100;
+  for (int x = 0; x < tw - 2; x++) {
+    const int wave = (int)(sinf((float)x * 0.42f + (float)now * 0.0045f) * 1.6f + 0.5f);
+    const int yTop = ty + th - 1 - waterH + wave;
+    if (yTop < ty + th - 1) {
+      const int yy = (yTop < ty + 1) ? ty + 1 : yTop;
+      ui->fillRect(tx + 1 + x, yy, 1, ty + th - 1 - yy, blend565(C_BLUE, C_CYAN, 60));
+    }
+  }
+
+  // 右中：风速卡（旋转风车）
+  drawCard(84, 54, 72, 30, cardBg, blend565(C_GREEN, C_LINE, 160), 6);
+  drawCn(88, 56, "风速", C_HINT, cardBg);
+  char wb[20];
+  if (weatherInfo.wind >= 0) snprintf(wb, sizeof(wb), "%dkm/h", (int)weatherInfo.wind);
+  else strlcpy(wb, "--", sizeof(wb));
+  drawCn(88, 69, wb, C_GREEN, cardBg);
+  const int rcx = 138, rcy = 69, rr = 9;
+  ui->drawCircle(rcx, rcy, rr, rgb565(30, 52, 76));
+  ui->fillCircle(rcx, rcy, 2, C_TEXT);
+  const float wsp = 1.2f + (weatherInfo.wind > 0 ? (float)weatherInfo.wind * 0.025f : 0.3f);
+  for (int i = 0; i < 3; i++) {
+    const float a = (float)now * 0.001f * wsp + (float)i * 2.094395f;
+    ui->drawLine(rcx, rcy, rcx + (int)(cosf(a) * (float)rr), rcy + (int)(sinf(a) * (float)rr), accent);
+    ui->drawLine(rcx, rcy, rcx + (int)(cosf(a + 0.35f) * (float)(rr - 2)), rcy + (int)(sinf(a + 0.35f) * (float)(rr - 2)),
+                 blend565(cardBg, accent, 120));
+  }
+
+  // 底部左：AQI 卡
+  drawCard(4, 92, 74, 32, cardBg, blend565(C_GREEN, C_LINE, 170), 6);
+  char ab[28];
+  uint16_t acol = C_DIM;
+  if (weatherInfo.aqi >= 0) {
+    const char* grade = aqiGradeCn((int)weatherInfo.aqi, acol);
+    snprintf(ab, sizeof(ab), "AQI %d %s", (int)weatherInfo.aqi, grade);
+  } else {
+    strlcpy(ab, "AQI --", sizeof(ab));
+  }
+  drawCn(9, 94, ab, acol, cardBg);
+  drawBar(9, 109, 64, 6, clampInt((int)weatherInfo.aqi, 0, 150) * 100 / 150, acol, rgb565(20, 32, 58));
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(C_HINT, cardBg);
+  char pm[20];
+  if (weatherInfo.pm25 >= 0) snprintf(pm, sizeof(pm), "PM2.5 %d", (int)weatherInfo.pm25);
+  else strlcpy(pm, "PM2.5 --", sizeof(pm));
+  ui->drawString(pm, 9, 115);
+
+  // 底部右：今日温度范围卡
+  drawCard(82, 92, 74, 32, cardBg, blend565(C_YELLOW, C_LINE, 170), 6);
+  char rb[24];
+  snprintf(rb, sizeof(rb), "%d~%dC", (int)weatherInfo.tmin, (int)weatherInfo.tmax);
+  drawCn(87, 94, "今日", C_HINT, cardBg);
+  drawCn(151, 94, rb, C_YELLOW, cardBg, lgfx::textdatum_t::top_right);
+  // 当前温度在今日范围中的位置光点
+  int lo = (int)weatherInfo.tmin, hi = (int)weatherInfo.tmax;
+  if (hi < lo) { int tmp = lo; lo = hi; hi = tmp; }
+  const float span = (float)(hi - lo);
+  float mp = (span > 0.01f) ? ((float)weatherInfo.temp - (float)lo) / span : 0.5f;
+  if (mp < 0.0f) mp = 0.0f;
+  if (mp > 1.0f) mp = 1.0f;
+  const int bx = 88, bw = 62, by = 111;
+  ui->fillRoundRect(bx, by, bw, 5, 2, rgb565(24, 38, 68));
+  const uint16_t mc = blend565(C_CYAN, C_ORANGE, (uint8_t)(mp * 255.0f));
+  const int mx = bx + 2 + (int)(mp * (float)(bw - 5));
+  const int mpulse = ((now / 260UL) & 1U) ? 1 : 0;
+  ui->fillCircle(mx, by + 2, 3 + mpulse, mc);
+  ui->fillCircle(mx, by + 2, 1, C_TEXT);
+}
+
+// 样式 3：雷达回波（旋转扫描雷达 + 目标光点 + 右侧实况面板）
+static void drawWeatherStyleRadar(uint32_t now) {
+  const uint16_t bg = rgb565(2, 10, 16);
+  ui->fillScreen(bg);
+  drawHeader(pageTitleCn(DPAGE_WEATHER), rgb565(80, 240, 170));
+  const float t = (float)now * 0.001f;
+  const int cx = 48, cy = 69, rad = 42;
+  const uint16_t grid = rgb565(16, 66, 66);
+  const uint16_t gridHi = rgb565(32, 120, 104);
+  ui->fillCircle(cx, cy, rad, rgb565(4, 20, 26));
+  ui->drawCircle(cx, cy, rad, gridHi);
+  ui->drawCircle(cx, cy, rad * 2 / 3, grid);
+  ui->drawCircle(cx, cy, rad / 3, grid);
+  ui->drawFastHLine(cx - rad, cy, rad * 2, grid);
+  ui->drawFastVLine(cx, cy - rad, rad * 2, grid);
+  // 圆周刻度
+  for (int i = 0; i < 12; i++) {
+    const float a = (float)i * 0.523599f;
+    ui->drawLine(cx + (int)(cosf(a) * (float)(rad - 3)), cy + (int)(sinf(a) * (float)(rad - 3)),
+                 cx + (int)(cosf(a) * (float)rad), cy + (int)(sinf(a) * (float)rad), gridHi);
+  }
+  // 扩散脉冲环
+  const float sp = fmodf(t * 0.35f, 1.0f);
+  const int spr = (int)(sp * (float)rad);
+  if (spr > 2) ui->drawCircle(cx, cy, spr, blend565(bg, rgb565(64, 230, 190), (uint8_t)(130 - sp * 110.0f)));
+  // 旋转扫描线 + 余辉
+  const float sa = t * 1.55f;
+  for (int k = 9; k >= 0; k--) {
+    const float a = sa - (float)k * 0.075f;
+    const int ex = cx + (int)(cosf(a) * (float)rad);
+    const int ey = cy + (int)(sinf(a) * (float)rad);
+    ui->drawLine(cx, cy, ex, ey, blend565(bg, rgb565(72, 255, 200), (uint8_t)(150 - k * 15)));
+  }
+  ui->drawLine(cx, cy, cx + (int)(cosf(sa) * (float)rad), cy + (int)(sinf(sa) * (float)rad), C_TEXT);
+  // 目标光点
+  for (int i = 0; i < 6; i++) {
+    const float ba = (float)((i * 97 + 20) % 360) * 0.0174533f + t * ((i & 1) ? 0.05f : -0.04f);
+    const int br = 12 + (i * 13) % 26;
+    const int bx = cx + (int)(cosf(ba) * (float)br * 1.08f);
+    const int by = cy + (int)(sinf(ba) * (float)br * 0.9f);
+    const uint16_t bc = (i % 3 == 0) ? rgb565(255, 96, 110) : (i % 3 == 1 ? C_YELLOW : rgb565(92, 255, 170));
+    const float pu = fmodf(t * (0.45f + (float)i * 0.07f) + (float)i * 0.27f, 1.0f);
+    ui->fillCircle(bx, by, 2, bc);
+    if (pu < 0.72f) {
+      const int pr = 3 + (int)(pu * 9.0f);
+      ui->drawCircle(bx, by, pr, blend565(bg, bc, (uint8_t)(200 - pu * 170.0f)));
+    }
+  }
+  ui->fillCircle(cx, cy, 2, C_TEXT);
+  // 雷达底部说明
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(rgb565(76, 150, 140), bg);
+  ui->drawString("RADAR 2.5km", 8, 116);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  ui->setTextColor(rgb565(58, 118, 110), bg);
+  ui->drawString("SWEEP", 88, 116);
+
+  // 右侧实况面板
+  const int px = 95, py = 21, pw = 61, ph = 103;
+  drawCard(px, py, pw, ph, rgb565(9, 18, 28), blend565(rgb565(80, 240, 170), C_LINE, 130), 7);
+  char cityb[28];
+  fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 7, true);
+  drawCn(px + 5, py + 1, cityb, C_TEXT, rgb565(9, 18, 28));
+  char big[8];
+  snprintf(big, sizeof(big), "%d", (int)weatherInfo.temp);
+  ui->setFont(&lgfx::fonts::Font4);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(C_TEXT, rgb565(9, 18, 28));
+  ui->drawString(big, px + 4, py + 13);
+  const int tw = ui->textWidth(big);
+  ui->setFont(&lgfx::fonts::Font2);
+  ui->setTextColor(rgb565(80, 240, 170), rgb565(9, 18, 28));
+  ui->drawString("C", px + 7 + tw, py + 14);
+  char desc[32];
+  fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 7, true);
+  drawCn(px + 5, py + 39, desc, C_SKY, rgb565(9, 18, 28));
+  ui->fillRect(px + 5, py + 53, pw - 10, 1, rgb565(24, 46, 54));
+  char vb[24];
+  if (weatherInfo.humidity >= 0) snprintf(vb, sizeof(vb), "湿 %d%%", (int)weatherInfo.humidity);
+  else strlcpy(vb, "湿 --", sizeof(vb));
+  drawCn(px + 5, py + 55, vb, C_BLUE, rgb565(9, 18, 28));
+  if (weatherInfo.wind >= 0) snprintf(vb, sizeof(vb), "风 %dkm/h", (int)weatherInfo.wind);
+  else strlcpy(vb, "风 --", sizeof(vb));
+  drawCn(px + 5, py + 66, vb, C_GREEN, rgb565(9, 18, 28));
+  uint16_t gcol = C_DIM;
+  if (weatherInfo.aqi >= 0) {
+    const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
+    (void)grade;
+    snprintf(vb, sizeof(vb), "AQI %d", (int)weatherInfo.aqi);
+  } else {
+    strlcpy(vb, "AQI --", sizeof(vb));
+  }
+  drawCn(px + 5, py + 77, vb, gcol, rgb565(9, 18, 28));
+  snprintf(vb, sizeof(vb), "%d~%dC", (int)weatherInfo.tmin, (int)weatherInfo.tmax);
+  drawCn(px + 5, py + 88, vb, C_YELLOW, rgb565(9, 18, 28));
+}
+
+void drawWeatherPage(uint32_t now) {
+  if (!weatherInfo.valid) {
+    drawWeatherInvalid(now);
+    return;
+  }
+  switch (weatherStyle) {
+    case 1: drawWeatherStyleSky(now); break;
+    case 2: drawWeatherStyleGauge(now); break;
+    case 3: drawWeatherStyleRadar(now); break;
+    default: drawWeatherStyleCard(now); break;
+  }
 }
 
 // ---------- 第 4 页：动态屏保（v5.7 纯全屏展示，无标题 / 无页码；15 个内置动画预设） ----------
@@ -4866,7 +5459,7 @@ void displayPushAnimFrame() {
   tft.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(animFrameBuf));
   perfNotePush((uint32_t)(micros() - t0));
   // 自定义帧 / GIF 直接推送到屏幕，模式切换弹窗同样叠加显示在帧上
-  drawModeToastOn(&tft, millis());
+  drawOverlayToastOn(&tft, millis());
 }
 
 void drawAnimPage(uint32_t now) {
@@ -4875,7 +5468,7 @@ void drawAnimPage(uint32_t now) {
     return;
   }
   drawBuiltinAnim(now);
-  drawModeToast(now);
+  drawOverlayToast(now);
   uiPush();
 }
 
@@ -4987,41 +5580,91 @@ static void gameDrawCarRear(int cx, int cy) {
 }
 
 static void drawGameWaiting(uint32_t now) {
-  const uint16_t c_lane   = rgb565(255, 200, 60);
-  const uint16_t c_railR  = rgb565(240, 76, 96);
-  const uint16_t c_railW  = rgb565(238, 244, 255);
-  const int horizon = 52;
+  const uint16_t c_lane  = rgb565(255, 200, 60);
+  const uint16_t c_railR = rgb565(240, 76, 96);
+  const uint16_t c_railW = rgb565(238, 244, 255);
+  const int horizon = 58;
+  const bool wifiOk = (wifiState == WS_CONNECTED);
 
   drawBackdrop();
   drawHeader("DiRT RALLY 2.0", C_ORANGE);
 
-  // 夜空渐变：深蓝 -> 地平线暮光
-  const uint16_t skyTop = rgb565(8, 14, 36);
-  const uint16_t skyHor = rgb565(64, 52, 118);
+  // 顶栏状态行（游戏数据 + 连接状态；页面标题已改为切页弹窗）
+  {
+    const int dots = (int)((now / 360UL) & 3U);
+    char hs[48];
+    if (wifiOk) {
+      strlcpy(hs, "DiRT 2.0 等待数据", sizeof(hs));
+      for (int i = 0; i < dots; i++) strlcat(hs, ".", sizeof(hs));
+    } else {
+      strlcpy(hs, "DiRT 2.0 WiFi 未连接", sizeof(hs));
+    }
+    drawCn(23, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
+    const uint8_t pulse = (uint8_t)((now / 70UL) & 0x3FU);
+    ui->fillCircle(152, 9, 3, blend565(C_HEADER, wifiOk ? C_GREEN : C_RED, (uint8_t)(120 + pulse)));
+    ui->fillCircle(152, 9, 2, wifiOk ? C_GREEN : C_RED);
+  }
+
+  // 夜空渐变 + 闪烁星点
+  const uint16_t skyTop = rgb565(7, 11, 32);
+  const uint16_t skyHor = rgb565(88, 54, 106);
   for (int y = 18; y < horizon; y += 4) {
     ui->fillRect(0, y, TFT_WIDTH, 4, blend565(skyTop, skyHor, (uint8_t)((y - 18) * 255 / (horizon - 18))));
   }
-  // 闪烁星点
-  for (int i = 0; i < 18; i++) {
+  for (int i = 0; i < 26; i++) {
     const int sx = (i * 37 + 11) % TFT_WIDTH;
-    const int sy = 19 + (i * 13 + 3) % (horizon - 22);
-    const uint32_t ph = (now / 90U + (uint32_t)i * 37U) % 100U;
-    const uint16_t sc = (ph < 55U) ? rgb565(220, 234, 255) : rgb565(96, 110, 150);
+    const int sy = 19 + (i * 13 + 3) % (horizon - 25);
+    const uint32_t ph = (now / 85U + (uint32_t)i * 37U) % 100U;
+    const uint16_t sc = (ph < 55U) ? rgb565(224, 236, 255) : rgb565(88, 100, 142);
     ui->drawPixel(sx, sy, sc);
+  }
+  // 远山剪影
+  for (int x = 0; x < TFT_WIDTH; x++) {
+    const float fx = (float)x;
+    const int mh = (int)(sinf(fx * 0.055f + 1.1f) * 5.0f + sinf(fx * 0.13f) * 2.5f + sinf(fx * 0.26f) * 1.2f);
+    int my = horizon - 5 + mh;
+    if (my < 22) my = 22;
+    if (my > horizon) my = horizon;
+    ui->fillRect(x, my, 1, horizon - my, rgb565(18, 16, 38));
   }
   // 地平线霓虹光带
   for (int x = 0; x < TFT_WIDTH; x += 8) {
     const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
-    ui->fillRect(x, horizon - 2, w, 2, blend565(C_CYAN, C_PURPLE, (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
+    ui->fillRect(x, horizon - 1, w, 2, blend565(C_CYAN, C_PURPLE, (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
+  }
+
+  // 拉力赛起步灯架（5 盏红灯依次点亮 → 全绿 → 熄灭循环）
+  {
+    const uint32_t phase = (now / 300UL) % 9UL;   // 0..4 红灯 1..5；5..6 绿灯；7..8 熄灭
+    ui->fillRect(54, 33, 2, horizon - 33, rgb565(34, 38, 58));
+    ui->fillRect(104, 33, 2, horizon - 33, rgb565(34, 38, 58));
+    ui->fillRoundRect(48, 28, 64, 5, 2, rgb565(34, 38, 58));
+    for (int i = 0; i < 5; i++) {
+      const int lx = 56 + i * 12;
+      ui->fillRoundRect(lx - 5, 32, 10, 9, 2, rgb565(10, 12, 22));
+      uint16_t lc;
+      bool on = false;
+      if (phase < 5UL) {
+        on = ((uint32_t)i <= phase);
+        lc = on ? rgb565(255, 64, 64) : rgb565(52, 22, 28);
+      } else if (phase < 7UL) {
+        on = true;
+        lc = rgb565(64, 255, 140);
+      } else {
+        lc = rgb565(42, 22, 26);
+      }
+      if (on) ui->fillCircle(lx, 36, 5, blend565(skyHor, lc, 110));
+      ui->fillCircle(lx, 36, 3, lc);
+      if (on) ui->drawPixel(lx - 1, 35, C_TEXT);
+    }
   }
 
   // 透视路面
-  ui->fillTriangle(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, TFT_WIDTH + 24, TFT_HEIGHT, rgb565(18, 22, 36));
-  // 路面两侧霓虹边线
-  ui->drawLine(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, blend565(C_CYAN, C_BG, 150));
-  ui->drawLine(TFT_WIDTH / 2, horizon, TFT_WIDTH + 24, TFT_HEIGHT, blend565(C_PURPLE, C_BG, 150));
+  ui->fillTriangle(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, TFT_WIDTH + 24, TFT_HEIGHT, rgb565(16, 18, 30));
+  ui->drawLine(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, blend565(C_CYAN, C_BG, 160));
+  ui->drawLine(TFT_WIDTH / 2, horizon, TFT_WIDTH + 24, TFT_HEIGHT, blend565(C_PURPLE, C_BG, 160));
 
-  // 车道虚线 + 红白护栏：按深度透视从远到近滚动
+  // 车道虚线 + 红白护栏（随 gameRoadOffset 透视滚动）
   const float roadOff = gameRoadOffset;
   for (int i = 0; i < 6; i++) {
     const float z = (float)i * 20.0f + roadOff;
@@ -5041,23 +5684,35 @@ static void drawGameWaiting(uint32_t now) {
     ui->fillRect(railR, pY, rw, rh, rc);
   }
 
-  // 固定在屏幕下方的宽体赛车车尾（带轻微引擎震动）
-  const int vib = ((now / 70U) & 1U) ? 1 : 0;
-  gameDrawCarRear(TFT_WIDTH / 2, 95 + vib);
+  // 迎面飞来的尘土 / 速度粒子
+  for (int i = 0; i < 12; i++) {
+    const uint32_t h = (uint32_t)(i + 5) * 2654435761u;
+    const float ph = fmodf((float)(now % 5000UL) / 5000.0f + (float)((h >> 8) & 0xFFu) / 255.0f, 1.0f);
+    const float spread = ((float)((h >> 16) % 101u) - 50.0f) * 0.012f;
+    const int py = horizon + 8 + (int)(ph * ph * 62.0f);
+    const int px = TFT_WIDTH / 2 + (int)(spread * (float)(py - horizon) * 1.5f);
+    if (px < 2 || px > TFT_WIDTH - 2 || py > TFT_HEIGHT - 4) continue;
+    const uint8_t br = (uint8_t)(160 - ph * 120.0f);
+    ui->drawLine(px, py, px + (spread > 0 ? 1 : -1), py + 2, blend565(rgb565(30, 26, 38), C_YELLOW, br));
+  }
 
-  // 顶部 HUD 胶囊：等待状态 + UDP 端口提示
-  const bool wifiOk = (wifiState == WS_CONNECTED);
-  const uint16_t pillBg = rgb565(9, 16, 34);
-  ui->fillRoundRect(14, 22, 132, 27, 8, pillBg);
-  ui->drawRoundRect(14, 22, 132, 27, 8, blend565(wifiOk ? C_ORANGE : C_RED, C_LINE, 150));
-  if (wifiOk) ui->fillCircle(22, 30, 2, C_YELLOW);
-  else ui->fillCircle(22, 30, 2, C_RED);
-  drawCn(28, 30, wifiOk ? "等待游戏启动..." : "WiFi 未连接", wifiOk ? C_YELLOW : C_ORANGE,
-         pillBg, lgfx::textdatum_t::middle_left);
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextDatum(lgfx::textdatum_t::middle_center);
-  ui->setTextColor(C_DIM, pillBg);
-  ui->drawString(wifiOk ? "UDP 20778  READY" : "NO WIFI  CONNECTION", TFT_WIDTH / 2, 41);
+  // 宽体赛车车尾（引擎震动 + 尾灯闪烁 + 排气管雾气）
+  const int vib = ((now / 70U) & 1U) ? 1 : 0;
+  const int cyCar = 94 + vib;
+  // 尾灯向地面投射的红光
+  const uint8_t tailGlow = (uint8_t)(((now / 90U) & 1U) ? 130 : 80);
+  ui->fillCircle(TFT_WIDTH / 2 - 18, cyCar + 14, 9, blend565(rgb565(16, 18, 30), rgb565(255, 60, 60), tailGlow));
+  ui->fillCircle(TFT_WIDTH / 2 + 18, cyCar + 14, 9, blend565(rgb565(16, 18, 30), rgb565(255, 60, 60), tailGlow));
+  gameDrawCarRear(TFT_WIDTH / 2, cyCar);
+  // 排气管雾气
+  for (int i = 0; i < 4; i++) {
+    const float ph = fmodf((float)now * 0.0018f + (float)i * 0.25f, 1.0f);
+    const int side = (i & 1) ? 1 : -1;
+    const int px = TFT_WIDTH / 2 + side * 14 + (int)(sinf(ph * 5.0f + (float)i) * 3.0f);
+    const int py = cyCar + 22 - (int)(ph * 15.0f);
+    const uint16_t pc = blend565(rgb565(16, 18, 30), rgb565(170, 176, 196), (uint8_t)(120 - ph * 100.0f));
+    ui->fillCircle(px, py, 2 + (int)(ph * 2.0f), pc);
+  }
 }
 
 // DiRT Rally 2.0 仪表盘：RPM 条 / 大字档位 / 大字时速 / 刹车 & 油门条
@@ -5189,25 +5844,77 @@ static const char* gameSelTitle(int sel) {
   }
 }
 
-// 欧卡2 等待动画：夜间高速 + 厢式货车尾部（双闪危险灯）
+// 欧卡2 等待动画（v5.8）：夜间高速 + 城市天际线 + 路灯 + 厢式货车尾部（双闪危险灯 + 排烟）
 static void drawEts2Waiting(uint32_t now) {
+  const int horizon = 56;
+  const bool wifiOk = (wifiState == WS_CONNECTED);
+  const bool bridgeOk = ets2BridgeAt && (uint32_t)(now - ets2BridgeAt) <= GAME_BRIDGE_TIMEOUT_MS;
   drawBackdrop();
   drawHeader("EURO TRUCK 2", C_SKY);
 
-  const int horizon = 52;
+  // 顶栏状态行
+  {
+    const int dots = (int)((now / 360UL) & 3U);
+    char hs[48];
+    if (wifiOk) {
+      strlcpy(hs, "欧卡2 等待数据", sizeof(hs));
+      for (int i = 0; i < dots; i++) strlcat(hs, ".", sizeof(hs));
+    } else {
+      strlcpy(hs, "欧卡2 WiFi 未连接", sizeof(hs));
+    }
+    drawCn(23, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
+    const uint8_t pulse = (uint8_t)((now / 70UL) & 0x3FU);
+    const uint16_t sc = !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW);
+    ui->fillCircle(152, 9, 3, blend565(C_HEADER, sc, (uint8_t)(120 + pulse)));
+    ui->fillCircle(152, 9, 2, sc);
+  }
+
+  // 夜空渐变 + 星点 + 月牙
+  const uint16_t skyTop = rgb565(6, 12, 32);
+  const uint16_t skyHor = rgb565(58, 86, 132);
   for (int y = 18; y < horizon; y += 4) {
-    ui->fillRect(0, y, TFT_WIDTH, 4, blend565(rgb565(8, 14, 36), rgb565(30, 52, 110),
-                                               (uint8_t)((y - 18) * 255 / (horizon - 18))));
+    ui->fillRect(0, y, TFT_WIDTH, 4, blend565(skyTop, skyHor, (uint8_t)((y - 18) * 255 / (horizon - 18))));
+  }
+  for (int i = 0; i < 22; i++) {
+    const int sx = (i * 41 + 7) % TFT_WIDTH;
+    const int sy = 19 + (i * 11 + 5) % (horizon - 26);
+    const uint32_t ph = (now / 95U + (uint32_t)i * 29U) % 100U;
+    ui->drawPixel(sx, sy, (ph < 50U) ? rgb565(220, 234, 255) : rgb565(80, 98, 138));
+  }
+  const uint16_t moonBg = blend565(skyTop, skyHor, (uint8_t)((30 - 18) * 255 / (horizon - 18)));
+  ui->fillCircle(134, 31, 8, rgb565(236, 240, 255));
+  ui->fillCircle(138, 28, 7, moonBg);
+
+  // 远处城市天际线 + 零星窗灯
+  {
+    const int bx[] = {2, 15, 27, 40, 55, 70, 86, 101, 118, 132, 145};
+    const int bw[] = {11, 10, 12, 13, 9, 12, 11, 13, 10, 12, 10};
+    const int bh[] = {9, 15, 11, 18, 8, 13, 10, 16, 9, 12, 8};
+    for (int i = 0; i < 11; i++) {
+      const int top = horizon - bh[i];
+      ui->fillRect(bx[i], top, bw[i], bh[i], rgb565(10, 16, 34));
+      for (int k = 0; k < 3; k++) {
+        const uint32_t h = (uint32_t)(i * 17 + k * 31 + 5) * 2654435761u;
+        if ((h >> 12) & 1u) {
+          const int wx = bx[i] + 2 + (int)((h >> 8) % (uint32_t)(bw[i] - 4));
+          const int wy = top + 2 + (int)((h >> 16) % (uint32_t)(bh[i] - 4 > 0 ? bh[i] - 4 : 1));
+          const bool tw = ((now / 700UL + (uint32_t)i + (uint32_t)k) & 1U) != 0;
+          ui->drawPixel(wx, wy, tw ? rgb565(255, 214, 120) : rgb565(130, 100, 70));
+        }
+      }
+    }
   }
   for (int x = 0; x < TFT_WIDTH; x += 8) {
     const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
-    ui->fillRect(x, horizon - 2, w, 2, blend565(C_CYAN, C_BLUE, (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
+    ui->fillRect(x, horizon - 1, w, 2, blend565(C_CYAN, rgb565(255, 170, 90), (uint8_t)(x * 255 / (TFT_WIDTH - 1))));
   }
-  ui->fillTriangle(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, TFT_WIDTH + 24, TFT_HEIGHT, rgb565(16, 20, 34));
+
+  // 透视路面
+  ui->fillTriangle(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, TFT_WIDTH + 24, TFT_HEIGHT, rgb565(14, 18, 30));
   ui->drawLine(TFT_WIDTH / 2, horizon, -24, TFT_HEIGHT, blend565(C_CYAN, C_BG, 150));
   ui->drawLine(TFT_WIDTH / 2, horizon, TFT_WIDTH + 24, TFT_HEIGHT, blend565(C_CYAN, C_BG, 150));
 
-  // 透视车道虚线 + 路边反光柱
+  // 透视线：车道虚线 + 反光柱 + 两侧路灯
   const float scroll = fmodf((float)now * 0.045f, 20.0f);
   for (int i = 0; i < 6; i++) {
     const float z = (float)i * 20.0f + (20.0f - scroll);
@@ -5222,38 +5929,74 @@ static void drawEts2Waiting(uint32_t now) {
     const int postR = TFT_WIDTH / 2 + (int)(scale * 38.0f);
     ui->fillRect(postL, pY, 2, lh + 1, (i & 1) ? C_CYAN : C_TEXT);
     ui->fillRect(postR, pY, 2, lh + 1, (i & 1) ? C_TEXT : C_CYAN);
+    // 路灯（隔一组深度出现，灯头随透视变大）
+    if ((i & 1) == 0 && scale < 2.2f) {
+      const int poleH = (int)(scale * 26.0f) + 4;
+      const int lampR = 1 + (int)(scale * 0.9f);
+      const int lx1 = postL - 3, lx2 = postR + 4, ly = pY - poleH;
+      ui->drawLine(lx1, pY, lx1, ly, rgb565(70, 88, 120));
+      ui->drawLine(lx2, pY, lx2, ly, rgb565(70, 88, 120));
+      ui->drawLine(lx1, ly, lx1 + (int)(scale * 5.0f), ly, rgb565(70, 88, 120));
+      ui->drawLine(lx2, ly, lx2 - (int)(scale * 5.0f), ly, rgb565(70, 88, 120));
+      const int hx1 = lx1 + (int)(scale * 5.0f), hx2 = lx2 - (int)(scale * 5.0f);
+      ui->fillCircle(hx1, ly + 1, lampR + 2, blend565(rgb565(16, 22, 40), C_YELLOW, 80));
+      ui->fillCircle(hx2, ly + 1, lampR + 2, blend565(rgb565(16, 22, 40), C_YELLOW, 80));
+      ui->fillCircle(hx1, ly + 1, lampR, C_YELLOW);
+      ui->fillCircle(hx2, ly + 1, lampR, C_YELLOW);
+    }
   }
 
-  // 货车尾部（厢体 + 驾驶室顶 + 双闪尾灯 + 轮胎）
+  // 厢式货车尾部（悬挂轻微起伏 + 双闪危险灯 + 排烟）
   const int cx = TFT_WIDTH / 2;
-  ui->fillRoundRect(cx - 41, 103, 82, 7, 3, rgb565(6, 9, 20));
-  ui->fillRoundRect(cx - 20, 63, 40, 10, 3, rgb565(34, 110, 200));
-  ui->fillRoundRect(cx - 35, 69, 70, 34, 3, rgb565(214, 222, 238));
-  ui->fillRoundRect(cx - 35, 69, 70, 5, 2, C_RED);
-  ui->fillRect(cx - 35, 80, 70, 3, C_CYAN);
-  ui->fillRect(cx - 35, 97, 70, 2, rgb565(140, 150, 170));
-  ui->drawFastVLine(cx, 75, 21, rgb565(150, 160, 182));
-  ui->fillRoundRect(cx - 28, 88, 10, 5, 1, C_YELLOW);
-  ui->fillRoundRect(cx + 18, 88, 10, 5, 1, C_YELLOW);
-  ui->fillRoundRect(cx - 36, 100, 72, 5, 2, rgb565(40, 46, 66));
-  const bool blink = ((now / 300U) & 1U) != 0U;
-  ui->fillRoundRect(cx - 31, 99, 12, 4, 1, blink ? C_RED : rgb565(140, 30, 40));
-  ui->fillRoundRect(cx + 19, 99, 12, 4, 1, blink ? C_RED : rgb565(140, 30, 40));
-  ui->fillRect(cx - 30, 104, 10, 8, rgb565(24, 28, 40));
-  ui->fillRect(cx + 20, 104, 10, 8, rgb565(24, 28, 40));
-
-  const bool wifiOk = (wifiState == WS_CONNECTED);
-  const bool bridgeOk = ets2BridgeAt && (uint32_t)(now - ets2BridgeAt) <= GAME_BRIDGE_TIMEOUT_MS;
-  const uint16_t pillBg = rgb565(9, 16, 34);
-  ui->fillRoundRect(14, 22, 132, 27, 8, pillBg);
-  ui->drawRoundRect(14, 22, 132, 27, 8, blend565(wifiOk ? C_CYAN : C_RED, C_LINE, 150));
-  ui->fillCircle(22, 30, 2, !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW));
-  drawCn(28, 23, wifiOk ? "等待欧卡2数据..." : "WiFi 未连接", wifiOk ? C_YELLOW : C_ORANGE, pillBg);
+  const int bob = (int)(sinf((float)now * 0.0075f) * 1.1f + 0.5f);
+  // 车底阴影
+  ui->fillRoundRect(cx - 42, 106, 84, 9, 4, rgb565(5, 8, 18));
+  // 轮胎
+  ui->fillRoundRect(cx - 36, 99 + bob, 13, 15, 3, rgb565(20, 24, 36));
+  ui->fillRoundRect(cx + 23, 99 + bob, 13, 15, 3, rgb565(20, 24, 36));
+  ui->fillCircle(cx - 28, 108 + bob, 3, rgb565(76, 86, 108));
+  ui->fillCircle(cx + 31, 108 + bob, 3, rgb565(76, 86, 108));
+  // 驾驶室顶部 + 导流罩
+  ui->fillRoundRect(cx - 22, 58 + bob, 44, 10, 4, rgb565(34, 110, 200));
+  ui->fillRoundRect(cx - 14, 53 + bob, 28, 8, 3, rgb565(26, 82, 158));
+  // 货厢主体
+  ui->fillRoundRect(cx - 37, 65 + bob, 74, 40, 4, rgb565(208, 218, 236));
+  ui->fillRoundRect(cx - 37, 65 + bob, 74, 6, 3, C_RED);
+  ui->fillRect(cx - 37, 76 + bob, 74, 3, C_CYAN);
+  ui->drawFastVLine(cx, 72 + bob, 29, rgb565(156, 168, 190));
+  ui->fillRect(cx - 28, 82 + bob, 15, 8, rgb565(180, 192, 212));
+  ui->fillRect(cx + 13, 82 + bob, 15, 8, rgb565(180, 192, 212));
+  ui->fillRect(cx - 37, 96 + bob, 74, 3, rgb565(120, 132, 154));
+  // 保险杠 + 挡泥板 + 尾灯
+  ui->fillRoundRect(cx - 38, 100 + bob, 76, 6, 2, rgb565(38, 44, 64));
+  ui->fillRect(cx - 34, 105 + bob, 11, 8, rgb565(20, 24, 36));
+  ui->fillRect(cx + 23, 105 + bob, 11, 8, rgb565(20, 24, 36));
+  const bool blink = ((now / 280U) & 1U) != 0U;
+  const uint16_t tail = blink ? rgb565(255, 90, 80) : rgb565(130, 34, 42);
+  const uint16_t amber = blink ? C_YELLOW : rgb565(120, 82, 26);
+  if (blink) {
+    ui->fillCircle(cx - 28, 103 + bob, 6, blend565(rgb565(30, 40, 64), amber, 110));
+    ui->fillCircle(cx + 28, 103 + bob, 6, blend565(rgb565(30, 40, 64), amber, 110));
+  }
+  ui->fillRoundRect(cx - 31, 101 + bob, 10, 4, 1, tail);
+  ui->fillRoundRect(cx + 21, 101 + bob, 10, 4, 1, tail);
+  ui->fillRoundRect(cx - 29, 103 + bob, 6, 2, 1, amber);
+  ui->fillRoundRect(cx + 23, 103 + bob, 6, 2, 1, amber);
+  ui->fillRoundRect(cx - 8, 100 + bob, 16, 6, 1, C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
-  ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(wifiOk ? (bridgeOk ? C_GREEN : C_DIM) : C_RED, pillBg);
-  ui->drawString(wifiOk ? (bridgeOk ? "PC-AGENT ONLINE" : "PC-AGENT OFFLINE") : "NO WIFI  NO DATA", 28, 41);
+  ui->setTextDatum(lgfx::textdatum_t::middle_center);
+  ui->setTextColor(rgb565(24, 24, 30), C_YELLOW);
+  ui->drawString("ETS2", cx, 103 + bob);
+  // 排气管烟雾（左侧向上飘散）
+  for (int i = 0; i < 5; i++) {
+    const float ph = fmodf((float)now * 0.0015f + (float)i * 0.2f, 1.0f);
+    const int px = cx - 43 - (int)(ph * 11.0f) + (int)(sinf(ph * 6.0f + (float)i) * 2.0f);
+    const int py = 66 - (int)(ph * 30.0f);
+    if (py < 19) continue;
+    const uint16_t pc = blend565(skyHor, rgb565(190, 200, 218), (uint8_t)(100 - ph * 85.0f));
+    ui->fillCircle(px, py, 2 + (int)(ph * 3.0f), pc);
+  }
 }
 
 static void drawEts2Dashboard(uint32_t now, float trans) {
@@ -5399,50 +6142,118 @@ static void drawGameEts2Page(uint32_t now) {
   }
 }
 
-// CS2 等待动画：雷达扫描 + 准星
+// CS2 等待动画（v5.8）：战术雷达扫描 + 旋转余辉 + 移动目标 + 锁定框 + 扫描脉冲
 static void drawCs2Waiting(uint32_t now) {
+  const bool wifiOk = (wifiState == WS_CONNECTED);
+  const bool bridgeOk = cs2BridgeAt && (uint32_t)(now - cs2BridgeAt) <= GAME_BRIDGE_TIMEOUT_MS;
+  const uint16_t bg = rgb565(3, 7, 16);
   drawBackdrop();
   drawHeader("COUNTER-STRIKE 2", C_YELLOW);
 
-  const int cx = 80, cy = 80, rad = 27;
-  const uint16_t line = rgb565(38, 52, 84);
-  ui->fillCircle(cx, cy, rad, rgb565(10, 15, 30));
-  ui->drawCircle(cx, cy, rad, line);
-  ui->drawCircle(cx, cy, 18, line);
-  ui->drawCircle(cx, cy, 7, line);
-  ui->drawFastHLine(cx - rad - 8, cy, (rad + 8) * 2, line);
-  ui->drawFastVLine(cx, cy - rad - 4, (rad + 4) * 2, line);
-  // 扫描线与余辉扇形（用几条淡线模拟）
-  const float a = (float)(now % 2400U) * (6.2831853f / 2400.0f);
-  const int ex = cx + (int)(cosf(a) * (float)rad);
-  const int ey = cy + (int)(sinf(a) * (float)rad);
-  ui->drawLine(cx, cy, ex, ey, C_CYAN);
-  for (int k = 1; k <= 3; k++) {
-    const float a2 = a - (float)k * 0.22f;
-    const int fx = cx + (int)(cosf(a2) * (float)rad);
-    const int fy = cy + (int)(sinf(a2) * (float)rad);
-    ui->drawLine(cx, cy, fx, fy, blend565(C_CYAN, rgb565(10, 15, 30), (uint8_t)(k * 55)));
+  // 顶栏状态行
+  {
+    const int dots = (int)((now / 360UL) & 3U);
+    char hs[48];
+    if (wifiOk) {
+      strlcpy(hs, "CS2 等待数据", sizeof(hs));
+      for (int i = 0; i < dots; i++) strlcat(hs, ".", sizeof(hs));
+    } else {
+      strlcpy(hs, "CS2 WiFi 未连接", sizeof(hs));
+    }
+    drawCn(23, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
+    const uint8_t pulse = (uint8_t)((now / 70UL) & 0x3FU);
+    const uint16_t sc = !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW);
+    ui->fillCircle(152, 9, 3, blend565(C_HEADER, sc, (uint8_t)(120 + pulse)));
+    ui->fillCircle(152, 9, 2, sc);
   }
-  ui->fillCircle(cx, cy, 2, C_YELLOW);
-  // 准星四角
-  ui->fillRect(cx - rad - 5, cy - rad - 5, 9, 2, C_YELLOW);
-  ui->fillRect(cx - rad - 5, cy - rad - 5, 2, 9, C_YELLOW);
-  ui->fillRect(cx + rad - 4, cy - rad - 5, 9, 2, C_YELLOW);
-  ui->fillRect(cx + rad + 3, cy - rad - 5, 2, 9, C_YELLOW);
 
-  const bool wifiOk = (wifiState == WS_CONNECTED);
-  const bool bridgeOk = cs2BridgeAt && (uint32_t)(now - cs2BridgeAt) <= GAME_BRIDGE_TIMEOUT_MS;
-  const uint16_t pillBg = rgb565(9, 16, 34);
-  ui->fillRoundRect(14, 21, 132, 23, 8, pillBg);
-  ui->drawRoundRect(14, 21, 132, 23, 8, blend565(wifiOk ? C_YELLOW : C_RED, C_LINE, 150));
-  ui->fillCircle(22, 27, 2, !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW));
-  drawCn(28, 21, wifiOk ? "等待 CS2 数据..." : "WiFi 未连接", wifiOk ? C_YELLOW : C_ORANGE, pillBg);
+  // 暗色战术背景 + 网格
+  const uint16_t grid = rgb565(8, 18, 34);
+  for (int x = 0; x < TFT_WIDTH; x += 16) ui->fillRect(x, 18, 1, TFT_HEIGHT - 18, grid);
+  for (int y = 18; y < TFT_HEIGHT; y += 16) ui->fillRect(0, y, TFT_WIDTH, 1, grid);
+  // 四角战术框
+  const uint16_t yel = C_YELLOW;
+  const int cxm = 10, cym = 25;
+  ui->fillRect(cxm, cym, 12, 2, yel); ui->fillRect(cxm, cym, 2, 8, yel);
+  ui->fillRect(TFT_WIDTH - cxm - 12, cym, 12, 2, yel); ui->fillRect(TFT_WIDTH - cxm - 2, cym, 2, 8, yel);
+  ui->fillRect(cxm, TFT_HEIGHT - 8, 12, 2, yel); ui->fillRect(cxm, TFT_HEIGHT - 14, 2, 8, yel);
+  ui->fillRect(TFT_WIDTH - cxm - 12, TFT_HEIGHT - 8, 12, 2, yel); ui->fillRect(TFT_WIDTH - cxm - 2, TFT_HEIGHT - 14, 2, 8, yel);
+
+  const int cx = 80, cy = 69, rad = 42;
+  const uint16_t line = rgb565(30, 64, 86);
+  const uint16_t lineHi = rgb565(64, 130, 156);
+  const uint16_t scopeBg = rgb565(4, 14, 24);
+  ui->fillCircle(cx, cy, rad + 1, rgb565(16, 34, 52));
+  ui->fillCircle(cx, cy, rad, scopeBg);
+  ui->drawCircle(cx, cy, rad, lineHi);
+  ui->drawCircle(cx, cy, rad * 2 / 3, line);
+  ui->drawCircle(cx, cy, rad / 3, line);
+  ui->drawFastHLine(cx - rad, cy, rad * 2, line);
+  ui->drawFastVLine(cx, cy - rad, rad * 2, line);
+  for (int i = 0; i < 12; i++) {
+    const float a = (float)i * 0.523599f;
+    ui->drawLine(cx + (int)(cosf(a) * (float)(rad - 4)), cy + (int)(sinf(a) * (float)(rad - 4)),
+                 cx + (int)(cosf(a) * (float)rad), cy + (int)(sinf(a) * (float)rad), lineHi);
+  }
+  // 外扩扫描脉冲环
+  const float sp = fmodf((float)now * 0.00048f, 1.0f);
+  const int spr = (int)(sp * (float)rad);
+  if (spr > 3) ui->drawCircle(cx, cy, spr, blend565(scopeBg, C_CYAN, (uint8_t)(120 - sp * 110.0f)));
+
+  // 旋转扫描线 + 余辉扇形
+  const float sa = (float)now * 0.0018f;
+  for (int k = 10; k >= 0; k--) {
+    const float a = sa - (float)k * 0.068f;
+    const int ex = cx + (int)(cosf(a) * (float)(rad - 1));
+    const int ey = cy + (int)(sinf(a) * (float)(rad - 1));
+    const uint8_t br = (uint8_t)(165 - k * 14);
+    ui->drawLine(cx, cy, ex, ey, blend565(scopeBg, C_CYAN, br));
+  }
+  ui->drawLine(cx, cy, cx + (int)(cosf(sa) * (float)(rad - 1)), cy + (int)(sinf(sa) * (float)(rad - 1)), C_TEXT);
+
+  // 移动目标光点 + 锁定框
+  int bx[5], by[5];
+  for (int i = 0; i < 5; i++) {
+    const float ba = (float)((i * 103 + 35) % 360) * 0.0174533f + (float)now * 0.0001f * ((i & 1) ? 0.9f : -0.7f);
+    const int br = 13 + (i * 11) % 24;
+    bx[i] = cx + (int)(cosf(ba) * (float)br);
+    by[i] = cy + (int)(sinf(ba) * (float)br);
+    const uint16_t bc = (i % 3 == 0) ? rgb565(255, 96, 110) : (i % 3 == 1 ? C_YELLOW : rgb565(92, 255, 170));
+    const float pu = fmodf((float)now * 0.001f * (0.45f + (float)i * 0.07f) + (float)i * 0.27f, 1.0f);
+    ui->fillCircle(bx[i], by[i], 2, bc);
+    if (pu < 0.75f) {
+      const int pr = 3 + (int)(pu * 10.0f);
+      ui->drawCircle(bx[i], by[i], pr, blend565(scopeBg, bc, (uint8_t)(190 - pu * 170.0f)));
+    }
+  }
+  const int lock = (int)(((uint32_t)now / 1800UL) % 5UL);
+  {
+    const int lx = bx[lock], ly = by[lock];
+    const int h = 5 + (int)(((now / 120UL) & 1U) ? 1 : 0);
+    const uint16_t lc = ((now / 240UL) & 1U) ? C_TEXT : C_YELLOW;
+    ui->drawLine(lx - h, ly - h, lx - h + 4, ly - h, lc); ui->drawLine(lx - h, ly - h, lx - h, ly - h + 4, lc);
+    ui->drawLine(lx + h, ly - h, lx + h - 4, ly - h, lc); ui->drawLine(lx + h, ly - h, lx + h, ly - h + 4, lc);
+    ui->drawLine(lx - h, ly + h, lx - h + 4, ly + h, lc); ui->drawLine(lx - h, ly + h, lx - h, ly + h - 4, lc);
+    ui->drawLine(lx + h, ly + h, lx + h - 4, ly + h, lc); ui->drawLine(lx + h, ly + h, lx + h, ly + h - 4, lc);
+  }
+  // 中心准星
+  const int pulse = 2 + (int)(sinf((float)now * 0.005f) * 1.0f);
+  ui->drawCircle(cx, cy, pulse + 3, rgb565(96, 170, 190));
+  ui->fillCircle(cx, cy, 2, C_YELLOW);
+
+  // 底部扫描文字
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
-  ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(wifiOk ? (bridgeOk ? C_GREEN : C_DIM) : C_RED, pillBg);
-  ui->drawString(wifiOk ? (bridgeOk ? "GSI -> PC-AGENT OK" : "GSI NOT RECEIVED") : "NO WIFI  NO DATA", 28, 37);
-
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+  ui->setTextColor(rgb565(110, 170, 180), bg);
+  ui->drawString("TACTICAL SCAN", 14, 116);
+  ui->setTextDatum(lgfx::textdatum_t::top_right);
+  const int dots = (int)((now / 220UL) % 4UL);
+  char st[24];
+  strlcpy(st, "SEARCHING", sizeof(st));
+  for (int i = 0; i < dots; i++) strlcat(st, ".", sizeof(st));
+  ui->setTextColor(yel, bg);
+  ui->drawString(st, 146, 116);
 }
 
 static void sanitizeAscii(char* dst, size_t n, const char* src) {
@@ -5976,6 +6787,156 @@ static void drawMusicPage(uint32_t now) {
     return;
   }
 
+  if (musicStyle == 3) {
+    // ===== 样式 3：频谱舞台（大频谱柱 + 镜像倒影 + 当前歌词 + 节拍底线） =====
+    char line[112], fitted[84];
+    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+    fitUtf8(fitted, sizeof(fitted), line, 23, true);
+    drawCn(80, 20, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(26), lgfx::textdatum_t::top_center);
+    const char* cur = musicTelemetry.lyricCur;
+    if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+    fitUtf8(fitted, sizeof(fitted), cur, 22, false);
+    drawCn(80, 35, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(41), lgfx::textdatum_t::top_center);
+    const int baseY = 101, maxH = 38, startX = 9, step = 9, bw = 6;
+    const uint16_t glow = (uint8_t)(40 + beat * 150);
+    ui->fillRoundRect(7, baseY + 1, 146, 1, 0, blend565(backdropColorAt(baseY), pink, glow));
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = startX + i * step;
+      const int h = musicSpecHeight(i, maxH);
+      const int ph = musicPeakHeight(i, maxH);
+      const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
+                                   : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
+      const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
+      const int rh = h / 4;
+      if (rh > 0) ui->fillRoundRect(x, baseY + 4, bw, rh > 8 ? 8 : rh, 1, blend565(backdropColorAt(baseY + 4), bright, 80));
+      if (h > 0) {
+        ui->fillRoundRect(x, baseY - h, bw, h, h >= 4 ? 2 : 1, bright);
+        ui->fillRect(x + 1, baseY - h + 1, 2, h > 3 ? h / 2 : 1, blend565(bright, C_TEXT, 130));
+        if (beat > 0.15f) ui->fillCircle(x + bw / 2, baseY - h - 2, 1, blend565(bright, C_TEXT, (uint8_t)(beat * 160.0f)));
+      }
+      if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, bw, 1, blend565(col, C_TEXT, 190));
+      ui->fillCircle(x + bw / 2, baseY + 3, 1, blend565(backdropColorAt(baseY + 3), bright, 150));
+    }
+    for (int i = 0; i < 7; i++) {
+      const uint32_t hsh = (uint32_t)(i + 3) * 2654435761u;
+      const int px = 14 + (int)((hsh >> 8) % 132u);
+      const int py = baseY - 12 - (int)(fmodf((float)now * 0.018f + (float)((hsh >> 16) & 0x7Fu), 1.0f) * 34.0f);
+      if (py > 52) ui->drawPixel(px, py, blend565(backdropColorAt(py), pink, (uint8_t)(110 + beat * 120.0f)));
+    }
+    drawBar(6, 114, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 119, playing, t1, t2);
+    return;
+  }
+
+  if (musicStyle == 4) {
+    // ===== 样式 4：复古磁带（双卷轴旋转 + L/R VU 电平表 + 歌词） =====
+    char fitted[84], line[112];
+    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+    fitUtf8(fitted, sizeof(fitted), line, 23, true);
+    drawCn(80, 20, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(26), lgfx::textdatum_t::top_center);
+    const uint16_t amber = rgb565(255, 186, 96);
+    const uint16_t body = rgb565(38, 28, 34);
+    ui->fillRoundRect(15, 50, 132, 46, 8, rgb565(6, 8, 16));
+    ui->fillRoundRect(14, 48, 132, 46, 8, body);
+    ui->drawRoundRect(14, 48, 132, 46, 8, blend565(amber, pink, (uint8_t)(60 + beat * 150.0f)));
+    ui->fillRoundRect(18, 50, 124, 2, 1, blend565(body, amber, 120));
+    for (int sx = 19; sx <= 141; sx += 122) {
+      ui->fillCircle(sx, 52, 1, rgb565(140, 120, 110));
+      ui->fillCircle(sx, 89, 1, rgb565(140, 120, 110));
+    }
+    ui->fillRoundRect(25, 54, 110, 26, 4, rgb565(14, 10, 18));
+    ui->drawRoundRect(25, 54, 110, 26, 4, blend565(amber, C_LINE, 130));
+    ui->fillRect(54, 65, 52, 5, rgb565(74, 54, 48));
+    ui->fillRect(54, 65, 52, 1, rgb565(110, 84, 70));
+    const float rot = playing ? ((float)now * (0.0022f + 0.0040f * level)) : 0.35f;
+    for (int r = 0; r < 2; r++) {
+      const int rx = (r == 0) ? 52 : 108;
+      const int ry = 67;
+      const uint16_t rim = blend565(body, amber, playing ? 150 : 80);
+      ui->fillCircle(rx, ry, 12, rgb565(20, 16, 24));
+      ui->drawCircle(rx, ry, 12, rim);
+      ui->drawCircle(rx, ry, 8, rgb565(70, 56, 62));
+      ui->fillCircle(rx, ry, 4, blend565(amber, body, 110));
+      ui->fillCircle(rx, ry, 1, C_TEXT);
+      for (int k = 0; k < 4; k++) {
+        const float a = rot * (r == 0 ? 1.0f : 1.08f) + (float)k * 1.5707963f;
+        ui->drawLine(rx + (int)(cosf(a) * 5.0f), ry + (int)(sinf(a) * 5.0f),
+                     rx + (int)(cosf(a) * 11.0f), ry + (int)(sinf(a) * 11.0f), rgb565(236, 220, 196));
+      }
+    }
+    float lvL = 0.0f, lvR = 0.0f;
+    for (int i = 0; i < 8; i++) { lvL += musicSpecSmooth[i]; lvR += musicSpecSmooth[i + 8]; }
+    int vuL = clampInt((int)(lvL / 8.0f * 100.0f / 255.0f), 0, 100);
+    int vuR = clampInt((int)(lvR / 8.0f * 100.0f / 255.0f), 0, 100);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::middle_left);
+    ui->setTextColor(rgb565(190, 170, 150), body);
+    ui->drawString("L", 24, 86);
+    ui->drawString("R", 88, 86);
+    drawBar(33, 83, 41, 5, vuL, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuL * 2)), rgb565(24, 18, 24));
+    drawBar(97, 83, 41, 5, vuR, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuR * 2)), rgb565(24, 18, 24));
+    const char* cur = musicTelemetry.lyricCur;
+    if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+    fitUtf8(fitted, sizeof(fitted), cur, 22, false);
+    drawCn(80, 100, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(105), lgfx::textdatum_t::top_center);
+    drawBar(6, 114, 148, 4, pct, playing ? amber : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 119, playing, t1, t2);
+    return;
+  }
+
+  if (musicStyle == 5) {
+    // ===== 样式 5：声波星球（中心发光球 + 环形频谱 + 轨道粒子 + 歌词） =====
+    char fitted[84], line[112];
+    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+    fitUtf8(fitted, sizeof(fitted), line, 22, true);
+    drawCn(80, 19, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(25), lgfx::textdatum_t::top_center);
+    fitUtf8(fitted, sizeof(fitted), musicTelemetry.artist, 22, true);
+    drawCn(80, 31, fitted, C_DIM, backdropColorAt(37), lgfx::textdatum_t::top_center);
+    const int cx = 80, cy = 70;
+    const int halo = 21 + (int)(beat * 5.0f);
+    ui->fillCircle(cx, cy, halo, blend565(backdropColorAt(cy), pink, (uint8_t)(45 + beat * 90.0f)));
+    ui->fillCircle(cx, cy, 16, rgb565(10, 14, 32));
+    const float ant = 6.2831853f / 32.0f;
+    for (int k = 0; k < 32; k++) {
+      const int band = (k < 16) ? k : (31 - k);
+      const int h = musicSpecHeight(band, 10);
+      const int ph = musicPeakHeight(band, 10);
+      const float a = (float)k * ant - 1.5707963f + sinf((float)now * 0.0005f) * 0.08f;
+      const float ca = cosf(a), sa = sinf(a);
+      const uint16_t col = blend565(C_CYAN, pink, (uint8_t)(band * 255 / 15));
+      const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
+      ui->drawLine(cx + (int)(ca * 17.0f), cy + (int)(sa * 17.0f),
+                   cx + (int)(ca * (float)(17 + h)), cy + (int)(sa * (float)(17 + h)), bright);
+      if (h > 1) ui->drawLine(cx + (int)(ca * 17.0f) + 1, cy + (int)(sa * 17.0f),
+                              cx + (int)(ca * (float)(17 + h)) + 1, cy + (int)(sa * (float)(17 + h)),
+                              blend565(backdropColorAt(cy), bright, 90));
+      if (ph > h + 1) ui->drawPixel(cx + (int)(ca * (float)(18 + ph)), cy + (int)(sa * (float)(18 + ph)), C_TEXT);
+    }
+    for (int i = 0; i < 10; i++) {
+      const float a = (float)now * 0.001f * (0.45f + (float)(i % 3) * 0.12f) + (float)i * 0.6283185f;
+      const float rr = 25.0f + sinf((float)now * 0.002f + (float)i) * 2.0f;
+      const int px = cx + (int)(cosf(a) * rr);
+      const int py = cy + (int)(sinf(a) * rr * 0.92f);
+      const uint16_t pc = (i % 3 == 0) ? C_YELLOW : ((i % 3 == 1) ? C_CYAN : pink);
+      ui->fillCircle(px, py, (i % 4 == 0) ? 2 : 1, pc);
+    }
+    float mix = level * 160.0f + beat * 95.0f;
+    if (mix > 255.0f) mix = 255.0f;
+    const uint16_t core = blend565(C_CYAN, pink, (uint8_t)mix);
+    ui->fillCircle(cx, cy, 13, blend565(backdropColorAt(cy), core, 150));
+    ui->fillCircle(cx, cy, 11, core);
+    ui->fillCircle(cx - 3, cy - 4, 6, blend565(core, C_TEXT, 110));
+    drawMusicNote(cx - 6, cy - 9, rgb565(8, 10, 24), core);
+    const char* cur = musicTelemetry.lyricCur;
+    if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+    fitUtf8(fitted, sizeof(fitted), cur, 22, false);
+    drawCn(80, 100, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(105), lgfx::textdatum_t::top_center);
+    drawBar(6, 114, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 119, playing, t1, t2);
+    return;
+  }
+
   // ===== 样式 0（默认）：流光唱片（旋转黑胶 + 环形真实频谱 + 节拍光晕 + 平滑歌词 + 进度） =====
   const int vx = 29, vy = 38, vr = 13;
   // 环形频谱：16 段沿圆周分布（r 16..20）
@@ -6045,6 +7006,9 @@ const char* clockStyleNameCn(int style) {
     case 1: return "霓虹矩阵";
     case 2: return "经典腕表";
     case 3: return "巨幕秒数";
+    case 4: return "翻页时钟";
+    case 5: return "辉光管";
+    case 6: return "世界时钟";
     default: return "流光极简";
   }
 }
@@ -6217,6 +7181,9 @@ static uint16_t clockStyleAccent(int style) {
     case 1: return C_PURPLE;
     case 2: return C_BLUE;
     case 3: return C_YELLOW;
+    case 4: return C_ORANGE;
+    case 5: return rgb565(255, 170, 80);
+    case 6: return C_CYAN;
     default: return C_CYAN;
   }
 }
@@ -6373,6 +7340,108 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
       ui->setTextColor(scol, C_CARD);
       ui->drawString(ss, 120, 62);
       ui->setTextSize(1.0f);
+      break;
+    }
+    case 4: {   // 翻页时钟：三张翻页卡片 + 中缝翻页扫光 + 闪烁冒号
+      const char* vals[3] = {hh, mm, ss};
+      const uint16_t card = rgb565(26, 34, 62);
+      const uint16_t cardTop = rgb565(35, 46, 84);
+      const uint32_t secPhase = now % 1000UL;
+      for (int i = 0; i < 3; i++) {
+        const int x = 8 + i * 50, y = 38, w = 43, h = 48;
+        ui->fillRoundRect(x + 1, y + 2, w, h, 7, rgb565(5, 8, 18));
+        ui->fillRoundRect(x, y, w, h, 7, card);
+        ui->drawRoundRect(x, y, w, h, 7, blend565(C_ORANGE, C_LINE, 140));
+        ui->fillRect(x + 1, y + 1, w - 2, h / 2 - 1, cardTop);
+        ui->fillRect(x + 1, y + h / 2 - 1, w - 2, 2, rgb565(8, 12, 24));
+        ui->fillCircle(x + 3, y + h / 2, 1, rgb565(160, 150, 140));
+        ui->fillCircle(x + w - 3, y + h / 2, 1, rgb565(160, 150, 140));
+        ui->setFont(&lgfx::fonts::Font4);
+        ui->setTextSize(1.0f);
+        ui->setTextDatum(lgfx::textdatum_t::middle_center);
+        ui->setTextColor(i == 2 ? C_YELLOW : C_TEXT, (i == 2 && secPhase < 160UL) ? blend565(card, C_YELLOW, 60) : card);
+        ui->drawString(vals[i], x + w / 2, y + h / 2 + 1);
+        // 翻页动画：每秒前 180ms 有一道翻转高光扫过中缝
+        if (secPhase < 180UL) {
+          const int fy = y + (int)((float)secPhase / 180.0f * (float)h);
+          ui->fillRect(x + 2, fy, w - 4, 1, blend565(C_ORANGE, C_TEXT, 170));
+          if (fy + 1 < y + h - 1) ui->fillRect(x + 2, fy + 1, w - 4, 2, rgb565(10, 14, 28));
+        }
+      }
+      const uint16_t dotCol = ((now / 480UL) & 1U) ? C_ORANGE : blend565(C_ORANGE, C_BG, 130);
+      ui->fillCircle(54, 55, 2, dotCol);
+      ui->fillCircle(54, 69, 2, dotCol);
+      ui->fillCircle(104, 55, 2, dotCol);
+      ui->fillCircle(104, 69, 2, dotCol);
+      break;
+    }
+    case 5: {   // 辉光管：三只暖橙色辉光管 + 网格阳极 + 灯丝闪烁
+      const char* vals[3] = {hh, mm, ss};
+      const uint16_t glass = rgb565(20, 10, 14);
+      for (int i = 0; i < 3; i++) {
+        const int x = 9 + i * 50, y = 38, w = 42, h = 48;
+        ui->fillRoundRect(x + 1, y + 2, w, h, 11, rgb565(4, 5, 10));
+        ui->fillRoundRect(x, y, w, h, 11, glass);
+        ui->drawRoundRect(x, y, w, h, 11, rgb565(150, 74, 38));
+        ui->drawRoundRect(x + 2, y + 2, w - 4, h - 4, 9, rgb565(74, 34, 22));
+        // 阳极网格
+        for (int yy = y + 7; yy <= y + h - 7; yy += 5) {
+          ui->fillRect(x + 4, yy, w - 8, 1, rgb565(44, 22, 20));
+        }
+        // 灯丝辉光 + 数字（按秒轻微闪烁）
+        const uint32_t fl = (now / 43UL + (uint32_t)i * 61UL) % 96UL;
+        const uint16_t dcol = blend565(rgb565(255, 126, 32), rgb565(255, 236, 168), (uint8_t)(130 + fl));
+        ui->setFont(&lgfx::fonts::Font4);
+        ui->setTextSize(1.0f);
+        ui->setTextDatum(lgfx::textdatum_t::middle_center);
+        ui->setTextColor(blend565(glass, rgb565(255, 120, 30), 110), glass);
+        ui->drawString(vals[i], x + w / 2 + 1, y + h / 2 + 1);
+        ui->setTextColor(dcol, glass);
+        ui->drawString(vals[i], x + w / 2, y + h / 2);
+        // 玻璃反光
+        ui->drawLine(x + 5, y + 6, x + 5, y + 17, rgb565(70, 42, 36));
+        ui->fillCircle(x + 6, y + 6, 1, rgb565(120, 80, 60));
+      }
+      const uint16_t dotCol = ((now / 460UL) & 1U) ? rgb565(255, 174, 80) : rgb565(110, 54, 26);
+      ui->fillCircle(54, 55, 2, dotCol);
+      ui->fillCircle(54, 69, 2, dotCol);
+      ui->fillCircle(104, 55, 2, dotCol);
+      ui->fillCircle(104, 69, 2, dotCol);
+      break;
+    }
+    case 6: {   // 世界时钟：左侧本地大时间 + 右侧东京 / 伦敦 / 纽约
+      drawCard(4, 37, 78, 53, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
+      drawCn(9, 38, "本地", C_HINT, C_CARD);
+      ui->setFont(&lgfx::fonts::Font4);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(C_TEXT, C_CARD);
+      ui->drawString(hm, 43, 64);
+      const uint16_t dotCol = ((now / 480UL) & 1U) ? C_CYAN : blend565(C_CYAN, C_CARD, 130);
+      ui->fillCircle(43 - 9, 79, 1, dotCol);
+      drawCn(43, 78, ss, C_YELLOW, C_CARD, lgfx::textdatum_t::top_center);
+
+      drawCard(86, 37, 69, 53, C_CARD, blend565(C_PURPLE, C_LINE, 150), 7);
+      static const char* CITIES[3] = {"东京", "伦敦", "纽约"};
+      static const int OFFS[3] = {9, 0, -5};
+      static const uint16_t CDOT[3] = {rgb565(255, 110, 170), C_CYAN, C_YELLOW};
+      const time_t nowT = time(nullptr);
+      for (int i = 0; i < 3; i++) {
+        int ch = lt.tm_hour, cm = lt.tm_min;
+        if (nowT >= 1700000000) {
+          time_t ct = nowT + (time_t)OFFS[i] * 3600;
+          struct tm ctm;
+          gmtime_r(&ct, &ctm);
+          ch = ctm.tm_hour;
+          cm = ctm.tm_min;
+        }
+        const int y = 40 + i * 16;
+        const uint8_t bl = ((now / 80UL + (uint32_t)i * 3U) & 1U) ? 220 : 150;
+        ui->fillCircle(92, y + 6, 2, blend565(C_CARD, CDOT[i], bl));
+        char cb[32];
+        snprintf(cb, sizeof(cb), "%s %02d:%02d", CITIES[i], ch, cm);
+        drawCn(98, y, cb, i == 0 ? C_TEXT : C_DIM, C_CARD);
+      }
       break;
     }
     default: {  // 流光极简：渐变 HH:MM:SS + 底部 60 格秒刻度光带
@@ -6623,7 +7692,7 @@ void drawCurrentPage(uint32_t now) {
     case DPAGE_STATUS:
     default:            drawStatusPage(now); break;
   }
-  drawModeToast(now);
+  drawOverlayToast(now);
   uiPush();
 }
 
@@ -6635,6 +7704,7 @@ enum MenuItem : uint8_t {
   MI_BRIGHT,      // 背光亮度（0..100，编辑模式）
   MI_WIFI,        // WiFi 开关
   MI_WEATHER,     // 在线天气 开/关
+  MI_WXSTYLE,     // v5.8：天气页面样式（短按循环 4 种）
   MI_REFRESH,     // 立即刷新天气
   MI_BOOTANIM,    // 开机动画 开/关
   MI_SOUND,       // 按键声音 开/关
@@ -6667,6 +7737,7 @@ static const char* menuLabel(int i) {
     case MI_BRIGHT:    return "背光亮度";
     case MI_WIFI:      return "WiFi 开关";
     case MI_WEATHER:   return "在线天气";
+    case MI_WXSTYLE:   return "天气样式";
     case MI_REFRESH:   return "立即刷新天气";
     case MI_BOOTANIM:  return "开机动画";
     case MI_SOUND:     return "按键声音";
@@ -6710,6 +7781,7 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
     case MI_BRIGHT:    snprintf(out, n, "%d%%", (int)disp.brightness); col = C_CYAN; break;
     case MI_WIFI:      strlcpy(out, wifiOn ? "开" : "关", n); col = wifiOn ? C_GREEN : C_DIM; break;
     case MI_WEATHER:   strlcpy(out, wxOn ? "开" : "关", n); col = wxOn ? C_GREEN : C_DIM; break;
+    case MI_WXSTYLE:   strlcpy(out, weatherStyleShortCn(weatherStyle), n); col = weatherStyleAccent(weatherStyle); break;
     case MI_REFRESH:   strlcpy(out, "执行", n); col = C_DIM; break;
     case MI_BOOTANIM:  strlcpy(out, bootAnimEnabled ? "开" : "关", n); col = bootAnimEnabled ? C_GREEN : C_DIM; break;
     case MI_SOUND:     strlcpy(out, keySoundEnabled ? "开" : "关", n); col = keySoundEnabled ? C_GREEN : C_DIM; break;
@@ -6969,7 +8041,7 @@ static void drawMenuScreen(uint32_t now) {
     case UI_MENU:
     default:             drawMenuList(now); break;
   }
-  drawModeToast(now);
+  drawOverlayToast(now);
   uiPush();
   menuNeedsRedraw = false;
 }
@@ -7037,7 +8109,7 @@ void quickOpen(int page) {
       add(MI_BRIGHT); add(MI_AUTO); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_WEATHER:
-      add(MI_WEATHER); add(MI_REFRESH); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
+      add(MI_WXSTYLE); add(MI_WEATHER); add(MI_REFRESH); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_NET:
       add(MI_WIFI); add(MI_REFRESH); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
@@ -7179,6 +8251,15 @@ static void menuActivate() {
         menuSetToast("在线天气已关闭");
       }
       break;
+    case MI_WXSTYLE: {
+      weatherStyle = (uint8_t)((weatherStyle + 1) % WEATHER_STYLE_COUNT);
+      prefs.putUChar("wxStyle", weatherStyle);
+      if (disp.page == DPAGE_WEATHER) { disp.dirty = true; disp.lastDraw = 0; }
+      char tb[48];
+      snprintf(tb, sizeof(tb), "天气样式: %s", weatherStyleShortCn(weatherStyle));
+      menuSetToast(tb);
+      break;
+    }
     case MI_REFRESH:
       if (!wxOn) menuSetToast("在线天气已关闭");
       else if (!wifiOn) menuSetToast("WiFi 已关闭");
@@ -7444,6 +8525,7 @@ int nextAllowedPage(int page, int delta) {
 void displaySetPage(int page, bool persist, bool announce) {
   if (page < 0 || page >= (int)DPAGE_COUNT) return;
   if (!pageAllowedForCurrentMode(page)) return;
+  const bool changed = ((int)disp.page != page);
   if (page != (int)DPAGE_GAME) disp.lastNormalPage = (DisplayPage)page;
   disp.page = (DisplayPage)page;
   if (disp.page != DPAGE_CLOCK) clockToolView = 0;   // v5.5：离开时钟页时关闭秒表/倒计时全屏界面
@@ -7451,6 +8533,7 @@ void displaySetPage(int page, bool persist, bool announce) {
   disp.dirty = true;
   disp.lastDraw = 0;
   if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+  if (changed) showPageToast(page);   // v5.8：切页时短暂弹出页面标题 / 页码
   if (persist) displaySaveSettings();
   if (announce) txEventf("DISP:PAGE=%d", page);
 }
@@ -7469,7 +8552,10 @@ void gameSelectSet(int sel, bool persist, bool announce) {
   if (persist) prefs.putUChar("gameSel", gameSel);
   disp.lastDraw = 0;
   disp.dirty = true;
-  if (disp.page == DPAGE_GAME) disp.lastSwitch = millis();
+  if (disp.page == DPAGE_GAME) {
+    disp.lastSwitch = millis();
+    if (changed) showPageToast(DPAGE_GAME);
+  }
   if (announce && (changed || disp.page == DPAGE_GAME)) txEventf("GAME:SEL=%d", (int)gameSel);
 }
 
@@ -7495,6 +8581,7 @@ void displaySyncModeChange(Mode oldMode, Mode newMode) {
     disp.lastSwitch = millis();
     disp.dirty = true;
     disp.lastDraw = 0;
+    showPageToast(DPAGE_GAME);
     return;
   }
   if (oldMode == MODE_GAMEPAD && newMode != MODE_GAMEPAD) {
@@ -7503,6 +8590,7 @@ void displaySyncModeChange(Mode oldMode, Mode newMode) {
       if (back < 0 || back >= (int)DPAGE_COUNT || back == (int)DPAGE_GAME) back = (int)DPAGE_STATUS;
       disp.page = (DisplayPage)back;
       if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+      showPageToast((int)disp.page);
     }
     disp.lastSwitch = millis();
     disp.dirty = true;
@@ -7544,6 +8632,9 @@ void displayLoadSettings() {
   // v5.5：音乐播放器样式
   musicStyle = prefs.getUChar("musicStyle", 0);
   if (musicStyle >= MUSIC_STYLE_COUNT) musicStyle = 0;
+  // v5.8：天气页面样式
+  weatherStyle = prefs.getUChar("wxStyle", 0);
+  if (weatherStyle >= WEATHER_STYLE_COUNT) weatherStyle = 0;
   displayApplyBrightness();
   disp.lastSwitch = millis();
   disp.lastDraw = 0;
@@ -7732,19 +8823,24 @@ void applyModeLeds() {
 void displayTick(uint32_t now) {
   if (!disp.present) return;
 
-  // v5.7：模式切换弹窗生命周期——到期后清除状态并强制重绘一次当前页面以擦除弹窗
-  const bool modeToastAlive = modeToastActive(now);
-  bool modeToastSliding = false;
-  if (modeToastMode != MODE_NONE && !modeToastAlive) {
-    modeToastMode = MODE_NONE;
+  // v5.7/v5.8：模式 / 切页弹窗生命周期——到期后清除状态并强制重绘一次当前页面以擦除弹窗
+  const bool modeAlive = modeToastActive(now);
+  const bool pageAlive = pageToastActive(now);
+  const bool overlayAlive = modeAlive || pageAlive;
+  bool overlaySliding = false;
+  if ((modeToastMode != MODE_NONE && !modeAlive) || (pageToastPage >= 0 && !pageAlive)) {
+    if (modeToastMode != MODE_NONE && !modeAlive) modeToastMode = MODE_NONE;
+    if (pageToastPage >= 0 && !pageAlive) { pageToastPage = -1; pageToastUntil = 0; }
     disp.dirty = true;
     disp.lastDraw = 0;
     menuNeedsRedraw = true;
     if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
-  } else if (modeToastAlive) {
-    const uint32_t remain = (uint32_t)(modeToastUntil - now);
-    const uint32_t age = (remain < MODE_TOAST_MS) ? (MODE_TOAST_MS - remain) : 0;
-    modeToastSliding = (age < 220UL);
+  } else if (overlayAlive) {
+    uint32_t remain, dur;
+    if (modeAlive) { remain = (uint32_t)(modeToastUntil - now); dur = MODE_TOAST_MS; }
+    else { remain = (uint32_t)(pageToastUntil - now); dur = PAGE_TOAST_MS; }
+    const uint32_t age = (remain < dur) ? (dur - remain) : 0;
+    overlaySliding = (age < 220UL);
   }
 
   // 系统菜单打开：只绘制菜单界面，暂停自动轮播与其他页面刷新
@@ -7752,8 +8848,8 @@ void displayTick(uint32_t now) {
   // 提示到期后 +150ms 内再补绘一次恢复默认底栏，不再无脑 120ms 轮询
   if (uiMode != UI_NORMAL) {
     const bool toastAlive = menuToast[0] && (int32_t)(menuToastUntil + 150UL - now) > 0;
-    const bool modeSlideTick = modeToastSliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
-    if (menuNeedsRedraw || (toastAlive && (uint32_t)(now - disp.lastDraw) >= 120UL) || modeSlideTick) {
+    const bool slideTick = overlaySliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
+    if (menuNeedsRedraw || (toastAlive && (uint32_t)(now - disp.lastDraw) >= 120UL) || slideTick) {
       disp.lastDraw = now;
       disp.dirty = false;
       drawMenuScreen(now);
@@ -7776,7 +8872,7 @@ void displayTick(uint32_t now) {
       return;
     }
     if (animHasFrame) {                 // 保持最后一帧自定义画面；弹窗入场动画期间补推几帧
-      if (modeToastSliding && (uint32_t)(now - disp.lastDraw) >= 30UL) {
+      if (overlaySliding && (uint32_t)(now - disp.lastDraw) >= 30UL) {
         disp.lastDraw = now;
         displayPushAnimFrame();
       }
@@ -7794,16 +8890,16 @@ void displayTick(uint32_t now) {
   // v5.6.1：按页面内容决定刷新周期——静态页不再高频重绘，状态变化仍由 disp.dirty 立即触发
   uint32_t interval = 1000;                        // 状态页：仅“运行时长”每秒变化，按键 / 模式变化走 dirty
   if (disp.page == DPAGE_PC) interval = pcStats.valid ? 1000 : 500;       // 电脑页：数据到达走 dirty；无数据时保留呼吸动画 500ms
-  else if (disp.page == DPAGE_WEATHER) interval = weatherInfo.valid ? 60000 : 1000;   // 天气：在线 / 推送更新走 dirty；无数据保留呼吸动画
+  else if (disp.page == DPAGE_WEATHER) interval = weatherInfo.valid ? 40 : 80;   // v5.8：天气页 25fps 实时动画（4 套样式）
   else if (disp.page == DPAGE_NET) interval = 1000;                       // 网络页：时钟秒级刷新，原 500ms 会同一秒内重复重绘
   else if (disp.page == DPAGE_GAME) interval = 33;  // v5.2：游戏仪表 / 等待动画约 30 fps
   else if (disp.page == DPAGE_MUSIC) interval = 40;   // v5.6：频谱 / 歌词 / 黑胶动画约 25fps
-  else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 100;   // v5.5 秒表/倒计时全屏约 30fps；表盘有亚秒动画保持 100ms
+  else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 50;   // v5.8 表盘 20fps（翻页扫光 / 辉光闪烁 / 秒胶囊）；秒表 / 倒计时 30fps
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
-  const bool modeSlideTick = modeToastSliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
-  if (!due && !urgent && !modeSlideTick) return;
+  const bool slideTick = overlaySliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
+  if (!due && !urgent && !slideTick) return;
 
   disp.lastDraw = now;
   disp.dirty = false;
@@ -8488,7 +9584,9 @@ void cmdWeatherQuery() {
   j += ",\"pm25\":";   j += String((int)weatherInfo.pm25);
   j += ",\"code\":";   j += String((int)weatherInfo.code);
   j += ",\"source\":\""; j += jsonEscape(weatherInfo.source);
-  j += "\",\"age\":";
+  j += "\",\"style\":"; j += String((int)weatherStyle);
+  j += ",\"styleName\":\""; j += weatherStyleNameCn(weatherStyle); j += "\"";
+  j += ",\"age\":";
   j += weatherInfo.valid ? String((unsigned long)((millis() - weatherInfo.lastUpdate) / 1000UL)) : String(0);
   j += "}";
   txJson(j);
@@ -8549,6 +9647,8 @@ void cmdDispQuery() {
   j += ",\"cdRemainSec\":"; j += String((unsigned long)((cdRemainMs + 999UL) / 1000UL));
   j += ",\"cdSetMin\":"; j += String((int)cdSetMin);
   j += ",\"clockTool\":\""; j += (clockToolView == 1 ? "stopwatch" : (clockToolView == 2 ? "countdown" : "none")); j += "\"";
+  j += ",\"wxStyle\":"; j += String((int)weatherStyle);
+  j += ",\"wxStyleName\":\""; j += weatherStyleNameCn(weatherStyle); j += "\"";
   j += ",\"wifi\":\""; j += wifiStateKey();
   j += "\",\"wx\":";   j += wxOn ? "true" : "false";
   j += ",\"menu\":";   j += (uiMode != UI_NORMAL) ? "true" : "false";
@@ -8846,7 +9946,7 @@ void cmdClockQuery() {
   txJson(j);
 }
 
-// CLOCK style=0..3|next|prev;beep=0|1;sw=start|pause|toggle|reset;cd=start|pause|toggle|reset;min=1..180
+// CLOCK style=0..6|next|prev;beep=0|1;sw=start|pause|toggle|reset;cd=start|pause|toggle|reset;min=1..180
 void cmdClock(const String& args) {
   KvPair kv[10];
   const int n = parsePairs(args, kv, 10);
@@ -8966,7 +10066,7 @@ void cmdMusicQuery() {
   txJson(j);
 }
 
-// MUSIC style=0..2|next|prev
+// MUSIC style=0..5|next|prev
 void cmdMusic(const String& args) {
   KvPair kv[4];
   const int n = parsePairs(args, kv, 4);
@@ -8996,6 +10096,39 @@ void cmdMusic(const String& args) {
   musicStyle = (uint8_t)newStyle;
   prefs.putUChar("musicStyle", musicStyle);
   if (disp.page == DPAGE_MUSIC) { disp.dirty = true; disp.lastDraw = 0; }
+  txOk();
+}
+
+// WX style=0..3|next|prev  → 选择天气页面样式（v5.8）
+void cmdWeatherStyle(const String& args) {
+  KvPair kv[4];
+  const int n = parsePairs(args, kv, 4);
+  if (!n) { txErr("empty"); return; }
+  int newStyle = (int)weatherStyle;
+  bool styleGiven = false;
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    String v = kv[i].value;
+    v.trim();
+    if (k == "style") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") newStyle = ((int)weatherStyle + 1) % (int)WEATHER_STYLE_COUNT;
+      else if (lv == "prev") newStyle = ((int)weatherStyle + (int)WEATHER_STYLE_COUNT - 1) % (int)WEATHER_STYLE_COUNT;
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)WEATHER_STYLE_COUNT) { txErr("bad style"); return; }
+        newStyle = sv;
+      }
+      styleGiven = true;
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+  if (!styleGiven) { txErr("missing style"); return; }
+  weatherStyle = (uint8_t)newStyle;
+  prefs.putUChar("wxStyle", weatherStyle);
+  if (disp.page == DPAGE_WEATHER) { disp.dirty = true; disp.lastDraw = 0; }
   txOk();
 }
 

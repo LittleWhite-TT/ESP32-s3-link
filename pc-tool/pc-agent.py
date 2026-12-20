@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.7.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.8.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -9,7 +9,7 @@ ESP32-S3 MacroPad v5.7.0 电脑端伴侣程序（pc-agent.py）
     - 天气：Open-Meteo 免费接口（无需 API Key），按城市或经纬度查询；
             含风速与空气质量（欧洲 AQI + PM2.5，获取失败不影响天气主体）
     - 动画：把 GIF / 图片缩放到 160x128 后以 RGB565 二进制帧推流到「动画」页
-  同时后台运行“游戏/音乐遥测桥”（v5.7.0，默认开启，--no-game-bridge 可关闭）：
+  同时后台运行“游戏/音乐遥测桥”（v5.8.0，默认开启，--no-game-bridge 可关闭）：
     - 欧卡2 (ETS2)：读取游戏目录已安装的遥测插件共享内存 Local\\Ets2TelemetryServer
     - CS2：本机 HTTP 接收游戏 GSI（自动写入 gamestate_integration_macropad.cfg，端口 3052）
     - 两类游戏遥测都打包成紧凑 UDP 包，按设备当前 IP 发到 UDP 20779（WiFi），
@@ -83,7 +83,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.7.0"
+AGENT_VERSION = "5.8.0"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -2810,7 +2810,7 @@ def graceful_stop(link, agent):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="pc-agent.py",
-        description="ESP32-S3 MacroPad v5.7.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词 + 16 段音频频谱到 UDP 20780（酷狗 20.1 额外支持只读内存时间轴，v4.0.0+ 固件通用）。",
+        description="ESP32-S3 MacroPad v5.8.0 电脑端伴侣：USB 串口推送电脑状态 / 天气 / GIF，并后台桥接欧卡2/CS2 游戏遥测到 UDP 20779、系统媒体(SMTC)音乐/歌词 + 16 段音频频谱到 UDP 20780（酷狗 20.1 额外支持只读内存时间轴，v4.0.0+ 固件通用）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             示例:
@@ -2829,7 +2829,7 @@ def parse_args(argv=None):
               MACROPAD_IP      等同于 --game-udp-ip（设备当前 WiFi IP，可省略自动从串口获取）
               MACROPAD_CS2_CFG_DIR  CS2 的 game/csgo/cfg 目录（通常自动探测，无需设置）
 
-            v5.7.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
+            v5.8.0 游戏 / 音乐遥测桥（默认后台开启，--no-game-bridge 关闭）:
               音乐模式：Windows SMTC 读取当前媒体会话 + 网易云 LRC 同步歌词 → UDP 20780（需 pip install winsdk）；
               音乐律动：WASAPI 系统音频回环 → 16 段频谱 / 电平 / 节拍，15Hz 随包发送（需 pip install soundcard numpy）；
               酷狗音乐 20.1.x 的 SMTC 时间轴恒为 0，额外使用只读内存时间轴获取播放位置 / 总时长。

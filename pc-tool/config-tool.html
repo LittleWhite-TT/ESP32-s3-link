@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.7.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.8.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -749,8 +749,8 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="3">3 · 动态屏保（纯全屏展示）</option>
             <option value="4">4 · 网络信息</option>
             <option value="5">5 · 游戏中心（仅手柄模式：DiRT / 欧卡2 / CS2）</option>
-            <option value="6">6 · 音乐中心（3 种播放器样式）</option>
-            <option value="7">7 · 时钟中心（4 表盘 / 秒表 / 倒计时）</option>
+            <option value="6">6 · 音乐中心（6 种播放器样式）</option>
+            <option value="7">7 · 时钟中心（7 表盘 / 秒表 / 倒计时）</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -1058,6 +1058,7 @@ const state = {
     music: false, musicBridge: false, musicTitle: '', musicStyle: 0, musicStyleName: '流光唱片',
     clockStyle: 0, clockStyleName: '流光极简', clockTool: 'none',
     clockBeep: true, swRunning: false, swMs: 0, cdRunning: false, cdRemainSec: 300, cdSetMin: 5,
+    wxStyle: 0, wxStyleName: '晴空卡片',
     wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
   },
   animPresets: [],
@@ -1134,9 +1135,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.7.0';
+const TOOL_VERSION = '5.8.0';
 const UI_VERSIONS = [
-  { id: 'v5.7.0', label: 'v5.7.0 · 最新固件（15 个动态屏保 / 5 种语言编译动画 / 模式切换弹窗）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.8.0', label: 'v5.8.0 · 最新固件（天气/音乐/时钟多套动态界面 + 页面标题弹窗 + 新游戏等待动画）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1801,6 +1802,7 @@ function demoSeed() {
     music: false, musicBridge: true, musicTitle: '', musicStyle: 0, musicStyleName: '流光唱片',
     clockStyle: 0, clockStyleName: '流光极简', clockTool: 'none',
     clockBeep: true, swRunning: false, swMs: 0, cdRunning: false, cdRemainSec: 300, cdSetMin: 5,
+    wxStyle: 0, wxStyleName: '晴空卡片',
     wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
   };
   state.animPresets = ANIM_PRESET_FALLBACK.map(x => ({ id: x.id, name: x.name }));
@@ -1833,7 +1835,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.7.0-demo', build: 'demo', protocol: 10,
+      version: '5.8.0-demo', build: 'demo', protocol: 10,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 8 },
@@ -1847,8 +1849,9 @@ async function demoCommand(cmd) {
         { id: 2, key: 'cs2', name: 'CS2' }
       ],
       animPresets: ANIM_PRESET_FALLBACK.map(x => ({ id: x.id, name: x.name })),
-      clockStyles: [{id:0,name:'流光极简'},{id:1,name:'霓虹矩阵'},{id:2,name:'经典腕表'},{id:3,name:'巨幕秒数'}],
-      musicStyles: [{id:0,name:'流光唱片'},{id:1,name:'沉浸歌词'},{id:2,name:'霓虹电台'}],
+      weatherStyles: [{id:0,name:'晴空卡片'},{id:1,name:'动态天空'},{id:2,name:'气象仪表'},{id:3,name:'雷达回波'}],
+      clockStyles: [{id:0,name:'流光极简'},{id:1,name:'霓虹矩阵'},{id:2,name:'经典腕表'},{id:3,name:'巨幕秒数'},{id:4,name:'翻页时钟'},{id:5,name:'辉光管'},{id:6,name:'世界时钟'}],
+      musicStyles: [{id:0,name:'流光唱片'},{id:1,name:'沉浸歌词'},{id:2,name:'霓虹电台'},{id:3,name:'频谱舞台'},{id:4,name:'复古磁带'},{id:5,name:'声波星球'}],
       encActions: 10
     };
   }
@@ -1856,7 +1859,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.7.0-demo',
+      version: '5.8.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -1909,6 +1912,7 @@ async function demoCommand(cmd) {
       clockStyle: d.clockStyle | 0, clockStyleName: d.clockStyleName || '流光极简', clockTool: d.clockTool || 'none',
       clockBeep: d.clockBeep !== false, swRunning: !!d.swRunning, swMs: d.swMs || 0,
       cdRunning: !!d.cdRunning, cdRemainSec: d.cdRemainSec || 0, cdSetMin: d.cdSetMin || 5,
+      wxStyle: d.wxStyle | 0, wxStyleName: d.wxStyleName || '晴空卡片',
       wifi: (state.wifi || {}).state || 'off', wx: !!(state.wifi && state.wifi.wx),
       menu: false, tz: (state.wifi || {}).tz || 'CST-8',
       time: (state.wifi && state.wifi.timeSynced) ? (state.wifi.time || '') : ''
@@ -2041,7 +2045,8 @@ async function demoCommand(cmd) {
       valid: !!state.display.weather, city: w.city, desc: w.desc, temp: w.temp,
       tmin: w.tmin, tmax: w.tmax, hum: w.hum, wind: w.wind === undefined ? -1 : w.wind,
       aqi: w.aqi === undefined ? -1 : w.aqi, pm25: w.pm25 === undefined ? -1 : w.pm25,
-      code: w.code, source: w.source || '', age: 60
+      code: w.code, source: w.source || '', style: (state.display.wxStyle | 0),
+      styleName: state.display.wxStyleName || '晴空卡片', age: 60
     };
   }
   if (cmd === 'SOUNDTEST') return 'OK';
@@ -2136,12 +2141,28 @@ async function demoCommand(cmd) {
     const sv = String(k.style !== undefined ? k.style : '').trim().toLowerCase();
     if (!sv) throw new Error('missing style');
     let n;
-    if (sv === 'next') n = ((state.display.musicStyle | 0) + 1) % 3;
-    else if (sv === 'prev') n = ((state.display.musicStyle | 0) + 2) % 3;
+    if (sv === 'next') n = ((state.display.musicStyle | 0) + 1) % 6;
+    else if (sv === 'prev') n = ((state.display.musicStyle | 0) + 5) % 6;
     else n = Number(sv);
-    if (!Number.isInteger(n) || n < 0 || n >= 3) throw new Error('bad style');
+    if (!Number.isInteger(n) || n < 0 || n >= 6) throw new Error('bad style');
     state.display.musicStyle = n;
-    state.display.musicStyleName = ['流光唱片', '沉浸歌词', '霓虹电台'][n];
+    state.display.musicStyleName = ['流光唱片', '沉浸歌词', '霓虹电台', '频谱舞台', '复古磁带', '声波星球'][n];
+    return 'OK';
+  }
+  if (cmd === 'WX?') {
+    return { style: state.display.wxStyle | 0, styleName: state.display.wxStyleName || '晴空卡片' };
+  }
+  if (cmd.startsWith('WX ')) {
+    const k = kvParse(cmd.slice(3));
+    const sv = String(k.style !== undefined ? k.style : '').trim().toLowerCase();
+    if (!sv) throw new Error('missing style');
+    let n;
+    if (sv === 'next') n = ((state.display.wxStyle | 0) + 1) % 4;
+    else if (sv === 'prev') n = ((state.display.wxStyle | 0) + 3) % 4;
+    else n = Number(sv);
+    if (!Number.isInteger(n) || n < 0 || n >= 4) throw new Error('bad style');
+    state.display.wxStyle = n;
+    state.display.wxStyleName = ['晴空卡片', '动态天空', '气象仪表', '雷达回波'][n];
     return 'OK';
   }
   if (cmd === 'CLOCK?') {
@@ -2315,7 +2336,7 @@ async function demoConnect() {
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats'];
-  state.version = '5.7.0-demo';
+  state.version = '5.8.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
