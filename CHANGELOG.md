@@ -710,3 +710,40 @@
   - **CS2**：实际启动游戏，两份 Steam 库的 `gamestate_integration_macropad.cfg` 均已写入且监听 `127.0.0.1:3052`；完整 GSI JSON POST → pc-agent → 设备 UDP 20779 链路验证 `gameCs2:true`（CS2 GSI 超时为 8s；主菜单不发出比赛遥测，进入对局后即自动上报）。
   - 说明：三款游戏等待动画与切页弹窗需要切到游戏页 / 实际切页观察，无法通过串口截图自动验证；建议实际拨动模式开关和切页确认观感。
 - 换电脑：设备端配置（按键 / 映射 / 自定义快捷键 / 模式 / WiFi / 显示样式）均保存在 ESP32 NVS，原生 USB HID 即插即用；新电脑只装配置工具（Chrome/Edge）即可改键，若要电脑状态 / 音乐 / 三款游戏遥测 / GIF 推流再安装并启动 `pc-agent.py`（ETS2 遥测插件与 CS2 GSI 配置在对应游戏目录，pc-agent 会自动写入 / 核对 CS2 与 DiRT 配置并同步设备 IP）。
+
+---
+
+## v5.8.1 — 2026-12-20（倒计时分秒 / 4 种动画 / 6 种报警音；日历农历多样式；移除顶栏圆形图标）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.8.1；`FW_PROTOCOL` 保持 **10**（仅新增字段 / 命令，向后兼容）；`CONFIG_VERSION` 保持 5；新增 NVS `cdSec` / `cdStyle` / `cdAlarm` / `cdAlarmOn` / `clockInfo`。
+
+### 倒计时（动画 / 分秒设定 / 清空）
+
+- **4 种倒计时动画**（`countdownStyle`，NVS `cdStyle`，菜单「倒计时动画」或 `CLOCK cdstyle=0..3|next|prev`）：`0` 经典沙漏、`1` 霓虹光环（多重旋转弧 + 轨道粒子 + 进度环）、`2` 翻页大字（四张翻页卡片 MM:SS + 每秒扫光；≥1 小时宽卡片 H:MM:SS）、`3` 心跳警报（ECG 网格 + 滚动波形 + 呼吸心形）。最后 10 秒自动进入红色冲刺视觉。
+- **分:秒总时长**：`cdSetSec` 1 秒–3 小时（`00:01~180:00`），NVS `cdSec`，兼容旧 `cdMin`；菜单「倒计时时长」改为分 / 秒双字段编辑（旋转调当前字段、短按切分→秒并保存、长按取消）。
+- **清空倒计时**：新增菜单项「清空倒计时」（`clockResetCountdown()`：停止计时、停止报警、恢复设定时长），`CLOCK cd=reset|clear` 等效。
+- `CLOCK` 新增 `sec=1..10800`、`mmss=MM:SS`（保留 `min=1..180`）；`CLOCK?` / `DISP?` 追加 `cdSetSec` / `cdStyle(Name)` / `cdAlarm(Name)` / `cdAlarmActive` 等字段。
+
+### 蜂鸣器与结束报警
+
+- **清脆倒计时滴答**：普通秒 2200/2500Hz 短滴；最后 10 秒 2800Hz 双连滴；最后 3 秒 3200Hz 三连急滴（非阻塞脉冲序列，跟随秒变化稳定触发）；受「计时蜂鸣」`clockBeep` 控制。
+- **独立结束报警**：新增「结束报警」开关 `cdAlarmEnabled`（默认开启，NVS `cdAlarmOn`），即使关闭计时蜂鸣，倒计时归零仍会触发报警；`CLOCK?` 可查看 `cdAlarmActive` / `cdAlarmRemainSec` / `cdAlarmNotes`。
+- **6 种报警音**（`alarmSound`，NVS `cdAlarm`，`CLOCK alarm=0..5|next|prev`）：`0` 滴嘟警报（高-低双音循环）、`1` 警车警报、`2` 卡农、`3` 致爱丽丝、`4` 欢乐颂、`5` 小星星；`CLOCK alarm=test` 试听。
+- **手动关闭 + 最长 60 秒**：报警持续循环直到手动关闭（任意物理按键、编码器按键、倒计时界面短按或 `CLOCK alarm=stop`），超过 60 秒自动停止；倒计时界面顶栏显示报警音效名、剩余秒数与“短按停止”。
+
+### 日历农历信息多样式
+
+- 新增 `clockInfoStyle`（NVS `clockInfo`，菜单「日历样式」或 `CLOCK info=0..4|next|prev`）：`0` 跟随表盘（按 7 种表盘自动在 4 种卡片样式间变化）、`1` 经典卡片、`2` 霓虹胶囊、`3` 翻页贴纸、`4` 极简文字。
+
+### 顶栏图标移除
+
+- `drawHeader()` 对普通页面完全不再绘制空白顶栏（原 18px 空行 + 圆形徽章），状态 / 主机 / 天气 / 网络 / 游戏 / 音乐 / 时钟所有页面重新排版，内容从 y=3 铺满到 y=125；`drawMenuHeader()` 保留菜单标题但移除圆形徽章，标题左移到 x=8。
+
+### 版本 / 工具 / 测试
+
+- 固件编译：1,472,151 字节（46%）Flash + 95,428 字节（29%）全局变量（v5.8.0 为 1,460,719 / 95,372）。
+- 配置工具 v5.8.1：`TOOL_VERSION` / 界面版本默认 `v5.8.1`；演示模式 `5.8.1-demo` / protocol 10；演示 `INFO?` 提供 `countdownStyles[]`（4）/ `alarmSounds[]`（6）/ `clockInfoStyles[]`（5）。
+- pc-agent v5.8.1：仅版本号升级，串口 / 遥测 / 音乐逻辑不变。
+- 真机 v5.8.1 烧录与自检（`hw_test_v581.py`）：INFO 5.8.1 / protocol 10 / pages 8；4 个倒计时动画 0.85s 实测 28 帧（平均 10.7–13.1ms）；4 秒倒计时结束自动进入报警、`cdAlarmNotes` 持续增长、`CLOCK alarm=stop` 立即停止、`alarm=test` 可试听、6 种报警音名称切换正确、`alarm_en=0` 时结束不报警；`sec=90` / `mmss=01:23` / `min=2` / 非法值校验、`cd=reset` 清空、5 种日历样式、15 个内置动画、天气 4 样式、音乐 6 样式、时钟 7 表盘、LOCK 等全量回归通过。
+- 测试：`test_music_bridge.py`、`test_game_bridge.py`、`test_pc_agent.py`、配置工具 `ct_check.mjs` / CDP 演示测试通过。
+- 说明：倒计时滴答与报警音的实际音色 / 响度建议在设备上按 `CLOCK alarm=test` 实测确认；测试期间报警曾触发实体按键手动关闭，因此不再在自动测试中长时间播放报警音。

@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.8.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.8.1 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -750,7 +750,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="4">4 · 网络信息</option>
             <option value="5">5 · 游戏中心（仅手柄模式：DiRT / 欧卡2 / CS2）</option>
             <option value="6">6 · 音乐中心（6 种播放器样式）</option>
-            <option value="7">7 · 时钟中心（7 表盘 / 秒表 / 倒计时）</option>
+            <option value="7">7 · 时钟中心（7 表盘 / 4 倒计时动画 / 6 报警音 / 秒表）</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -1135,9 +1135,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.8.0';
+const TOOL_VERSION = '5.8.1';
 const UI_VERSIONS = [
-  { id: 'v5.8.0', label: 'v5.8.0 · 最新固件（天气/音乐/时钟多套动态界面 + 页面标题弹窗 + 新游戏等待动画）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.8.1', label: 'v5.8.1 · 最新固件（倒计时分秒/4 动画/6 报警音 + 日历样式 + 移除顶栏图标）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1835,7 +1835,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.8.0-demo', build: 'demo', protocol: 10,
+      version: '5.8.1-demo', build: 'demo', protocol: 10,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 8 },
@@ -1852,6 +1852,9 @@ async function demoCommand(cmd) {
       weatherStyles: [{id:0,name:'晴空卡片'},{id:1,name:'动态天空'},{id:2,name:'气象仪表'},{id:3,name:'雷达回波'}],
       clockStyles: [{id:0,name:'流光极简'},{id:1,name:'霓虹矩阵'},{id:2,name:'经典腕表'},{id:3,name:'巨幕秒数'},{id:4,name:'翻页时钟'},{id:5,name:'辉光管'},{id:6,name:'世界时钟'}],
       musicStyles: [{id:0,name:'流光唱片'},{id:1,name:'沉浸歌词'},{id:2,name:'霓虹电台'},{id:3,name:'频谱舞台'},{id:4,name:'复古磁带'},{id:5,name:'声波星球'}],
+      countdownStyles: [{id:0,name:'经典沙漏'},{id:1,name:'霓虹光环'},{id:2,name:'翻页大字'},{id:3,name:'心跳警报'}],
+      alarmSounds: [{id:0,name:'滴嘟警报'},{id:1,name:'警车警报'},{id:2,name:'卡农'},{id:3,name:'致爱丽丝'},{id:4,name:'欢乐颂'},{id:5,name:'小星星'}],
+      clockInfoStyles: [{id:0,name:'跟随表盘'},{id:1,name:'经典卡片'},{id:2,name:'霓虹胶囊'},{id:3,name:'翻页贴纸'},{id:4,name:'极简文字'}],
       encActions: 10
     };
   }
@@ -1859,7 +1862,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.8.0-demo',
+      version: '5.8.1-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2171,7 +2174,9 @@ async function demoCommand(cmd) {
       style: d.clockStyle | 0, styleName: d.clockStyleName || '流光极简', tool: d.clockTool || 'none',
       beep: d.clockBeep !== false, swRunning: !!d.swRunning, swMs: d.swMs || 0,
       cdRunning: !!d.cdRunning, cdRemainSec: d.cdRemainSec || 0, cdSetMin: d.cdSetMin || 5,
-      lunar: '', holiday: ''
+      cdSetSec: d.cdSetSec || 300, cdStyle: 0, cdStyleName: '经典沙漏',
+      cdAlarm: 0, cdAlarmName: '滴嘟警报', cdAlarmEnabled: true, cdAlarmActive: false,
+      infoStyle: 0, infoStyleName: '跟随表盘', lunar: '', holiday: ''
     };
   }
   if (cmd.startsWith('PC ')) {
@@ -2336,7 +2341,7 @@ async function demoConnect() {
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats'];
-  state.version = '5.8.0-demo';
+  state.version = '5.8.1-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;

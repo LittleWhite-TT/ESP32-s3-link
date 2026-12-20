@@ -130,6 +130,17 @@
  *     CS2 战术雷达扫描 + 移动目标 + 锁定框
  *   - 新增 WX / WX? 命令与 wxStyle NVS 键；INFO? 追加 weatherStyles[]；DISP? / WEA? 追加 wxStyle 等字段；
  *     FW_PROTOCOL 保持 10，CONFIG_VERSION 保持 5
+ *
+ * v5.8.1 变更要点：
+ *   - 倒计时 4 种动画（0 经典沙漏 / 1 霓虹光环 / 2 翻页大字 / 3 心跳警报），NVS cdStyle / CLOCK cdstyle=
+ *   - 倒计时总时长改为分:秒（cdSetSec 1..10800 秒，NVS cdSec，兼容旧 cdMin）；菜单双字段编辑（旋转调分/秒、
+ *     短按切到秒并保存、长按取消）；新增菜单「清空倒计时」与 CLOCK cd=reset|clear、sec= / mmss= 命令
+ *   - 蜂鸣器：每秒清脆短滴，最后 10 秒双连滴、最后 3 秒三连急滴；结束报警独立开关（cdAlarmEnabled，默认开），
+ *     6 种报警音（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星，NVS cdAlarm），任意键 / 编码器 /
+ *     CLOCK alarm=stop 手动关闭，最长 60 秒自动停止；CD 界面显示报警音效与剩余秒数
+ *   - 日历农历信息 5 种样式（跟随表盘 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字，NVS clockInfo / CLOCK info=）
+ *   - 移除所有页面与系统菜单顶栏左上角圆形图标；数据标签左移到 x=8
+ *   - FW_PROTOCOL 保持 10，CONFIG_VERSION 保持 5；INFO? 追加 countdownStyles / alarmSounds / clockInfoStyles
  */
 
 #include <Preferences.h>
@@ -148,7 +159,7 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.8.0"
+#define FW_VERSION "5.8.1"
 #define FW_BUILD   "2026-12-20"
 #define FW_PROTOCOL 10
 
@@ -533,7 +544,7 @@ bool     menuNeedsRedraw = true;
 // v5.5：页面专属快捷设置（长按当前模式直接进入）与动态屏保选择器
 bool     quickMenuMode = false; // UI_MENU 时 true=页面快捷设置，false=完整系统菜单
 uint8_t  quickPage = 0;         // 快捷设置所属页面
-uint8_t  quickItems[10];        // 快捷设置的菜单项 ID（MenuItem 或 MI_MORE）
+uint8_t  quickItems[20];        // 快捷设置的菜单项 ID（MenuItem 或 MI_MORE）
 int8_t   quickCount = 0;
 int8_t   animPickIdx = 0;       // 动态屏保选择器游标 0..14
 bool     animPickReturnMenu = false; // 选择器返回目标：true=完整菜单，false=回到屏保页面
@@ -581,6 +592,9 @@ void clockToggleStopwatch();
 void clockResetStopwatch();
 void clockToggleCountdown();
 void clockSetCountdownMinutes(int minutes);
+void clockSetCountdownSeconds(uint16_t seconds);
+void clockAlarmStart(uint32_t now, bool force);
+void clockAlarmStop();
 const char* clockStyleNameCn(int style);
 static void formatMMSS(uint32_t sec, char* out, size_t n, bool withTenths);
 
@@ -750,19 +764,49 @@ const uint8_t MUSIC_STYLE_COUNT = 6;
 uint8_t musicStyle = 0;   // NVS musicStyle
 const char* musicStyleNameCn(int style);
 
-// ================= v5.4/v5.8 时钟模式（样式 / 秒表 / 倒计时 / 农历） =================
+// ================= v5.4/v5.8/v5.8.1 时钟模式（样式 / 日历样式 / 秒表 / 倒计时 / 报警 / 农历） =================
 const uint8_t CLOCK_STYLE_COUNT = 7;   // 0 流光极简 / 1 霓虹矩阵 / 2 经典腕表 / 3 巨幕秒数 / 4 翻页时钟 / 5 辉光管 / 6 世界时钟
 uint8_t clockStyle = 0;        // NVS clockStyle 0..6
-bool clockBeep = true;         // NVS clockBeep：计时蜂鸣
-uint16_t cdSetMin = 5;         // NVS cdMin：倒计时设定（分钟，1..180）
+bool clockBeep = true;         // NVS clockBeep：计时蜂鸣（秒表滴答 + 倒计时滴答）
+// v5.8.1：倒计时支持分秒设定（1 秒..3 小时，默认 5 分钟）、4 种动画、6 种结束报警音
+const uint8_t COUNTDOWN_STYLE_COUNT = 4;
+const uint8_t ALARM_SOUND_COUNT = 6;
+const uint8_t CLOCK_INFO_STYLE_COUNT = 5;
+struct CdAlarmNote { uint16_t freq; uint16_t dur; uint16_t gap; };
+const uint32_t CD_ALARM_MAX_MS = 60000UL;   // 报警最长持续 1 分钟（可随时手动关闭）
+uint16_t cdSetSec = 300;       // NVS cdSec：倒计时设定总秒数（1..10800）
+uint8_t countdownStyle = 0;    // NVS cdStyle：0 沙漏 / 1 霓虹光环 / 2 翻页大字 / 3 心跳警报
+uint8_t alarmSound = 0;        // NVS cdAlarm：0 滴嘟警报 / 1 警车警报 / 2 卡农 / 3 致爱丽丝 / 4 欢乐颂 / 5 小星星
+bool cdAlarmEnabled = true;    // NVS cdAlarmOn：倒计时结束报警开关（独立于计时蜂鸣）
+uint8_t clockInfoStyle = 0;    // NVS clockInfo：0 跟随表盘 / 1 经典卡片 / 2 霓虹胶囊 / 3 翻页贴纸 / 4 极简文字
+const char* countdownStyleNameCn(int style);
+const char* alarmSoundNameCn(int sound);
+const char* clockInfoStyleNameCn(int style);
 bool swRunning = false;
 uint32_t swAccumMs = 0;        // 秒表累计毫秒
 bool cdRunning = false;
-uint32_t cdRemainMs = 5UL * 60000UL;   // 倒计时剩余毫秒
+uint32_t cdRemainMs = 300UL * 1000UL;   // 倒计时剩余毫秒
 uint32_t clockLastTickMs = 0;
 uint32_t swLastBeepSec = 0xFFFFFFFFUL;
 uint32_t cdLastBeepSec = 0xFFFFFFFFUL;
 uint32_t cdFinishedAt = 0;
+// 倒计时结束报警（非阻塞音序器，最多 60s，手动关闭或超时自动关闭）
+bool cdAlarmActive = false;
+uint32_t cdAlarmStartedAt = 0;
+uint32_t cdAlarmNextAt = 0;
+uint16_t cdAlarmNoteIdx = 0;
+uint32_t cdAlarmNotesPlayed = 0;
+// 倒计时滴答脉冲（最后 10 秒双/三连滴）
+uint8_t cdTickPulsesLeft = 0;
+uint32_t cdTickNextAt = 0;
+uint16_t cdTickFreq = 2400;
+uint16_t cdTickDur = 45;
+uint16_t cdTickGap = 90;
+// 菜单编辑状态：倒计时分/秒双字段
+uint8_t editField = 0;
+uint16_t editMinPart = 0;
+uint16_t editSecPart = 0;
+uint32_t editOldRemainMs = 0;
 // v5.5：时钟页独立工具界面（0=时钟表盘，1=秒表，2=倒计时），单击暂停/继续，长按退回时钟表盘
 uint8_t clockToolView = 0;
 const char* clockStyleNameCn(int style);
@@ -796,6 +840,7 @@ bool encSwHeld = false;
 bool encSwLongFired = false;
 uint32_t encSwPressAt = 0;
 bool encSwSecondClick = false;       // 本次按下是双击的第二下
+bool encSwAlarmSilenced = false;     // v5.8.1：本次编码器按键仅用于关闭倒计时报警
 bool encSwSinglePending = false;     // 第一下短按已松开，等待双击窗口结束再执行原配置动作
 uint32_t encSwSingleAt = 0;          // 第一下松开的时刻
 int8_t encSwSingleMode = -1;         // 第一下按下时所在的模式（执行动作时用）
@@ -2065,7 +2110,7 @@ void cmdSound() {
 
 void cmdInfo() {
   String j;
-  j.reserve(1800);
+  j.reserve(2300);
   j = "{\"version\":\"";
   j += FW_VERSION;
   j += "\",\"build\":\"";
@@ -2106,6 +2151,21 @@ void cmdInfo() {
   for (int i = 0; i < (int)MUSIC_STYLE_COUNT; i++) {
     if (i) j += ",";
     j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += musicStyleNameCn(i); j += "\"}";
+  }
+  j += "],\"countdownStyles\":[";
+  for (int i = 0; i < (int)COUNTDOWN_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += countdownStyleNameCn(i); j += "\"}";
+  }
+  j += "],\"alarmSounds\":[";
+  for (int i = 0; i < (int)ALARM_SOUND_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += alarmSoundNameCn(i); j += "\"}";
+  }
+  j += "],\"clockInfoStyles\":[";
+  for (int i = 0; i < (int)CLOCK_INFO_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += clockInfoStyleNameCn(i); j += "\"}";
   }
   j += "],\"encActions\":10}";
   txJson(j);
@@ -2729,6 +2789,7 @@ void scanButton(int idx, uint32_t now) {
 
   state.armedForPress = false;
   state.pressGeneration++;
+  if (cdAlarmActive) clockAlarmStop();   // v5.8.1：倒计时报警期间按任意按键手动关闭报警
 
   dispatchButtonActionOnce(idx, now);
 }
@@ -2773,9 +2834,12 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
     if (encSwHeld) {
       const bool longFired = encSwLongFired;
       const bool wasSecond = encSwSecondClick;
+      const bool alarmSilenced = encSwAlarmSilenced;
       encSwHeld = false;
       encSwLongFired = false;
       encSwSecondClick = false;
+      encSwAlarmSilenced = false;
+      if (alarmSilenced) return;   // 本次按键只负责关闭倒计时报警，不再触发其他动作
       if (!longFired) {
         if (uiMode != UI_NORMAL) {
           encSwSinglePending = false;
@@ -2808,7 +2872,13 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
   state.armedForPress = false;
   state.lastEventTime = now;
 
-  beepKey();
+  encSwAlarmSilenced = false;
+  if (cdAlarmActive) {
+    clockAlarmStop();          // 报警期间按编码器：只关闭报警
+    encSwAlarmSilenced = true;
+  } else {
+    beepKey();
+  }
   encSwHeld = true;
   encSwLongFired = false;
   encSwPressAt = now;
@@ -2833,7 +2903,7 @@ void processEncoderSwitchPending(uint32_t now) {
 //   常态 → 打开屏幕系统菜单（画面切换到菜单，自动轮播暂停，旋转不再产生 HID）
 //   菜单 → 返回 / 取消：主菜单退出、子页面返回上一级、编辑取消并恢复旧值、确认框取消
 void processEncoderSwitchLong(uint32_t now) {
-  if (!encSwHeld || encSwLongFired) return;
+  if (!encSwHeld || encSwLongFired || encSwAlarmSilenced) return;
   if ((uint32_t)(now - encSwPressAt) < ENC_SW_LONG_PRESS_MS) return;
   if (digitalRead(ENC_SW_PIN) != LOW) return;
 
@@ -3110,36 +3180,26 @@ static void drawCn(int x, int y, const char* text, uint16_t fg, uint16_t bg = C_
   ui->drawString(text, x, y);
 }
 
-// 普通页面顶栏（v5.8）：不再常驻页面标题与页码，只保留深色顶栏 + 主题色徽章 + 渐隐彩线；
-// 标题（如“音乐中心 7/8”）改为切页时由 drawOverlayToast() 短暂弹窗显示。
+// 普通页面顶栏（v5.8.1）：彻底移除空白顶栏（原 18px 空行不再占用屏幕），页面内容直接从 y=3 开始铺满；
+// 标题（如“音乐中心 7/8”）仍只在切页时由 drawOverlayToast() 短暂弹窗显示。
 static void drawHeader(const char* title, uint16_t accent) {
   (void)title;
-  ui->fillRect(0, 0, TFT_WIDTH, 18, C_HEADER);
-  for (int x = 0; x < TFT_WIDTH; x += 8) {
-    const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
-    ui->fillRect(x, 16, w, 2, blend565(accent, C_HEADER, (uint8_t)(x * 235 / (TFT_WIDTH - 1))));
-  }
-  ui->fillRoundRect(4, 2, 14, 13, 4, accent);
-  ui->fillCircle(11, 8, 3, C_HEADER);
-  ui->fillCircle(11, 8, 1, C_TEXT);
+  (void)accent;
 }
 
-// 系统菜单 / 子页面顶栏：深色顶栏 + 主题色图标 + 右侧信息胶囊
+// 系统菜单 / 子页面顶栏：深色顶栏 + 右侧信息胶囊（v5.8.1 移除左上角圆形图标）
 static void drawMenuHeader(const char* title, const char* rightAscii, uint16_t accent) {
   ui->fillRect(0, 0, TFT_WIDTH, 18, C_HEADER);
   for (int x = 0; x < TFT_WIDTH; x += 8) {
     const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
     ui->fillRect(x, 16, w, 2, blend565(accent, C_HEADER, (uint8_t)(x * 235 / (TFT_WIDTH - 1))));
   }
-  ui->fillRoundRect(4, 2, 14, 13, 4, accent);
-  ui->fillCircle(11, 8, 3, C_HEADER);
-  ui->fillCircle(11, 8, 1, C_TEXT);
   char tbuf[40];
-  fitUtf8(tbuf, sizeof(tbuf), title, 15, true);
+  fitUtf8(tbuf, sizeof(tbuf), title, 18, true);
   ui->setFont(cnFont());
   ui->setTextDatum(lgfx::textdatum_t::middle_left);
   ui->setTextColor(C_TEXT, C_HEADER);
-  ui->drawString(tbuf, 22, 9);
+  ui->drawString(tbuf, 8, 9);
   if (rightAscii && rightAscii[0]) {
     const int tw = (int)strlen(rightAscii) * 6;
     const int rw = tw + 12;
@@ -3493,10 +3553,10 @@ void drawStatusPage(uint32_t now) {
   }
 
   drawBackdrop();
-  drawHeader(pageTitleCn(DPAGE_STATUS), modeCol);
+  // v5.8.1：去掉空顶栏，内容从 y=3 开始并重新铺满 128px 屏幕
 
   // 5×2 立体键帽网格：按下时点亮并加高光
-  const int gridX = 6, gridY = 20, cellW = 28, cellH = 16, gap = 2;
+  const int gridX = 6, gridY = 3, cellW = 28, cellH = 18, gap = 3;
   for (int i = 0; i < 10; i++) {
     const int col = i % 5;
     const int row = i / 5;
@@ -3527,24 +3587,24 @@ void drawStatusPage(uint32_t now) {
   char buf[56];
 
   // 编码器动作卡片（左侧主题色竖条）
-  drawCardGlow(5, 57, 150, 15, modeCol);
-  drawCn(12, 58, "旋", C_HINT, C_CARD);
+  drawCardGlow(5, 45, 150, 19, modeCol);
+  drawCn(12, 48, "旋", C_HINT, C_CARD);
   fitUtf8(buf, sizeof(buf), mIdx >= 0 ? encActionShortName(encActionMode[mIdx]) : "--", 9, false);
-  drawCn(24, 58, buf, C_TEXT, C_CARD);
-  ui->fillRect(82, 60, 1, 9, C_LINE);
-  drawCn(89, 58, "按", C_HINT, C_CARD);
+  drawCn(24, 48, buf, C_TEXT, C_CARD);
+  ui->fillRect(82, 50, 1, 10, C_LINE);
+  drawCn(89, 48, "按", C_HINT, C_CARD);
   fitUtf8(buf, sizeof(buf), mIdx >= 0 ? actionShortName(encSwActionMode[mIdx]) : "--", 8, false);
-  drawCn(101, 58, buf, C_TEXT, C_CARD);
+  drawCn(101, 48, buf, C_TEXT, C_CARD);
 
-  // 运行信息卡片：3 行（12px 字体 × 11px 行距）
-  drawCard(5, 75, 150, 38);
+  // 运行信息卡片：3 行（12px 字体，18px 行距，铺满到底部）
+  drawCard(5, 67, 150, 58);
   const uint32_t up = now / 1000UL;
   snprintf(buf, sizeof(buf), "运行 %02lu:%02lu:%02lu",
            (unsigned long)(up / 3600UL),
            (unsigned long)((up % 3600UL) / 60UL),
            (unsigned long)(up % 60UL));
-  drawCn(11, 76, buf, C_TEXT, C_CARD);
-  // v5.7：模式名不再常驻页面，只在模式切换时由弹窗短暂显示
+  drawCn(11, 70, buf, C_TEXT, C_CARD);
+  ui->fillRect(11, 83, 138, 1, rgb565(30, 42, 74));
 
   char tbuf[24];
   if (formatLocalTime("%m-%d %H:%M:%S", tbuf, sizeof(tbuf))) {
@@ -3553,34 +3613,35 @@ void drawStatusPage(uint32_t now) {
     drawCn(11, 88, "时间未同步", C_HINT, C_CARD);
   }
   drawCn(150, 88, hidLocked ? "锁定:开" : "锁定:关", hidLocked ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+  ui->fillRect(11, 101, 138, 1, rgb565(30, 42, 74));
 
   // 第三行：WiFi 状态 + 在线天气开关
-  ui->fillCircle(14, 106, 2, wifiStateColor());
+  ui->fillCircle(14, 112, 2, wifiStateColor());
   snprintf(buf, sizeof(buf), "WiFi %s", wifiStateCn());
-  drawCn(20, 100, buf, wifiStateColor(), C_CARD);
-  drawCn(150, 100, wxOn ? "在线天气 开" : "在线天气 关", wxOn ? C_HINT : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(20, 106, buf, wifiStateColor(), C_CARD);
+  drawCn(150, 106, wxOn ? "在线天气 开" : "在线天气 关", wxOn ? C_HINT : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
 
 }
 
 // ---------- 第 2 页：电脑状态（v5.2 三卡片 + 信息卡） ----------
 void drawPcPage(uint32_t now) {
   drawBackdrop();
-  drawHeader(pageTitleCn(DPAGE_PC), C_CYAN);
+  // v5.8.1：去掉空顶栏，内容从 y=3 开始并重新铺满屏幕
 
   if (!pcStats.valid) {
-    drawCard(14, 24, 132, 90);
+    drawCard(14, 8, 132, 114);
     // 显示器图标（带呼吸感点缀）
     const bool blink = ((now / 600UL) & 1U) != 0;
-    ui->drawRoundRect(55, 28, 50, 30, 4, C_STROKE);
-    ui->fillRoundRect(58, 31, 44, 24, 3, blink ? C_NAVY : C_CARD_HI);
-    ui->fillRoundRect(74, 58, 12, 4, 1, C_STROKE);
-    ui->fillRoundRect(64, 62, 32, 3, 1, C_STROKE);
-    ui->fillCircle(80, 43, 4, blink ? C_CYAN : C_BLUE);
-    ui->fillCircle(80, 43, 1, C_TEXT);
+    ui->drawRoundRect(55, 20, 50, 32, 4, C_STROKE);
+    ui->fillRoundRect(58, 23, 44, 26, 3, blink ? C_NAVY : C_CARD_HI);
+    ui->fillRoundRect(74, 52, 12, 4, 1, C_STROKE);
+    ui->fillRoundRect(64, 56, 32, 3, 1, C_STROKE);
+    ui->fillCircle(80, 36, 4, blink ? C_CYAN : C_BLUE);
+    ui->fillCircle(80, 36, 1, C_TEXT);
     drawCn(80, 74, "等待电脑数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(80, 90, "运行 pc-agent.py", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(80, 104, "并保持 USB 连接", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
-      return;
+    drawCn(80, 92, "运行 pc-agent.py", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 108, "并保持 USB 连接", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+    return;
   }
 
   const char* labels[3] = {"CPU", "内存", "显卡"};
@@ -3593,35 +3654,38 @@ void drawPcPage(uint32_t now) {
     if (v < 0) strlcpy(pct, "--", sizeof(pct));
     else snprintf(pct, sizeof(pct), "%d%%", v);
 
-    drawCard(x, 21, 48, 46, C_CARD, blend565(col, C_LINE, 150));
-    drawCn(x + 6, 23, labels[i], C_DIM, C_CARD);
+    drawCard(x, 3, 48, 55, C_CARD, blend565(col, C_LINE, 150));
+    drawCn(x + 6, 6, labels[i], C_DIM, C_CARD);
     ui->setFont(&lgfx::fonts::Font2);
+    ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_right);
     ui->setTextColor(col, C_CARD);
-    ui->drawString(pct, x + 48 - 5, 43);
-    drawBar(x + 5, 54, 38, 6, v < 0 ? 0 : v, col);
+    ui->drawString(pct, x + 48 - 5, 31);
+    drawBar(x + 5, 45, 38, 7, v < 0 ? 0 : v, col);
   }
 
-  // 信息卡片：温度 / 网速 / 频率与更新时间
-  drawCard(5, 71, 150, 42);
+  // 信息卡片：温度 / 网速 / 频率与更新时间（3 行铺满到底部）
+  drawCard(5, 62, 150, 63);
   char t1[10], t2[10], line[64];
   if (pcStats.cpuTemp > -100) snprintf(t1, sizeof(t1), "%dC", (int)pcStats.cpuTemp);
   else strlcpy(t1, "--", sizeof(t1));
   if (pcStats.gpuTemp > -100) snprintf(t2, sizeof(t2), "%dC", (int)pcStats.gpuTemp);
   else strlcpy(t2, "--", sizeof(t2));
 
-  drawCn(11, 73, "温度", C_HINT, C_CARD);
+  drawCn(11, 68, "温度", C_HINT, C_CARD);
   snprintf(line, sizeof(line), "CPU %s", t1);
-  drawCn(50, 73, line, C_ORANGE, C_CARD);
+  drawCn(50, 68, line, C_ORANGE, C_CARD);
   snprintf(line, sizeof(line), "GPU %s", t2);
-  drawCn(110, 73, line, C_ORANGE, C_CARD);
+  drawCn(110, 68, line, C_ORANGE, C_CARD);
+  ui->fillRect(11, 85, 138, 1, rgb565(30, 42, 74));
 
   char up[10], dn[10];
   formatRate(pcStats.netUp, up, sizeof(up));
   formatRate(pcStats.netDown, dn, sizeof(dn));
-  drawCn(11, 85, "网速", C_HINT, C_CARD);
+  drawCn(11, 89, "网速", C_HINT, C_CARD);
   snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
-  drawCn(50, 85, line, C_CYAN, C_CARD);
+  drawCn(50, 89, line, C_CYAN, C_CARD);
+  ui->fillRect(11, 104, 138, 1, rgb565(30, 42, 74));
 
   char freq[16];
   if (pcStats.cpuClock > 0) {
@@ -3637,10 +3701,10 @@ void drawPcPage(uint32_t now) {
   uint16_t ageCol = C_DIM;
   if (ageMs > 60000UL) ageCol = C_RED;
   else if (ageMs > 10000UL) ageCol = C_ORANGE;
-  drawCn(11, 97, "频率", C_HINT, C_CARD);
-  drawCn(50, 97, freq, C_TEXT, C_CARD);
+  drawCn(11, 108, "频率", C_HINT, C_CARD);
+  drawCn(50, 108, freq, C_TEXT, C_CARD);
   snprintf(line, sizeof(line), "更新 %s", age);
-  drawCn(150, 97, line, ageCol, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(150, 108, line, ageCol, C_CARD, lgfx::textdatum_t::top_right);
 
 }
 
@@ -3817,12 +3881,11 @@ static const char* aqiGradeCn(int aqi, uint16_t& col) {
 
 static void drawWeatherInvalid(uint32_t now) {
   drawBackdrop();
-  drawHeader(pageTitleCn(DPAGE_WEATHER), C_SKY);
-  drawCard(14, 24, 132, 90);
+  drawCard(14, 8, 132, 114);
   const bool blink = ((now / 600UL) & 1U) != 0;
   const int drift = (int)(sinf((float)now * 0.004f) * 4.0f);
-  drawCloudScaled(TFT_WIDTH / 2 + drift, 44, blink ? C_CLOUD : C_CLOUD_D, 1.0f);
-  drawCn(TFT_WIDTH / 2, 74, "暂无天气数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCloudScaled(TFT_WIDTH / 2 + drift, 36, blink ? C_CLOUD : C_CLOUD_D, 1.0f);
+  drawCn(TFT_WIDTH / 2, 68, "暂无天气数据", C_TEXT, C_CARD, lgfx::textdatum_t::middle_center);
   const char* l2 = "等待 WiFi 连接";
   uint16_t l2col = C_DIM;
   if (!wifiOn) { l2 = "WiFi 已关闭"; l2col = C_DIM; }
@@ -3831,38 +3894,38 @@ static void drawWeatherInvalid(uint32_t now) {
   else if (wifiState == WS_FAILED) { l2 = "WiFi 连接失败"; l2col = C_RED; }
   else if (wifiState == WS_CONNECTED && !wxOn) { l2 = "在线天气已关闭"; l2col = C_DIM; }
   else if (wifiState == WS_CONNECTED) { l2 = "正在获取天气..."; l2col = C_CYAN; }
-  drawCn(TFT_WIDTH / 2, 90, l2, l2col, C_CARD, lgfx::textdatum_t::middle_center);
-  drawCn(TFT_WIDTH / 2, 104, "请在配置工具设置 WiFi", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 88, l2, l2col, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 106, "请在配置工具设置 WiFi", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
 }
 
 // 样式 0：晴空卡片（保留原布局，增加动态天空图标与风线动画）
 static void drawWeatherStyleCard(uint32_t now) {
   drawBackdrop();
-  drawHeader(weatherInfo.city[0] ? weatherInfo.city : pageTitleCn(DPAGE_WEATHER), C_SKY);
-  // 顶栏左侧显示城市名（数据标签，不是页面标题）
+  // v5.8.1：去掉空顶栏，城市 / 来源压到顶部数据行
   char cityb[28];
   fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 10, true);
-  drawCn(23, 3, cityb, C_TEXT, C_HEADER);
+  const uint16_t topBg = backdropColorAt(9);
+  drawCn(6, 3, cityb, C_TEXT, topBg);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_right);
-  ui->setTextColor(C_DIM, C_HEADER);
+  ui->setTextColor(C_DIM, topBg);
   ui->drawString(weatherInfo.source[0] == 'p' ? "PC SYNC" : "WIFI LIVE", 154, 5);
 
   // 主卡片：天空蓝圆角卡片 + 大号温度 + 动态天气图标 + AQI 胶囊
   const uint16_t heroBg = rgb565(22, 56, 108);
   const uint16_t heroHi = rgb565(34, 82, 148);
-  ui->fillRoundRect(5, 21, 150, 57, 6, heroBg);
-  ui->fillRoundRect(6, 22, 148, 2, 1, heroHi);
-  ui->drawRoundRect(5, 21, 150, 57, 6, blend565(C_SKY, C_TEXT, 90));
+  ui->fillRoundRect(5, 17, 150, 63, 6, heroBg);
+  ui->fillRoundRect(6, 18, 148, 2, 1, heroHi);
+  ui->drawRoundRect(5, 17, 150, 63, 6, blend565(C_SKY, C_TEXT, 90));
   // 卡片内缓慢飘动的云影
   {
     const float t = (float)now * 0.001f;
     const int cx1 = 20 + (int)(fmodf(t * 5.0f + 15.0f, 170.0f));
     if (cx1 < 100) {
-      ui->fillCircle(cx1, 28, 5, blend565(heroBg, C_CLOUD, 35));
-      ui->fillCircle(cx1 + 7, 27, 6, blend565(heroBg, C_CLOUD, 35));
-      ui->fillRoundRect(cx1 - 4, 28, 22, 5, 2, blend565(heroBg, C_CLOUD, 35));
+      ui->fillCircle(cx1, 25, 5, blend565(heroBg, C_CLOUD, 35));
+      ui->fillCircle(cx1 + 7, 24, 6, blend565(heroBg, C_CLOUD, 35));
+      ui->fillRoundRect(cx1 - 4, 25, 22, 5, 2, blend565(heroBg, C_CLOUD, 35));
     }
   }
 
@@ -3895,9 +3958,9 @@ static void drawWeatherStyleCard(uint32_t now) {
 
   // 右侧动态天气图标（带深色圆形衬底）
   const uint16_t iconBg = rgb565(16, 38, 78);
-  ui->fillCircle(124, 41, 21, iconBg);
-  ui->drawCircle(124, 41, 21, blend565(C_SKY, C_TEXT, 100));
-  drawWeatherIconAnim(124, 41, (int)weatherInfo.code, now, iconBg);
+  ui->fillCircle(124, 43, 21, iconBg);
+  ui->drawCircle(124, 43, 21, blend565(C_SKY, C_TEXT, 100));
+  drawWeatherIconAnim(124, 43, (int)weatherInfo.code, now, iconBg);
 
   // AQI 胶囊（右下）
   char aqibuf[24];
@@ -3908,24 +3971,24 @@ static void drawWeatherStyleCard(uint32_t now) {
     const int aw = (int)utf8Cols(aqibuf) * 6 + 12;
     const int ax = 153 - aw;
     const uint16_t abg = blend565(gcol, C_BG, 110);
-    ui->fillRoundRect(ax, 61, aw, 14, 7, abg);
-    ui->drawRoundRect(ax, 61, aw, 14, 7, gcol);
-    drawCn(ax + aw / 2, 68, aqibuf, C_TEXT, abg, lgfx::textdatum_t::middle_center);
+    ui->fillRoundRect(ax, 62, aw, 14, 7, abg);
+    ui->drawRoundRect(ax, 62, aw, 14, 7, gcol);
+    drawCn(ax + aw / 2, 69, aqibuf, C_TEXT, abg, lgfx::textdatum_t::middle_center);
   } else {
-    drawCn(153, 68, "空气 --", C_DIM, heroBg, lgfx::textdatum_t::middle_right);
+    drawCn(153, 69, "空气 --", C_DIM, heroBg, lgfx::textdatum_t::middle_right);
   }
 
   // 描述胶囊 + 湿度胶囊
   char desc[40];
   fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 11, true);
-  drawCardGlow(5, 81, 86, 16, C_CYAN);
-  drawCn(13, 83, desc, C_TEXT, C_CARD);
+  drawCardGlow(5, 84, 86, 17, C_CYAN);
+  drawCn(13, 87, desc, C_TEXT, C_CARD);
 
   char hum[24];
   if (weatherInfo.humidity >= 0) snprintf(hum, sizeof(hum), "湿 %d%%", (int)weatherInfo.humidity);
   else strlcpy(hum, "湿 --", sizeof(hum));
-  drawCard(95, 81, 60, 16);
-  drawCn(101, 83, hum, C_BLUE, C_CARD);
+  drawCard(95, 84, 60, 17);
+  drawCn(101, 87, hum, C_BLUE, C_CARD);
 
   // 今日温度范围 + 风速
   char line[56];
@@ -3933,13 +3996,13 @@ static void drawWeatherStyleCard(uint32_t now) {
   if (weatherInfo.wind >= 0) snprintf(wind, sizeof(wind), "%dkm/h", (int)weatherInfo.wind);
   else strlcpy(wind, "--", sizeof(wind));
   snprintf(line, sizeof(line), "今日 %d~%dC  风 %s", (int)weatherInfo.tmin, (int)weatherInfo.tmax, wind);
-  drawCard(5, 99, 150, 15, C_CARD, C_LINE, 5);
-  drawCn(12, 101, line, C_DIM, C_CARD);
+  drawCard(5, 105, 150, 18, C_CARD, C_LINE, 5);
+  drawCn(12, 108, line, C_DIM, C_CARD);
   // 卡片右侧动态风线
   for (int i = 0; i < 3; i++) {
     const int off = (int)(fmodf((float)now * 0.035f + (float)i * 9.0f, 18.0f));
     const int x0 = 148 - 18 + off;
-    ui->fillRect(x0, 103 + i * 3, 5, 1, blend565(C_CARD, C_CYAN, (uint8_t)(90 + i * 45)));
+    ui->fillRect(x0, 110 + i * 3, 5, 1, blend565(C_CARD, C_CYAN, (uint8_t)(90 + i * 45)));
   }
 }
 
@@ -4078,19 +4141,19 @@ static void drawWeatherStyleSky(uint32_t now) {
 // 样式 2：气象仪表（温度弧形仪表 + 湿度水波 + 风车 + AQI / 温度范围卡片）
 static void drawWeatherStyleGauge(uint32_t now) {
   drawBackdrop();
-  drawHeader(weatherInfo.city[0] ? weatherInfo.city : pageTitleCn(DPAGE_WEATHER), C_CYAN);
+  const uint16_t topBg = backdropColorAt(9);
   char cityb[28];
   fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 10, true);
-  drawCn(23, 3, cityb, C_TEXT, C_HEADER);
+  drawCn(6, 3, cityb, C_TEXT, topBg);
   char desch[32];
   fitUtf8(desch, sizeof(desch), weatherInfo.desc[0] ? weatherInfo.desc : "--", 9, true);
-  drawCn(152, 3, desch, C_SKY, C_HEADER, lgfx::textdatum_t::top_right);
+  drawCn(154, 3, desch, C_SKY, topBg, lgfx::textdatum_t::top_right);
   const uint16_t cardBg = C_CARD;
   const uint16_t accent = C_CYAN;
 
-  // 左侧温度仪表
-  drawCard(4, 22, 76, 66, cardBg, blend565(accent, C_LINE, 150), 7);
-  const int cx = 42, cy = 54, rOut = 29, rIn = 25;
+  // 左侧温度仪表（铺满左上 17..92）
+  drawCard(4, 17, 76, 75, cardBg, blend565(accent, C_LINE, 150), 7);
+  const int cx = 42, cy = 51, rOut = 31, rIn = 27;
   const float a0 = 2.35619f, a1 = 7.06858f;
   drawThickArc(cx, cy, rOut, rIn, a0, a1, rgb565(22, 36, 66));
   int tv = clampInt((int)weatherInfo.temp, -15, 45);
@@ -4102,14 +4165,12 @@ static void drawWeatherStyleGauge(uint32_t now) {
   else if (p < 0.66f) gcol = blend565(C_GREEN, C_YELLOW, (uint8_t)((p - 0.33f) / 0.33f * 255.0f));
   else gcol = blend565(C_YELLOW, C_RED, (uint8_t)((p - 0.66f) / 0.34f * 255.0f));
   drawThickArc(cx, cy, rOut, rIn, a0, ang, gcol);
-  // 仪表刻度
   for (int i = 0; i <= 6; i++) {
     const float ta = a0 + ((float)i / 6.0f) * (a1 - a0);
-    ui->drawLine(cx + (int)(cosf(ta) * (float)(rOut + 2)), cy + (int)(sinf(ta) * (float)(rOut + 2)),
-                 cx + (int)(cosf(ta) * (float)(rOut + 5)), cy + (int)(sinf(ta) * (float)(rOut + 5)),
+    ui->drawLine(cx + (int)(cosf(ta) * (float)(rOut + 1)), cy + (int)(sinf(ta) * (float)(rOut + 1)),
+                 cx + (int)(cosf(ta) * (float)(rOut + 3)), cy + (int)(sinf(ta) * (float)(rOut + 3)),
                  rgb565(80, 110, 160));
   }
-  // 指针与光点
   const int nx = cx + (int)(cosf(ang) * (float)(rIn - 5));
   const int ny = cy + (int)(sinf(ang) * (float)(rIn - 5));
   ui->drawLine(cx, cy, nx, ny, C_TEXT);
@@ -4128,18 +4189,19 @@ static void drawWeatherStyleGauge(uint32_t now) {
   ui->setTextColor(C_TEXT, cardBg);
   ui->drawString(big, cx, cy - 2);
   ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_center);
   ui->setTextColor(accent, cardBg);
-  ui->drawString("TEMP C", cx, 75);
+  ui->drawString("TEMP C", cx, 80);
 
   // 右上：湿度卡（水波水箱）
-  drawCard(84, 22, 72, 30, cardBg, blend565(C_BLUE, C_LINE, 160), 6);
-  drawCn(88, 24, "湿度", C_HINT, cardBg);
+  drawCard(84, 17, 72, 35, cardBg, blend565(C_BLUE, C_LINE, 160), 6);
+  drawCn(88, 20, "湿度", C_HINT, cardBg);
   char vb[16];
   if (weatherInfo.humidity >= 0) snprintf(vb, sizeof(vb), "%d%%", (int)weatherInfo.humidity);
   else strlcpy(vb, "--", sizeof(vb));
-  drawCn(88, 37, vb, C_BLUE, cardBg);
-  const int tx = 128, ty = 25, tw = 23, th = 24;
+  drawCn(88, 35, vb, C_BLUE, cardBg);
+  const int tx = 128, ty = 20, tw = 23, th = 28;
   ui->fillRoundRect(tx, ty, tw, th, 4, rgb565(10, 22, 44));
   ui->drawRoundRect(tx, ty, tw, th, 4, blend565(C_BLUE, C_LINE, 120));
   const int hum = (weatherInfo.humidity < 0) ? 0 : clampInt((int)weatherInfo.humidity, 0, 100);
@@ -4154,13 +4216,13 @@ static void drawWeatherStyleGauge(uint32_t now) {
   }
 
   // 右中：风速卡（旋转风车）
-  drawCard(84, 54, 72, 30, cardBg, blend565(C_GREEN, C_LINE, 160), 6);
-  drawCn(88, 56, "风速", C_HINT, cardBg);
+  drawCard(84, 55, 72, 37, cardBg, blend565(C_GREEN, C_LINE, 160), 6);
+  drawCn(88, 58, "风速", C_HINT, cardBg);
   char wb[20];
   if (weatherInfo.wind >= 0) snprintf(wb, sizeof(wb), "%dkm/h", (int)weatherInfo.wind);
   else strlcpy(wb, "--", sizeof(wb));
-  drawCn(88, 69, wb, C_GREEN, cardBg);
-  const int rcx = 138, rcy = 69, rr = 9;
+  drawCn(88, 74, wb, C_GREEN, cardBg);
+  const int rcx = 138, rcy = 73, rr = 10;
   ui->drawCircle(rcx, rcy, rr, rgb565(30, 52, 76));
   ui->fillCircle(rcx, rcy, 2, C_TEXT);
   const float wsp = 1.2f + (weatherInfo.wind > 0 ? (float)weatherInfo.wind * 0.025f : 0.3f);
@@ -4172,7 +4234,7 @@ static void drawWeatherStyleGauge(uint32_t now) {
   }
 
   // 底部左：AQI 卡
-  drawCard(4, 92, 74, 32, cardBg, blend565(C_GREEN, C_LINE, 170), 6);
+  drawCard(4, 95, 74, 30, cardBg, blend565(C_GREEN, C_LINE, 170), 6);
   char ab[28];
   uint16_t acol = C_DIM;
   if (weatherInfo.aqi >= 0) {
@@ -4181,8 +4243,8 @@ static void drawWeatherStyleGauge(uint32_t now) {
   } else {
     strlcpy(ab, "AQI --", sizeof(ab));
   }
-  drawCn(9, 94, ab, acol, cardBg);
-  drawBar(9, 109, 64, 6, clampInt((int)weatherInfo.aqi, 0, 150) * 100 / 150, acol, rgb565(20, 32, 58));
+  drawCn(9, 97, ab, acol, cardBg);
+  drawBar(9, 110, 64, 5, clampInt((int)weatherInfo.aqi, 0, 150) * 100 / 150, acol, rgb565(20, 32, 58));
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_left);
@@ -4190,22 +4252,21 @@ static void drawWeatherStyleGauge(uint32_t now) {
   char pm[20];
   if (weatherInfo.pm25 >= 0) snprintf(pm, sizeof(pm), "PM2.5 %d", (int)weatherInfo.pm25);
   else strlcpy(pm, "PM2.5 --", sizeof(pm));
-  ui->drawString(pm, 9, 115);
+  ui->drawString(pm, 9, 116);
 
   // 底部右：今日温度范围卡
-  drawCard(82, 92, 74, 32, cardBg, blend565(C_YELLOW, C_LINE, 170), 6);
+  drawCard(82, 95, 74, 30, cardBg, blend565(C_YELLOW, C_LINE, 170), 6);
   char rb[24];
   snprintf(rb, sizeof(rb), "%d~%dC", (int)weatherInfo.tmin, (int)weatherInfo.tmax);
-  drawCn(87, 94, "今日", C_HINT, cardBg);
-  drawCn(151, 94, rb, C_YELLOW, cardBg, lgfx::textdatum_t::top_right);
-  // 当前温度在今日范围中的位置光点
+  drawCn(87, 97, "今日", C_HINT, cardBg);
+  drawCn(151, 97, rb, C_YELLOW, cardBg, lgfx::textdatum_t::top_right);
   int lo = (int)weatherInfo.tmin, hi = (int)weatherInfo.tmax;
   if (hi < lo) { int tmp = lo; lo = hi; hi = tmp; }
   const float span = (float)(hi - lo);
   float mp = (span > 0.01f) ? ((float)weatherInfo.temp - (float)lo) / span : 0.5f;
   if (mp < 0.0f) mp = 0.0f;
   if (mp > 1.0f) mp = 1.0f;
-  const int bx = 88, bw = 62, by = 111;
+  const int bx = 88, bw = 62, by = 113;
   ui->fillRoundRect(bx, by, bw, 5, 2, rgb565(24, 38, 68));
   const uint16_t mc = blend565(C_CYAN, C_ORANGE, (uint8_t)(mp * 255.0f));
   const int mx = bx + 2 + (int)(mp * (float)(bw - 5));
@@ -4218,9 +4279,8 @@ static void drawWeatherStyleGauge(uint32_t now) {
 static void drawWeatherStyleRadar(uint32_t now) {
   const uint16_t bg = rgb565(2, 10, 16);
   ui->fillScreen(bg);
-  drawHeader(pageTitleCn(DPAGE_WEATHER), rgb565(80, 240, 170));
   const float t = (float)now * 0.001f;
-  const int cx = 48, cy = 69, rad = 42;
+  const int cx = 47, cy = 64, rad = 45;
   const uint16_t grid = rgb565(16, 66, 66);
   const uint16_t gridHi = rgb565(32, 120, 104);
   ui->fillCircle(cx, cy, rad, rgb565(4, 20, 26));
@@ -4229,17 +4289,14 @@ static void drawWeatherStyleRadar(uint32_t now) {
   ui->drawCircle(cx, cy, rad / 3, grid);
   ui->drawFastHLine(cx - rad, cy, rad * 2, grid);
   ui->drawFastVLine(cx, cy - rad, rad * 2, grid);
-  // 圆周刻度
   for (int i = 0; i < 12; i++) {
     const float a = (float)i * 0.523599f;
     ui->drawLine(cx + (int)(cosf(a) * (float)(rad - 3)), cy + (int)(sinf(a) * (float)(rad - 3)),
                  cx + (int)(cosf(a) * (float)rad), cy + (int)(sinf(a) * (float)rad), gridHi);
   }
-  // 扩散脉冲环
   const float sp = fmodf(t * 0.35f, 1.0f);
   const int spr = (int)(sp * (float)rad);
   if (spr > 2) ui->drawCircle(cx, cy, spr, blend565(bg, rgb565(64, 230, 190), (uint8_t)(130 - sp * 110.0f)));
-  // 旋转扫描线 + 余辉
   const float sa = t * 1.55f;
   for (int k = 9; k >= 0; k--) {
     const float a = sa - (float)k * 0.075f;
@@ -4248,7 +4305,6 @@ static void drawWeatherStyleRadar(uint32_t now) {
     ui->drawLine(cx, cy, ex, ey, blend565(bg, rgb565(72, 255, 200), (uint8_t)(150 - k * 15)));
   }
   ui->drawLine(cx, cy, cx + (int)(cosf(sa) * (float)rad), cy + (int)(sinf(sa) * (float)rad), C_TEXT);
-  // 目标光点
   for (int i = 0; i < 6; i++) {
     const float ba = (float)((i * 97 + 20) % 360) * 0.0174533f + t * ((i & 1) ? 0.05f : -0.04f);
     const int br = 12 + (i * 13) % 26;
@@ -4263,44 +4319,43 @@ static void drawWeatherStyleRadar(uint32_t now) {
     }
   }
   ui->fillCircle(cx, cy, 2, C_TEXT);
-  // 雷达底部说明
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_left);
   ui->setTextColor(rgb565(76, 150, 140), bg);
-  ui->drawString("RADAR 2.5km", 8, 116);
+  ui->drawString("RADAR 2.5km", 6, 115);
   ui->setTextDatum(lgfx::textdatum_t::top_right);
   ui->setTextColor(rgb565(58, 118, 110), bg);
-  ui->drawString("SWEEP", 88, 116);
+  ui->drawString("SWEEP", 90, 115);
 
-  // 右侧实况面板
-  const int px = 95, py = 21, pw = 61, ph = 103;
+  // 右侧实况面板（铺满 4..125）
+  const int px = 97, py = 4, pw = 59, ph = 121;
   drawCard(px, py, pw, ph, rgb565(9, 18, 28), blend565(rgb565(80, 240, 170), C_LINE, 130), 7);
   char cityb[28];
   fitUtf8(cityb, sizeof(cityb), weatherInfo.city[0] ? weatherInfo.city : "天气", 7, true);
-  drawCn(px + 5, py + 1, cityb, C_TEXT, rgb565(9, 18, 28));
+  drawCn(px + 5, py + 2, cityb, C_TEXT, rgb565(9, 18, 28));
   char big[8];
   snprintf(big, sizeof(big), "%d", (int)weatherInfo.temp);
   ui->setFont(&lgfx::fonts::Font4);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_left);
   ui->setTextColor(C_TEXT, rgb565(9, 18, 28));
-  ui->drawString(big, px + 4, py + 13);
+  ui->drawString(big, px + 4, py + 15);
   const int tw = ui->textWidth(big);
   ui->setFont(&lgfx::fonts::Font2);
   ui->setTextColor(rgb565(80, 240, 170), rgb565(9, 18, 28));
-  ui->drawString("C", px + 7 + tw, py + 14);
+  ui->drawString("C", px + 7 + tw, py + 16);
   char desc[32];
   fitUtf8(desc, sizeof(desc), weatherInfo.desc[0] ? weatherInfo.desc : "--", 7, true);
-  drawCn(px + 5, py + 39, desc, C_SKY, rgb565(9, 18, 28));
-  ui->fillRect(px + 5, py + 53, pw - 10, 1, rgb565(24, 46, 54));
+  drawCn(px + 5, py + 43, desc, C_SKY, rgb565(9, 18, 28));
+  ui->fillRect(px + 5, py + 58, pw - 10, 1, rgb565(24, 46, 54));
   char vb[24];
   if (weatherInfo.humidity >= 0) snprintf(vb, sizeof(vb), "湿 %d%%", (int)weatherInfo.humidity);
   else strlcpy(vb, "湿 --", sizeof(vb));
-  drawCn(px + 5, py + 55, vb, C_BLUE, rgb565(9, 18, 28));
+  drawCn(px + 5, py + 61, vb, C_BLUE, rgb565(9, 18, 28));
   if (weatherInfo.wind >= 0) snprintf(vb, sizeof(vb), "风 %dkm/h", (int)weatherInfo.wind);
   else strlcpy(vb, "风 --", sizeof(vb));
-  drawCn(px + 5, py + 66, vb, C_GREEN, rgb565(9, 18, 28));
+  drawCn(px + 5, py + 74, vb, C_GREEN, rgb565(9, 18, 28));
   uint16_t gcol = C_DIM;
   if (weatherInfo.aqi >= 0) {
     const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
@@ -4309,9 +4364,9 @@ static void drawWeatherStyleRadar(uint32_t now) {
   } else {
     strlcpy(vb, "AQI --", sizeof(vb));
   }
-  drawCn(px + 5, py + 77, vb, gcol, rgb565(9, 18, 28));
+  drawCn(px + 5, py + 87, vb, gcol, rgb565(9, 18, 28));
   snprintf(vb, sizeof(vb), "%d~%dC", (int)weatherInfo.tmin, (int)weatherInfo.tmax);
-  drawCn(px + 5, py + 88, vb, C_YELLOW, rgb565(9, 18, 28));
+  drawCn(px + 5, py + 100, vb, C_YELLOW, rgb565(9, 18, 28));
 }
 
 void drawWeatherPage(uint32_t now) {
@@ -5475,66 +5530,68 @@ void drawAnimPage(uint32_t now) {
 // ---------- 第 5 页：网络信息（v5.2 双卡片重设计） ----------
 void drawNetPage(uint32_t now) {
   drawBackdrop();
-  drawHeader("网络信息", C_TEAL);
+  // v5.8.1：去掉空顶栏，两张卡片从 y=3 开始铺满到底部
 
   char buf[64];
   const bool conn = (wifiState == WS_CONNECTED);
 
   // 卡片 1：WiFi 状态 / 信号 / 名称 / IP
-  drawCard(5, 21, 150, 41);
+  drawCard(5, 3, 150, 57);
   const uint16_t wcol = wifiStateColor();
-  ui->fillCircle(13, 30, 3, wcol);
+  ui->fillCircle(13, 13, 3, wcol);
   snprintf(buf, sizeof(buf), "WiFi %s", wifiStateCn());
-  drawCn(20, 24, buf, wcol, C_CARD);
+  drawCn(20, 7, buf, wcol, C_CARD);
   if (conn) {
     const int rssi = WiFi.RSSI();
     const char* q = (rssi >= -60) ? "强" : (rssi >= -75) ? "中" : (rssi >= -85) ? "弱" : "很差";
     const uint16_t qcol = (rssi >= -60) ? C_GREEN : (rssi >= -75) ? C_YELLOW : C_RED;
     snprintf(buf, sizeof(buf), "%ddBm %s", rssi, q);
-    drawCn(150, 24, buf, qcol, C_CARD, lgfx::textdatum_t::top_right);
+    drawCn(150, 7, buf, qcol, C_CARD, lgfx::textdatum_t::top_right);
   } else {
-    drawCn(150, 24, "--", C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+    drawCn(150, 7, "--", C_HINT, C_CARD, lgfx::textdatum_t::top_right);
   }
 
-  drawCn(11, 36, "名称", C_HINT, C_CARD);
+  drawCn(11, 24, "名称", C_HINT, C_CARD);
   if (wifiSsid.length()) fitUtf8(buf, sizeof(buf), wifiSsid.c_str(), 17, true);
   else strlcpy(buf, "--", sizeof(buf));
-  drawCn(43, 36, buf, conn ? C_TEXT : C_DIM, C_CARD);
+  drawCn(43, 24, buf, conn ? C_TEXT : C_DIM, C_CARD);
 
-  drawCn(11, 48, "地址", C_HINT, C_CARD);
+  drawCn(11, 41, "地址", C_HINT, C_CARD);
   // v5.6.1：直接用四段字节格式化，避免 WiFi.localIP().toString() 临时 String 分配 / 释放造成堆碎片
   if (conn) {
     const IPAddress ip = WiFi.localIP();
     snprintf(buf, sizeof(buf), "%u.%u.%u.%u", (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
   } else strlcpy(buf, "--", sizeof(buf));
-  drawCn(43, 48, buf, conn ? C_CYAN : C_DIM, C_CARD);
+  drawCn(43, 41, buf, conn ? C_CYAN : C_DIM, C_CARD);
 
   // 卡片 2：本地时间 / 天气来源 / 空气质量
-  drawCard(5, 65, 150, 48);
-  drawCn(11, 68, "时间", C_HINT, C_CARD);
+  drawCard(5, 63, 150, 62);
+  drawCn(11, 67, "时间", C_HINT, C_CARD);
   if (formatLocalTime("%m-%d %H:%M:%S", buf, sizeof(buf))) {
-    drawCn(43, 68, buf, C_TEXT, C_CARD);
+    drawCn(43, 67, buf, C_TEXT, C_CARD);
   } else {
-    drawCn(43, 68, conn ? "等待校时" : "未同步", C_DIM, C_CARD);
+    drawCn(43, 67, conn ? "等待校时" : "未同步", C_DIM, C_CARD);
   }
+  ui->fillRect(11, 82, 138, 1, rgb565(30, 42, 74));
 
-  drawCn(11, 82, "天气", C_HINT, C_CARD);
+  drawCn(11, 86, "天气", C_HINT, C_CARD);
   const char* wsrc = "未获取";
   uint16_t wsrcCol = C_DIM;
   if (!wxOn) { wsrc = "已关闭"; }
   else if (weatherInfo.valid && strcmp(weatherInfo.source, "wifi") == 0) { wsrc = "WiFi 在线"; wsrcCol = C_GREEN; }
   else if (weatherInfo.valid && strcmp(weatherInfo.source, "pc") == 0) { wsrc = "电脑推送"; wsrcCol = C_CYAN; }
-  drawCn(43, 82, wsrc, wsrcCol, C_CARD);
+  drawCn(43, 86, wsrc, wsrcCol, C_CARD);
+  ui->fillRect(11, 101, 138, 1, rgb565(30, 42, 74));
 
-  drawCn(11, 96, "空气", C_HINT, C_CARD);
+  drawCn(11, 105, "空气", C_HINT, C_CARD);
   if (weatherInfo.valid && weatherInfo.aqi >= 0) {
     uint16_t gcol = C_DIM;
     const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
     if (weatherInfo.pm25 >= 0) snprintf(buf, sizeof(buf), "AQI %d %s  PM2.5 %d", (int)weatherInfo.aqi, grade, (int)weatherInfo.pm25);
     else snprintf(buf, sizeof(buf), "AQI %d %s", (int)weatherInfo.aqi, grade);
-    drawCn(43, 96, buf, gcol, C_CARD);
+    drawCn(43, 105, buf, gcol, C_CARD);
   } else {
-    drawCn(43, 96, "--", C_DIM, C_CARD);
+    drawCn(43, 105, "--", C_DIM, C_CARD);
   }
 
 }
@@ -5579,6 +5636,15 @@ static void gameDrawCarRear(int cx, int cy) {
   ui->drawCircle(cx + 14, cy + 21, 2, c_white);
 }
 
+// 游戏等待页顶部状态条：有实际游戏状态文字（不是空标题栏）
+static void drawGameTopBar(uint16_t accent) {
+  ui->fillRect(0, 0, TFT_WIDTH, 18, C_HEADER);
+  for (int x = 0; x < TFT_WIDTH; x += 8) {
+    const int w = (x + 8 <= TFT_WIDTH) ? 8 : TFT_WIDTH - x;
+    ui->fillRect(x, 16, w, 2, blend565(accent, C_HEADER, (uint8_t)(x * 235 / (TFT_WIDTH - 1))));
+  }
+}
+
 static void drawGameWaiting(uint32_t now) {
   const uint16_t c_lane  = rgb565(255, 200, 60);
   const uint16_t c_railR = rgb565(240, 76, 96);
@@ -5587,7 +5653,7 @@ static void drawGameWaiting(uint32_t now) {
   const bool wifiOk = (wifiState == WS_CONNECTED);
 
   drawBackdrop();
-  drawHeader("DiRT RALLY 2.0", C_ORANGE);
+  drawGameTopBar(C_ORANGE);
 
   // 顶栏状态行（游戏数据 + 连接状态；页面标题已改为切页弹窗）
   {
@@ -5599,7 +5665,7 @@ static void drawGameWaiting(uint32_t now) {
     } else {
       strlcpy(hs, "DiRT 2.0 WiFi 未连接", sizeof(hs));
     }
-    drawCn(23, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
+    drawCn(8, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
     const uint8_t pulse = (uint8_t)((now / 70UL) & 0x3FU);
     ui->fillCircle(152, 9, 3, blend565(C_HEADER, wifiOk ? C_GREEN : C_RED, (uint8_t)(120 + pulse)));
     ui->fillCircle(152, 9, 2, wifiOk ? C_GREEN : C_RED);
@@ -5757,60 +5823,60 @@ static void drawGameDashboard(uint32_t now, float trans) {
   else if (curRpm > 5500.0f) rpmCol = C_YELLOW;
 
   drawBackdrop();
-  drawHeader("DiRT RALLY 2.0", C_ORANGE);
+  // v5.8.1：去掉空顶栏，仪表从 y=3 开始铺满全屏
 
   // RPM 进度条（圆角渐变条 + 5500 / 7000 刻度）
-  drawBar(6, 22, 148, 9, rpmPct, rpmCol, C_PANEL2);
-  ui->drawRoundRect(6, 22, 148, 9, 4, C_LINE);
-  ui->drawFastVLine(6 + (148 * 5500) / 8000, 22, 9, blend565(C_LINE, C_TEXT, 90));
-  ui->drawFastVLine(6 + (148 * 7000) / 8000, 22, 9, blend565(C_RED, C_TEXT, 70));
+  drawBar(6, 3, 148, 9, rpmPct, rpmCol, C_PANEL2);
+  ui->drawRoundRect(6, 3, 148, 9, 4, C_LINE);
+  ui->drawFastVLine(6 + (148 * 5500) / 8000, 3, 9, blend565(C_LINE, C_TEXT, 90));
+  ui->drawFastVLine(6 + (148 * 7000) / 8000, 3, 9, blend565(C_RED, C_TEXT, 70));
 
   // 档位卡片（左中，换档时边框与文字一起闪烁）
-  drawCard(6, 35, 66, 62, C_CARD, gearFlash ? C_YELLOW : blend565(C_PURPLE, C_LINE, 150), 7);
-  if (gearFlash) ui->fillRoundRect(8, 36, 62, 2, 1, C_YELLOW);
+  drawCard(6, 15, 66, 69, C_CARD, gearFlash ? C_YELLOW : blend565(C_PURPLE, C_LINE, 150), 7);
+  if (gearFlash) ui->fillRoundRect(8, 16, 62, 2, 1, C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(6.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(gearFlash ? C_YELLOW : (rawGear < 0 ? C_ORANGE : C_TEXT), C_CARD);
-  ui->drawString(gearStr, 39, 59);
+  ui->drawString(gearStr, 39, 45);
   ui->setTextSize(1.0f);
-  drawCn(39, 90, "档位", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+  drawCn(39, 77, "档位", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
 
   // 时速卡片（右中）
-  drawCard(76, 35, 78, 62, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
+  drawCard(76, 15, 78, 69, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
   char speedStr[8];
   snprintf(speedStr, sizeof(speedStr), "%d", speedKmh);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(4.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_right);
   ui->setTextColor(C_YELLOW, C_CARD);
-  ui->drawString(speedStr, 148, 61);
+  ui->drawString(speedStr, 148, 46);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_right);
   ui->setTextColor(C_CYAN, C_CARD);
-  ui->drawString("km/h", 148, 88);
+  ui->drawString("km/h", 148, 75);
 
   // 刹车（红，左） / 油门（绿，右）卡片
-  drawCard(6, 100, 72, 24, C_CARD, blend565(C_RED, C_LINE, 150), 6);
-  drawCard(82, 100, 72, 24, C_CARD, blend565(C_GREEN, C_LINE, 150), 6);
+  drawCard(6, 89, 72, 36, C_CARD, blend565(C_RED, C_LINE, 150), 6);
+  drawCard(82, 89, 72, 36, C_CARD, blend565(C_GREEN, C_LINE, 150), 6);
   const int brakePct = (int)(brake * 100.0f + 0.5f);
   const int throttlePct = (int)(throttle * 100.0f + 0.5f);
-  drawCn(11, 101, "刹车", C_DIM, C_CARD);
+  drawCn(11, 92, "刹车", C_DIM, C_CARD);
   char pbuf[8];
   snprintf(pbuf, sizeof(pbuf), "%d%%", brakePct);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::top_right);
   ui->setTextColor(C_RED, C_CARD);
-  ui->drawString(pbuf, 73, 103);
-  drawBar(11, 114, 62, 6, brakePct, C_RED);
+  ui->drawString(pbuf, 73, 94);
+  drawBar(11, 110, 62, 8, brakePct, C_RED);
 
-  drawCn(87, 101, "油门", C_DIM, C_CARD);
+  drawCn(87, 92, "油门", C_DIM, C_CARD);
   snprintf(pbuf, sizeof(pbuf), "%d%%", throttlePct);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextDatum(lgfx::textdatum_t::top_right);
   ui->setTextColor(C_GREEN, C_CARD);
-  ui->drawString(pbuf, 149, 103);
-  drawBar(87, 114, 62, 6, throttlePct, C_GREEN);
+  ui->drawString(pbuf, 149, 94);
+  drawBar(87, 110, 62, 8, throttlePct, C_GREEN);
 }
 
 // ---------- v5.3 游戏中心：欧卡2 (ETS2) 与 CS2 遥测来自 pc-agent（UDP 20779） ----------
@@ -5850,7 +5916,7 @@ static void drawEts2Waiting(uint32_t now) {
   const bool wifiOk = (wifiState == WS_CONNECTED);
   const bool bridgeOk = ets2BridgeAt && (uint32_t)(now - ets2BridgeAt) <= GAME_BRIDGE_TIMEOUT_MS;
   drawBackdrop();
-  drawHeader("EURO TRUCK 2", C_SKY);
+  drawGameTopBar(C_SKY);
 
   // 顶栏状态行
   {
@@ -5862,7 +5928,7 @@ static void drawEts2Waiting(uint32_t now) {
     } else {
       strlcpy(hs, "欧卡2 WiFi 未连接", sizeof(hs));
     }
-    drawCn(23, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
+    drawCn(8, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
     const uint8_t pulse = (uint8_t)((now / 70UL) & 0x3FU);
     const uint16_t sc = !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW);
     ui->fillCircle(152, 9, 3, blend565(C_HEADER, sc, (uint8_t)(120 + pulse)));
@@ -6030,23 +6096,23 @@ static void drawEts2Dashboard(uint32_t now, float trans) {
   const uint16_t fuelCol = (fuelPct < 15) ? C_RED : (fuelPct < 30 ? C_YELLOW : C_GREEN);
 
   drawBackdrop();
-  drawHeader("EURO TRUCK 2", C_SKY);
+  // v5.8.1：去掉空顶栏，仪表从 y=3 开始铺满全屏
 
   // RPM 条（顶部全宽）
-  drawBar(6, 21, 148, 8, rpmPct, rpmCol);
-  ui->drawRoundRect(6, 21, 148, 8, 4, C_LINE);
-  ui->drawFastVLine(6 + (148 * 65) / 100, 21, 8, blend565(C_LINE, C_TEXT, 80));
+  drawBar(6, 3, 148, 8, rpmPct, rpmCol);
+  ui->drawRoundRect(6, 3, 148, 8, 4, C_LINE);
+  ui->drawFastVLine(6 + (148 * 65) / 100, 3, 8, blend565(C_LINE, C_TEXT, 80));
 
   // 车速卡片（左）
-  drawCard(5, 33, 80, 56, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
-  ui->fillRoundRect(9, 36, 30, 13, 5, C_CARD_HI);
-  drawCn(24, 36, gearStr, rawGear < 0 ? C_ORANGE : C_CYAN, C_CARD_HI, lgfx::textdatum_t::middle_center);
+  drawCard(5, 15, 80, 68, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
+  ui->fillRoundRect(9, 18, 30, 13, 5, C_CARD_HI);
+  drawCn(24, 24, gearStr, rawGear < 0 ? C_ORANGE : C_CYAN, C_CARD_HI, lgfx::textdatum_t::middle_center);
   if (ets2Telemetry.flags & 0x04) {
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::top_right);
     ui->setTextColor(C_GREEN, C_CARD);
-    ui->drawString("CC", 79, 38);
+    ui->drawString("CC", 79, 20);
   }
   char sp[12];
   snprintf(sp, sizeof(sp), "%d", speedKmh);
@@ -6054,33 +6120,33 @@ static void drawEts2Dashboard(uint32_t now, float trans) {
   ui->setTextSize(3.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_right);
   ui->setTextColor(ets2Telemetry.flags & 0x02 ? C_DIM : C_YELLOW, C_CARD);
-  ui->drawString(sp, 79, 64);
+  ui->drawString(sp, 79, 49);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::bottom_right);
   ui->setTextColor(C_CYAN, C_CARD);
-  ui->drawString("km/h", 79, 87);
+  ui->drawString("km/h", 79, 78);
 
   // 右侧信息卡：油量 / 限速 / 定速
-  drawCard(88, 33, 67, 56, C_CARD, blend565(C_YELLOW, C_LINE, 150), 7);
+  drawCard(88, 15, 67, 68, C_CARD, blend565(C_YELLOW, C_LINE, 150), 7);
   char vb[20];
-  drawCn(92, 36, "油量", C_HINT, C_CARD);
+  drawCn(92, 18, "油量", C_HINT, C_CARD);
   snprintf(vb, sizeof(vb), "%d%%", fuelPct);
-  drawCn(150, 36, vb, fuelCol, C_CARD, lgfx::textdatum_t::top_right);
-  drawBar(93, 50, 57, 5, fuelPct, fuelCol);
+  drawCn(150, 18, vb, fuelCol, C_CARD, lgfx::textdatum_t::top_right);
+  drawBar(93, 34, 57, 6, fuelPct, fuelCol);
 
-  drawCn(92, 57, "限速", C_HINT, C_CARD);
+  drawCn(92, 46, "限速", C_HINT, C_CARD);
   const int limit = (int)(ets2Telemetry.navSpeedLimit + 0.5f);
   if (limit > 0) snprintf(vb, sizeof(vb), "%d", limit); else strcpy(vb, "--");
-  drawCn(150, 57, vb, limit > 0 ? C_YELLOW : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(150, 46, vb, limit > 0 ? C_YELLOW : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
 
-  drawCn(92, 71, "定速", C_HINT, C_CARD);
+  drawCn(92, 64, "定速", C_HINT, C_CARD);
   if (ets2Telemetry.flags & 0x04) snprintf(vb, sizeof(vb), "%d", (int)(ets2Telemetry.cruiseSpeedKmh + 0.5f));
   else strcpy(vb, "关");
-  drawCn(150, 71, vb, (ets2Telemetry.flags & 0x04) ? C_GREEN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(150, 64, vb, (ets2Telemetry.flags & 0x04) ? C_GREEN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
 
   // 底部卡片：导航 / 休息
-  drawCard(5, 92, 80, 34, C_CARD, C_LINE, 6);
-  drawCn(10, 94, "导航", C_HINT, C_CARD);
+  drawCard(5, 87, 80, 38, C_CARD, C_LINE, 6);
+  drawCn(10, 90, "导航", C_HINT, C_CARD);
   char nav[28];
   const int navDist = (int)(ets2Telemetry.navDistance + 0.5f);
   const int navSec = (int)(ets2Telemetry.navTime + 0.5f);
@@ -6094,21 +6160,21 @@ static void drawEts2Dashboard(uint32_t now, float trans) {
     else if (navSec > 0) strcpy(tb, "<1分");
     else strcpy(tb, "--");
     snprintf(nav, sizeof(nav), "%s %s", db, tb);
-    drawCn(10, 109, nav, C_TEXT, C_CARD);
+    drawCn(10, 110, nav, C_TEXT, C_CARD);
   } else {
-    drawCn(10, 109, "无导航", C_DIM, C_CARD);
+    drawCn(10, 110, "无导航", C_DIM, C_CARD);
   }
 
-  drawCard(88, 92, 67, 34, C_CARD, C_LINE, 6);
-  drawCn(93, 94, "休息", C_HINT, C_CARD);
+  drawCard(88, 87, 67, 38, C_CARD, C_LINE, 6);
+  drawCn(93, 90, "休息", C_HINT, C_CARD);
   char rest[20];
   const int rem = (int)ets2Telemetry.restMinutes;
   if (rem > 0) {
     if (rem >= 60) snprintf(rest, sizeof(rest), "%dh%02d", rem / 60, rem % 60);
     else snprintf(rest, sizeof(rest), "%d分", rem);
-    drawCn(93, 109, rest, rem <= 20 ? C_RED : (rem <= 60 ? C_YELLOW : C_GREEN), C_CARD);
+    drawCn(93, 110, rest, rem <= 20 ? C_RED : (rem <= 60 ? C_YELLOW : C_GREEN), C_CARD);
   } else {
-    drawCn(93, 109, "--", C_HINT, C_CARD);
+    drawCn(93, 110, "--", C_HINT, C_CARD);
   }
   (void)now;
 }
@@ -6148,7 +6214,7 @@ static void drawCs2Waiting(uint32_t now) {
   const bool bridgeOk = cs2BridgeAt && (uint32_t)(now - cs2BridgeAt) <= GAME_BRIDGE_TIMEOUT_MS;
   const uint16_t bg = rgb565(3, 7, 16);
   drawBackdrop();
-  drawHeader("COUNTER-STRIKE 2", C_YELLOW);
+  drawGameTopBar(C_YELLOW);
 
   // 顶栏状态行
   {
@@ -6160,7 +6226,7 @@ static void drawCs2Waiting(uint32_t now) {
     } else {
       strlcpy(hs, "CS2 WiFi 未连接", sizeof(hs));
     }
-    drawCn(23, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
+    drawCn(8, 3, hs, wifiOk ? C_YELLOW : C_ORANGE, C_HEADER);
     const uint8_t pulse = (uint8_t)((now / 70UL) & 0x3FU);
     const uint16_t sc = !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW);
     ui->fillCircle(152, 9, 3, blend565(C_HEADER, sc, (uint8_t)(120 + pulse)));
@@ -6278,15 +6344,15 @@ static void drawCs2Dashboard(uint32_t now, float trans) {
   const uint16_t teamCol = teamT ? C_ORANGE : C_CYAN;
 
   drawBackdrop();
-  drawHeader("COUNTER-STRIKE 2", C_YELLOW);
+  // v5.8.1：去掉空顶栏，面板从 y=3 开始铺满全屏
 
   // 比分 / 回合计时卡
-  drawCard(5, 21, 150, 20, C_CARD, blend565(C_YELLOW, C_LINE, 150), 6);
+  drawCard(5, 3, 150, 22, C_CARD, blend565(C_YELLOW, C_LINE, 150), 6);
   char sb[24];
   snprintf(sb, sizeof(sb), "CT %u", (unsigned)cs2Telemetry.scoreCT);
-  drawCn(12, 25, sb, teamT ? C_DIM : C_CYAN, C_CARD);
+  drawCn(12, 7, sb, teamT ? C_DIM : C_CYAN, C_CARD);
   snprintf(sb, sizeof(sb), "%u T", (unsigned)cs2Telemetry.scoreT);
-  drawCn(148, 25, sb, teamT ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(148, 7, sb, teamT ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
 
   char tb[10];
   if (cs2Telemetry.roundTimeSec == 0xFFFF) strcpy(tb, "--:--");
@@ -6301,52 +6367,52 @@ static void drawCs2Dashboard(uint32_t now, float trans) {
   ui->setTextSize(2.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(tcol, C_CARD);
-  ui->drawString(tb, TFT_WIDTH / 2, 31);
+  ui->drawString(tb, TFT_WIDTH / 2, 14);
   ui->setTextSize(1.0f);
 
   // 生命 / 护甲卡
-  drawCard(5, 44, 73, 46, C_CARD, blend565(teamCol, C_LINE, 150), 7);
-  drawCn(11, 46, "生命", C_HINT, C_CARD);
+  drawCard(5, 29, 73, 52, C_CARD, blend565(teamCol, C_LINE, 150), 7);
+  drawCn(11, 32, "生命", C_HINT, C_CARD);
   snprintf(sb, sizeof(sb), "甲 %d", armor);
-  drawCn(73, 46, sb, armor > 0 ? C_CYAN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(73, 32, sb, armor > 0 ? C_CYAN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
   if (!alive) {
-    drawCn(41, 66, "已阵亡", C_RED, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(41, 55, "已阵亡", C_RED, C_CARD, lgfx::textdatum_t::middle_center);
   } else {
     snprintf(sb, sizeof(sb), "%d", health);
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(3.0f);
     ui->setTextDatum(lgfx::textdatum_t::top_left);
     ui->setTextColor(health > 50 ? C_GREEN : (health > 25 ? C_YELLOW : C_RED), C_CARD);
-    ui->drawString(sb, 11, 60);
+    ui->drawString(sb, 11, 48);
     ui->setTextSize(1.0f);
   }
 
   // 弹药 / 武器卡
-  drawCard(82, 44, 73, 46, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
+  drawCard(82, 29, 73, 52, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
   char wn[16];
   sanitizeAscii(wn, sizeof(wn), cs2Telemetry.weapon);
   if (!wn[0]) strcpy(wn, "--");
   char wfit[24];
   fitUtf8(wfit, sizeof(wfit), wn, 7, false);
-  drawCn(88, 46, wfit, C_YELLOW, C_CARD);
+  drawCn(88, 32, wfit, C_YELLOW, C_CARD);
   snprintf(sb, sizeof(sb), "/ %u", (unsigned)cs2Telemetry.ammoReserve);
-  drawCn(150, 46, sb, C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(150, 32, sb, C_DIM, C_CARD, lgfx::textdatum_t::top_right);
   snprintf(sb, sizeof(sb), "%u", (unsigned)cs2Telemetry.ammoClip);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(3.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_left);
   ui->setTextColor(cs2Telemetry.ammoClip > 0 ? C_TEXT : C_HINT, C_CARD);
-  ui->drawString(sb, 88, 60);
+  ui->drawString(sb, 88, 48);
   ui->setTextSize(1.0f);
 
   // 击杀 / 金钱 / C4 状态卡
-  drawCard(5, 94, 150, 32, C_CARD, C_LINE, 6);
+  drawCard(5, 86, 150, 39, C_CARD, C_LINE, 6);
   snprintf(sb, sizeof(sb), "击杀 %u  死亡 %u", (unsigned)cs2Telemetry.kills, (unsigned)cs2Telemetry.deaths);
-  drawCn(11, 96, sb, C_TEXT, C_CARD);
+  drawCn(11, 90, sb, C_TEXT, C_CARD);
   snprintf(sb, sizeof(sb), "助攻 %u", (unsigned)cs2Telemetry.assists);
-  drawCn(11, 111, sb, C_DIM, C_CARD);
+  drawCn(11, 109, sb, C_DIM, C_CARD);
   snprintf(sb, sizeof(sb), "$%u", (unsigned)cs2Telemetry.money);
-  drawCn(150, 96, sb, C_YELLOW, C_CARD, lgfx::textdatum_t::top_right);
+  drawCn(150, 90, sb, C_YELLOW, C_CARD, lgfx::textdatum_t::top_right);
   const char* st = "";
   uint16_t stc = C_DIM;
   if (bombPlanted) {
@@ -6356,7 +6422,7 @@ static void drawCs2Dashboard(uint32_t now, float trans) {
     st = "有拆弹器";
     stc = C_CYAN;
   }
-  if (st[0]) drawCn(150, 111, st, stc, C_CARD, lgfx::textdatum_t::top_right);
+  if (st[0]) drawCn(150, 109, st, stc, C_CARD, lgfx::textdatum_t::top_right);
   (void)trans;
 }
 
@@ -6651,7 +6717,7 @@ static void musicDrawTimes(uint32_t now, int y, bool playing, const char* t1, co
 static void drawMusicPage(uint32_t now) {
   const uint16_t pink = rgb565(255, 96, 170);
   drawBackdrop();
-  drawHeader(pageTitleCn(DPAGE_MUSIC), pink);
+  // v5.8.1：去掉空顶栏，全部样式从 y=3 起铺满屏幕
 
   const bool wifiOk = (wifiState == WS_CONNECTED);
   const bool fresh = musicHasTelemetry && (uint32_t)(now - musicLastPacketAt) <= MUSIC_TIMEOUT_MS;
@@ -6660,7 +6726,7 @@ static void drawMusicPage(uint32_t now) {
     musicResetVisuals();
     const bool bridgeOk = musicBridgeAt && (uint32_t)(now - musicBridgeAt) <= MUSIC_BRIDGE_TIMEOUT_MS;
     // 等待界面：中心双音符 + 呼吸圆环 + 状态胶囊
-    const int cx = 80, cy = 50;
+    const int cx = 80, cy = 42;
     const uint8_t pulse = (uint8_t)((now / 45U) & 0x3FU);
     ui->drawCircle(cx, cy, 21 + (pulse / 10), blend565(pink, C_BG, 180));
     ui->drawCircle(cx, cy, 29 + (pulse / 14), blend565(C_CYAN, C_BG, 210));
@@ -6668,15 +6734,15 @@ static void drawMusicPage(uint32_t now) {
     ui->drawCircle(cx, cy, 20, blend565(pink, C_LINE, 130));
     drawMusicNote(cx - 6, cy - 10, C_TEXT, C_CARD);
     const uint16_t pillBg = rgb565(9, 16, 34);
-    ui->fillRoundRect(10, 84, 140, 34, 8, pillBg);
-    ui->drawRoundRect(10, 84, 140, 34, 8, blend565(wifiOk ? pink : C_RED, C_LINE, 150));
+    ui->fillRoundRect(10, 82, 140, 40, 8, pillBg);
+    ui->drawRoundRect(10, 82, 140, 40, 8, blend565(wifiOk ? pink : C_RED, C_LINE, 150));
     ui->fillCircle(19, 94, 2, !wifiOk ? C_RED : (bridgeOk ? C_GREEN : C_YELLOW));
-    drawCn(25, 87, wifiOk ? "等待电脑音乐数据..." : "WiFi 未连接", wifiOk ? C_TEXT : C_ORANGE, pillBg);
+    drawCn(25, 88, wifiOk ? "等待电脑音乐数据..." : "WiFi 未连接", wifiOk ? C_TEXT : C_ORANGE, pillBg);
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(wifiOk ? (bridgeOk ? C_GREEN : C_DIM) : C_RED, pillBg);
-    ui->drawString(wifiOk ? (bridgeOk ? "PC-AGENT MUSIC ONLINE" : "PC-AGENT MUSIC OFFLINE") : "NO WIFI  NO MUSIC", 25, 107);
+    ui->drawString(wifiOk ? (bridgeOk ? "PC-AGENT MUSIC ONLINE" : "PC-AGENT MUSIC OFFLINE") : "NO WIFI  NO MUSIC", 25, 108);
     return;
   }
 
@@ -6702,27 +6768,27 @@ static void drawMusicPage(uint32_t now) {
     char line[112], fitted[84];
     snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
     fitUtf8(fitted, sizeof(fitted), line, 22, true);
-    const uint16_t topBg = backdropColorAt(27);
-    ui->fillCircle(11, 27, 2 + (int)(beat * 1.6f), playing ? pink : C_DIM);
-    drawCn(18, 21, fitted, playing ? C_TEXT : C_DIM, topBg);
+    const uint16_t topBg = backdropColorAt(9);
+    ui->fillCircle(11, 9, 2 + (int)(beat * 1.6f), playing ? pink : C_DIM);
+    drawCn(18, 3, fitted, playing ? C_TEXT : C_DIM, topBg);
 
-    // 歌词卡片（x 4..156, y 35..90）
-    drawCard(4, 35, 152, 55, rgb565(17, 20, 42), blend565(pink, C_LINE, (uint8_t)(140 + beat * 90)), 8);
-    ui->fillRoundRect(5, 41, 2, 43, 1, blend565(pink, C_LINE, (uint8_t)(110 + beat * 130)));
-    ui->fillRoundRect(153, 41, 2, 43, 1, blend565(C_CYAN, C_LINE, 160));
-    musicDrawLyrics(now, 7, 38, 146, 47, 42, 14, rgb565(17, 20, 42));
+    // 歌词卡片（x 4..156, y 18..86）
+    drawCard(4, 18, 152, 68, rgb565(17, 20, 42), blend565(pink, C_LINE, (uint8_t)(140 + beat * 90)), 8);
+    ui->fillRoundRect(5, 24, 2, 56, 1, blend565(pink, C_LINE, (uint8_t)(110 + beat * 130)));
+    ui->fillRoundRect(153, 24, 2, 56, 1, blend565(C_CYAN, C_LINE, 160));
+    musicDrawLyrics(now, 7, 21, 146, 63, 29, 17, rgb565(17, 20, 42));
 
-    // 16 段频谱（y 91..109，底部基线 108）
-    const int baseY = 108;
+    // 16 段频谱（底部基线 104，最高 16px）
+    const int baseY = 104;
     const uint8_t glow = (uint8_t)(40 + beat * 140);
-    ui->fillRoundRect(9, 109, 142, 1, 0, blend565(backdropColorAt(109), pink, glow));
+    ui->fillRoundRect(9, 105, 142, 1, 0, blend565(backdropColorAt(105), pink, glow));
     for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
       const int x = 9 + i * 9;
       const int h = musicSpecHeight(i, 16);
       const int ph = musicPeakHeight(i, 16);
       const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
                                    : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
-      ui->fillRect(x, 108, 6, 1, rgb565(26, 36, 64));   // 底线
+      ui->fillRect(x, 104, 6, 1, rgb565(26, 36, 64));   // 底线
       if (h > 0) {
         const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
         ui->fillRoundRect(x, baseY - h, 6, h, h >= 4 ? 2 : 1, bright);
@@ -6731,39 +6797,39 @@ static void drawMusicPage(uint32_t now) {
       if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, 6, 1, blend565(col, C_TEXT, 190));
     }
 
-    drawBar(6, 112, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 119, playing, t1, t2);
+    drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
   if (musicStyle == 2) {
     // ===== 样式 2：霓虹电台（封面 + ON AIR 卡片 + 平滑歌词 + 镜像频谱 + 进度） =====
-    drawCard(4, 20, 152, 39, C_CARD, blend565(C_LINE, pink, (uint8_t)(120 + beat * 130)), 7);
+    drawCard(4, 3, 152, 46, C_CARD, blend565(C_LINE, pink, (uint8_t)(120 + beat * 130)), 7);
     // 封面：动态渐变方块 + 音符 + 节拍脉冲描边
     const uint16_t artA = blend565(C_CYAN, C_PURPLE, (uint8_t)((sinf((float)now * 0.0012f) * 0.5f + 0.5f) * 160.0f));
     const uint16_t artB = blend565(artA, pink, (uint8_t)(level * 140.0f));
-    ui->fillRoundRect(10, 26, 26, 26, 6, artB);
-    ui->fillRoundRect(12, 28, 22, 22, 5, blend565(artB, C_CARD, 70));
-    drawMusicNote(15, 30, C_TEXT, artB);
-    if (beat > 0.08f) ui->drawRoundRect(9, 25, 28, 28, 7, blend565(artB, C_TEXT, (uint8_t)(beat * 170.0f)));
+    ui->fillRoundRect(10, 9, 30, 30, 7, artB);
+    ui->fillRoundRect(12, 11, 26, 26, 6, blend565(artB, C_CARD, 70));
+    drawMusicNote(15, 12, C_TEXT, artB);
+    if (beat > 0.08f) ui->drawRoundRect(9, 8, 32, 32, 8, blend565(artB, C_TEXT, (uint8_t)(beat * 170.0f)));
     // 标题 / 歌手 / 状态
     fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
-    drawCn(43, 23, tb, C_TEXT, C_CARD);
+    drawCn(46, 6, tb, C_TEXT, C_CARD);
     fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
-    drawCn(43, 36, tb, C_DIM, C_CARD);
-    ui->fillCircle(45, 51, 2, playing ? C_GREEN : C_YELLOW);
+    drawCn(46, 21, tb, C_DIM, C_CARD);
+    ui->fillCircle(48, 41, 2, playing ? C_GREEN : C_YELLOW);
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(playing ? C_GREEN : C_YELLOW, C_CARD);
-    ui->drawString(playing ? "ON AIR" : "PAUSED", 51, 51);
+    ui->drawString(playing ? "ON AIR" : "PAUSED", 54, 41);
 
     // 歌词卡片
-    drawCard(4, 59, 152, 40, rgb565(14, 18, 36), blend565(C_LINE, C_PURPLE, 140), 7);
-    musicDrawLyrics(now, 6, 61, 148, 36, 61, 12, rgb565(14, 18, 36));
+    drawCard(4, 53, 152, 41, rgb565(14, 18, 36), blend565(C_LINE, C_PURPLE, 140), 7);
+    musicDrawLyrics(now, 6, 55, 148, 37, 55, 12, rgb565(14, 18, 36));
 
     // 镜像频谱（中心线 105，上下各最多 5px）
-    const int cyS = 105;
+    const int cyS = 102;
     for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
       const int x = 10 + i * 9;
       const int h = musicSpecHeight(i, 5);
@@ -6782,8 +6848,8 @@ static void drawMusicPage(uint32_t now) {
       }
     }
 
-    drawBar(6, 113, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 119, playing, t1, t2);
+    drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
@@ -6792,12 +6858,12 @@ static void drawMusicPage(uint32_t now) {
     char line[112], fitted[84];
     snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
     fitUtf8(fitted, sizeof(fitted), line, 23, true);
-    drawCn(80, 20, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(26), lgfx::textdatum_t::top_center);
+    drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
     const char* cur = musicTelemetry.lyricCur;
     if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
     fitUtf8(fitted, sizeof(fitted), cur, 22, false);
-    drawCn(80, 35, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(41), lgfx::textdatum_t::top_center);
-    const int baseY = 101, maxH = 38, startX = 9, step = 9, bw = 6;
+    drawCn(80, 17, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(23), lgfx::textdatum_t::top_center);
+    const int baseY = 96, maxH = 48, startX = 9, step = 9, bw = 6;
     const uint16_t glow = (uint8_t)(40 + beat * 150);
     ui->fillRoundRect(7, baseY + 1, 146, 1, 0, blend565(backdropColorAt(baseY), pink, glow));
     for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
@@ -6821,10 +6887,10 @@ static void drawMusicPage(uint32_t now) {
       const uint32_t hsh = (uint32_t)(i + 3) * 2654435761u;
       const int px = 14 + (int)((hsh >> 8) % 132u);
       const int py = baseY - 12 - (int)(fmodf((float)now * 0.018f + (float)((hsh >> 16) & 0x7Fu), 1.0f) * 34.0f);
-      if (py > 52) ui->drawPixel(px, py, blend565(backdropColorAt(py), pink, (uint8_t)(110 + beat * 120.0f)));
+      if (py > 36) ui->drawPixel(px, py, blend565(backdropColorAt(py), pink, (uint8_t)(110 + beat * 120.0f)));
     }
-    drawBar(6, 114, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 119, playing, t1, t2);
+    drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
@@ -6833,35 +6899,35 @@ static void drawMusicPage(uint32_t now) {
     char fitted[84], line[112];
     snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
     fitUtf8(fitted, sizeof(fitted), line, 23, true);
-    drawCn(80, 20, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(26), lgfx::textdatum_t::top_center);
+    drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
     const uint16_t amber = rgb565(255, 186, 96);
     const uint16_t body = rgb565(38, 28, 34);
-    ui->fillRoundRect(15, 50, 132, 46, 8, rgb565(6, 8, 16));
-    ui->fillRoundRect(14, 48, 132, 46, 8, body);
-    ui->drawRoundRect(14, 48, 132, 46, 8, blend565(amber, pink, (uint8_t)(60 + beat * 150.0f)));
-    ui->fillRoundRect(18, 50, 124, 2, 1, blend565(body, amber, 120));
-    for (int sx = 19; sx <= 141; sx += 122) {
-      ui->fillCircle(sx, 52, 1, rgb565(140, 120, 110));
-      ui->fillCircle(sx, 89, 1, rgb565(140, 120, 110));
+    ui->fillRoundRect(9, 19, 144, 66, 8, rgb565(6, 8, 16));
+    ui->fillRoundRect(8, 17, 144, 66, 8, body);
+    ui->drawRoundRect(8, 17, 144, 66, 8, blend565(amber, pink, (uint8_t)(60 + beat * 150.0f)));
+    ui->fillRoundRect(12, 19, 136, 2, 1, blend565(body, amber, 120));
+    for (int sx = 13; sx <= 147; sx += 134) {
+      ui->fillCircle(sx, 21, 1, rgb565(140, 120, 110));
+      ui->fillCircle(sx, 78, 1, rgb565(140, 120, 110));
     }
-    ui->fillRoundRect(25, 54, 110, 26, 4, rgb565(14, 10, 18));
-    ui->drawRoundRect(25, 54, 110, 26, 4, blend565(amber, C_LINE, 130));
-    ui->fillRect(54, 65, 52, 5, rgb565(74, 54, 48));
-    ui->fillRect(54, 65, 52, 1, rgb565(110, 84, 70));
+    ui->fillRoundRect(18, 27, 124, 34, 4, rgb565(14, 10, 18));
+    ui->drawRoundRect(18, 27, 124, 34, 4, blend565(amber, C_LINE, 130));
+    ui->fillRect(52, 40, 56, 6, rgb565(74, 54, 48));
+    ui->fillRect(52, 40, 56, 1, rgb565(110, 84, 70));
     const float rot = playing ? ((float)now * (0.0022f + 0.0040f * level)) : 0.35f;
     for (int r = 0; r < 2; r++) {
-      const int rx = (r == 0) ? 52 : 108;
-      const int ry = 67;
+      const int rx = (r == 0) ? 50 : 110;
+      const int ry = 44;
       const uint16_t rim = blend565(body, amber, playing ? 150 : 80);
-      ui->fillCircle(rx, ry, 12, rgb565(20, 16, 24));
-      ui->drawCircle(rx, ry, 12, rim);
-      ui->drawCircle(rx, ry, 8, rgb565(70, 56, 62));
-      ui->fillCircle(rx, ry, 4, blend565(amber, body, 110));
+      ui->fillCircle(rx, ry, 15, rgb565(20, 16, 24));
+      ui->drawCircle(rx, ry, 15, rim);
+      ui->drawCircle(rx, ry, 10, rgb565(70, 56, 62));
+      ui->fillCircle(rx, ry, 5, blend565(amber, body, 110));
       ui->fillCircle(rx, ry, 1, C_TEXT);
       for (int k = 0; k < 4; k++) {
         const float a = rot * (r == 0 ? 1.0f : 1.08f) + (float)k * 1.5707963f;
-        ui->drawLine(rx + (int)(cosf(a) * 5.0f), ry + (int)(sinf(a) * 5.0f),
-                     rx + (int)(cosf(a) * 11.0f), ry + (int)(sinf(a) * 11.0f), rgb565(236, 220, 196));
+        ui->drawLine(rx + (int)(cosf(a) * 6.0f), ry + (int)(sinf(a) * 6.0f),
+                     rx + (int)(cosf(a) * 14.0f), ry + (int)(sinf(a) * 14.0f), rgb565(236, 220, 196));
       }
     }
     float lvL = 0.0f, lvR = 0.0f;
@@ -6872,16 +6938,16 @@ static void drawMusicPage(uint32_t now) {
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(rgb565(190, 170, 150), body);
-    ui->drawString("L", 24, 86);
-    ui->drawString("R", 88, 86);
-    drawBar(33, 83, 41, 5, vuL, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuL * 2)), rgb565(24, 18, 24));
-    drawBar(97, 83, 41, 5, vuR, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuR * 2)), rgb565(24, 18, 24));
+    ui->drawString("L", 20, 73);
+    ui->drawString("R", 88, 73);
+    drawBar(29, 70, 48, 6, vuL, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuL * 2)), rgb565(24, 18, 24));
+    drawBar(97, 70, 48, 6, vuR, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuR * 2)), rgb565(24, 18, 24));
     const char* cur = musicTelemetry.lyricCur;
     if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
     fitUtf8(fitted, sizeof(fitted), cur, 22, false);
-    drawCn(80, 100, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(105), lgfx::textdatum_t::top_center);
-    drawBar(6, 114, 148, 4, pct, playing ? amber : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 119, playing, t1, t2);
+    drawCn(80, 88, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(94), lgfx::textdatum_t::top_center);
+    drawBar(6, 110, 148, 4, pct, playing ? amber : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
@@ -6890,32 +6956,32 @@ static void drawMusicPage(uint32_t now) {
     char fitted[84], line[112];
     snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
     fitUtf8(fitted, sizeof(fitted), line, 22, true);
-    drawCn(80, 19, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(25), lgfx::textdatum_t::top_center);
+    drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
     fitUtf8(fitted, sizeof(fitted), musicTelemetry.artist, 22, true);
-    drawCn(80, 31, fitted, C_DIM, backdropColorAt(37), lgfx::textdatum_t::top_center);
-    const int cx = 80, cy = 70;
-    const int halo = 21 + (int)(beat * 5.0f);
+    drawCn(80, 16, fitted, C_DIM, backdropColorAt(22), lgfx::textdatum_t::top_center);
+    const int cx = 80, cy = 64;
+    const int halo = 20 + (int)(beat * 4.0f);
     ui->fillCircle(cx, cy, halo, blend565(backdropColorAt(cy), pink, (uint8_t)(45 + beat * 90.0f)));
     ui->fillCircle(cx, cy, 16, rgb565(10, 14, 32));
     const float ant = 6.2831853f / 32.0f;
     for (int k = 0; k < 32; k++) {
       const int band = (k < 16) ? k : (31 - k);
-      const int h = musicSpecHeight(band, 10);
-      const int ph = musicPeakHeight(band, 10);
+      const int h = musicSpecHeight(band, 12);
+      const int ph = musicPeakHeight(band, 12);
       const float a = (float)k * ant - 1.5707963f + sinf((float)now * 0.0005f) * 0.08f;
       const float ca = cosf(a), sa = sinf(a);
       const uint16_t col = blend565(C_CYAN, pink, (uint8_t)(band * 255 / 15));
       const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
-      ui->drawLine(cx + (int)(ca * 17.0f), cy + (int)(sa * 17.0f),
-                   cx + (int)(ca * (float)(17 + h)), cy + (int)(sa * (float)(17 + h)), bright);
-      if (h > 1) ui->drawLine(cx + (int)(ca * 17.0f) + 1, cy + (int)(sa * 17.0f),
-                              cx + (int)(ca * (float)(17 + h)) + 1, cy + (int)(sa * (float)(17 + h)),
+      ui->drawLine(cx + (int)(ca * 18.0f), cy + (int)(sa * 18.0f),
+                   cx + (int)(ca * (float)(18 + h)), cy + (int)(sa * (float)(18 + h)), bright);
+      if (h > 1) ui->drawLine(cx + (int)(ca * 18.0f) + 1, cy + (int)(sa * 18.0f),
+                              cx + (int)(ca * (float)(18 + h)) + 1, cy + (int)(sa * (float)(18 + h)),
                               blend565(backdropColorAt(cy), bright, 90));
-      if (ph > h + 1) ui->drawPixel(cx + (int)(ca * (float)(18 + ph)), cy + (int)(sa * (float)(18 + ph)), C_TEXT);
+      if (ph > h + 1) ui->drawPixel(cx + (int)(ca * (float)(19 + ph)), cy + (int)(sa * (float)(19 + ph)), C_TEXT);
     }
     for (int i = 0; i < 10; i++) {
       const float a = (float)now * 0.001f * (0.45f + (float)(i % 3) * 0.12f) + (float)i * 0.6283185f;
-      const float rr = 25.0f + sinf((float)now * 0.002f + (float)i) * 2.0f;
+      const float rr = 26.0f + sinf((float)now * 0.002f + (float)i) * 2.0f;
       const int px = cx + (int)(cosf(a) * rr);
       const int py = cy + (int)(sinf(a) * rr * 0.92f);
       const uint16_t pc = (i % 3 == 0) ? C_YELLOW : ((i % 3 == 1) ? C_CYAN : pink);
@@ -6931,31 +6997,31 @@ static void drawMusicPage(uint32_t now) {
     const char* cur = musicTelemetry.lyricCur;
     if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
     fitUtf8(fitted, sizeof(fitted), cur, 22, false);
-    drawCn(80, 100, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(105), lgfx::textdatum_t::top_center);
-    drawBar(6, 114, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 119, playing, t1, t2);
+    drawCn(80, 96, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(102), lgfx::textdatum_t::top_center);
+    drawBar(6, 112, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
   // ===== 样式 0（默认）：流光唱片（旋转黑胶 + 环形真实频谱 + 节拍光晕 + 平滑歌词 + 进度） =====
-  const int vx = 29, vy = 38, vr = 13;
-  // 环形频谱：16 段沿圆周分布（r 16..20）
+  const int vx = 29, vy = 34, vr = 15;
+  // 环形频谱：16 段沿圆周分布（r 18..23）
   const float ant = 6.2831853f / (float)MUSIC_BAND_COUNT;
   for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
     const float ang = -1.5707963f + (float)i * ant;
     const float ca = cosf(ang), sa = sinf(ang);
-    const int h = musicSpecHeight(i, 4);
+    const int h = musicSpecHeight(i, 5);
     const uint16_t col = blend565(C_CYAN, rgb565(255, 190, 84), (uint8_t)(i * 255 / 15));
-    const int x0 = vx + (int)(ca * 16.0f), yy0 = vy + (int)(sa * 16.0f);
+    const int x0 = vx + (int)(ca * 18.0f), yy0 = vy + (int)(sa * 18.0f);
     if (h > 0) {
-      const int x1 = vx + (int)(ca * (float)(16 + h)), yy1 = vy + (int)(sa * (float)(16 + h));
+      const int x1 = vx + (int)(ca * (float)(18 + h)), yy1 = vy + (int)(sa * (float)(18 + h));
       ui->drawLine(x0, yy0, x1, yy1, blend565(col, C_TEXT, (uint8_t)(beat * 80.0f)));
       ui->drawLine(x0 + 1, yy0, x1 + 1, yy1, blend565(col, backdropColorAt(vy), 90));
     } else {
       ui->drawPixel(x0, yy0, rgb565(40, 54, 92));
     }
-    const int ph = musicPeakHeight(i, 4);
-    if (ph > h) ui->drawPixel(vx + (int)(ca * (float)(17 + ph)), vy + (int)(sa * (float)(17 + ph)), C_TEXT);
+    const int ph = musicPeakHeight(i, 5);
+    if (ph > h) ui->drawPixel(vx + (int)(ca * (float)(19 + ph)), vy + (int)(sa * (float)(19 + ph)), C_TEXT);
   }
   // 节拍光晕 + 黑胶唱片
   const int glowR = vr + 3 + (int)(beat * 3.0f);
@@ -6975,29 +7041,29 @@ static void drawMusicPage(uint32_t now) {
 
   // 右侧歌名 / 歌手 / 状态
   fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
-  drawCn(54, 23, tb, C_TEXT, backdropColorAt(29));
+  drawCn(54, 5, tb, C_TEXT, backdropColorAt(11));
   fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
-  drawCn(54, 36, tb, C_DIM, backdropColorAt(42));
-  ui->fillCircle(56, 52, 2, playing ? C_GREEN : C_YELLOW);
+  drawCn(54, 19, tb, C_DIM, backdropColorAt(25));
+  ui->fillCircle(56, 41, 2, playing ? C_GREEN : C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_left);
-  ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(52));
-  ui->drawString(playing ? "NOW PLAYING" : "PAUSED", 62, 52);
+  ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(41));
+  ui->drawString(playing ? "NOW PLAYING" : "PAUSED", 62, 41);
 
-  // 歌词卡片（x 4..156, y 58..99）
-  drawCard(4, 58, 152, 42, rgb565(14, 18, 38), blend565(pink, C_LINE, 130), 6);
-  musicDrawLyrics(now, 6, 60, 148, 38, 61, 12, rgb565(14, 18, 38));
+  // 歌词卡片（x 4..156, y 58..106）
+  drawCard(4, 58, 152, 48, rgb565(14, 18, 38), blend565(pink, C_LINE, 130), 6);
+  musicDrawLyrics(now, 6, 60, 148, 44, 61, 12, rgb565(14, 18, 38));
 
   // 进度条 + 播放头光点 + 时间
-  drawBar(6, 103, 148, 6, pct, playing ? pink : C_DIM, C_PANEL2);
-  ui->drawRoundRect(6, 103, 148, 6, 3, C_LINE);
+  drawBar(6, 110, 148, 5, pct, playing ? pink : C_DIM, C_PANEL2);
+  ui->drawRoundRect(6, 110, 148, 5, 2, C_LINE);
   if (playing && pct > 0) {
     int hx = 6 + (148 * pct) / 100;
     if (hx > 152) hx = 152;
-    ui->fillCircle(hx, 106, 2 + (int)(beat * 1.5f), blend565(pink, C_TEXT, 170));
+    ui->fillCircle(hx, 112, 2 + (int)(beat * 1.5f), blend565(pink, C_TEXT, 170));
   }
-  musicDrawTimes(now, 111, playing, t1, t2);
+  musicDrawTimes(now, 118, playing, t1, t2);
 }
 
 // ================= v5.4 时钟页（4 样式 + 农历 / 节假日 + 秒表 / 倒计时） =================
@@ -7013,6 +7079,36 @@ const char* clockStyleNameCn(int style) {
   }
 }
 const char* clockStyleShortCn(int style) { return clockStyleNameCn(style); }
+
+const char* countdownStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "霓虹光环";
+    case 2: return "翻页大字";
+    case 3: return "心跳警报";
+    default: return "经典沙漏";
+  }
+}
+
+const char* alarmSoundNameCn(int sound) {
+  switch (sound) {
+    case 1: return "警车警报";
+    case 2: return "卡农";
+    case 3: return "致爱丽丝";
+    case 4: return "欢乐颂";
+    case 5: return "小星星";
+    default: return "滴嘟警报";
+  }
+}
+
+const char* clockInfoStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "经典卡片";
+    case 2: return "霓虹胶囊";
+    case 3: return "翻页贴纸";
+    case 4: return "极简文字";
+    default: return "跟随表盘";
+  }
+}
 
 // 2020..2045 农历年编码（lunardate YEAR_INFOS：低 4 位闰月，bit16 闰月大小，bit(16-m) 各月大小，1=30 天 0=29 天）
 static const uint32_t LUNAR_INFOS[26] = {
@@ -7204,33 +7300,72 @@ static void drawAsciiGradient(int x, int y, const char* s, uint16_t c0, uint16_t
   }
 }
 
-// 4 套时钟表盘共用的顶部日期 / 星期条（y 21..34）
+// 7 套时钟表盘共用的顶部日期 / 星期条（v5.8.1：y 3..16，无空顶栏）
 static void drawClockDateStrip(const struct tm& lt, uint16_t accent) {
   static const char* WEEKDAYS[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
   char dl[24];
   snprintf(dl, sizeof(dl), "%04d-%02d-%02d", lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
-  const uint16_t bg = backdropColorAt(27);
-  drawCn(8, 21, dl, C_DIM, bg);
-  drawCn(152, 21, WEEKDAYS[lt.tm_wday], accent, bg, lgfx::textdatum_t::top_right);
+  const uint16_t bg = backdropColorAt(9);
+  drawCn(8, 3, dl, C_DIM, bg);
+  drawCn(152, 3, WEEKDAYS[lt.tm_wday], accent, bg, lgfx::textdatum_t::top_right);
   for (int x = 8; x < 152; x += 8) {
     const int w = (x + 8 <= 152) ? 8 : (152 - x);
-    ui->fillRect(x, 34, w, 1, blend565(accent, bg, (uint8_t)(60 + (x - 8) * 2)));
+    ui->fillRect(x, 16, w, 1, blend565(accent, bg, (uint8_t)(60 + (x - 8) * 2)));
   }
 }
 
-// 4 套时钟表盘共用的底部信息卡（y 92..124）：农历 + 节假日 / 今日无节假日
+// 底部信息卡（v5.8.1：y 80..125 高 45px，4 种样式；默认跟随表盘自动变化）
 static void drawClockInfoCard(const struct tm& lt, uint16_t accent) {
   char lunar[80], holiday[64];
   buildLunarAndHoliday(lt, lunar, sizeof(lunar), holiday, sizeof(holiday));
-  drawCard(5, 92, 150, 32, C_CARD, blend565(accent, C_LINE, 170), 6);
-  ui->fillRoundRect(6, 94, 2, 28, 1, accent);
+  const int variant = (clockInfoStyle == 0) ? (clockStyle % 4) : (clockInfoStyle - 1);
+  const char* ltxt = lunar[0] ? lunar : "农历 --";
+  const char* htxt = holiday[0] ? holiday : "今日无节假日";
   char fitted[80];
-  if (lunar[0]) fitUtf8(fitted, sizeof(fitted), lunar, 22, false);
-  else strlcpy(fitted, "农历 --", sizeof(fitted));
-  drawCn(12, 94, fitted, lunar[0] ? C_CYAN : C_HINT, C_CARD);
-  if (holiday[0]) fitUtf8(fitted, sizeof(fitted), holiday, 22, true);
-  else strlcpy(fitted, "今日无节假日", sizeof(fitted));
-  drawCn(12, 106, fitted, holiday[0] ? C_YELLOW : C_HINT, C_CARD);
+  if (variant == 1) {
+    // 样式 1：霓虹胶囊（两枚大胶囊）
+    const uint16_t lBg = blend565(C_CYAN, C_BG, 115);
+    ui->fillRoundRect(5, 80, 150, 20, 10, lBg);
+    ui->drawRoundRect(5, 80, 150, 20, 10, C_CYAN);
+    fitUtf8(fitted, sizeof(fitted), ltxt, 22, false);
+    drawCn(12, 84, fitted, C_TEXT, lBg);
+    const uint16_t hCol = holiday[0] ? C_YELLOW : C_HINT;
+    const uint16_t hBg = blend565(hCol, C_BG, 115);
+    ui->fillRoundRect(5, 103, 150, 20, 10, hBg);
+    ui->drawRoundRect(5, 103, 150, 20, 10, hCol);
+    fitUtf8(fitted, sizeof(fitted), htxt, 22, true);
+    drawCn(12, 107, fitted, holiday[0] ? C_TEXT : C_DIM, hBg);
+  } else if (variant == 2) {
+    // 样式 2：翻页贴纸（上下两片 + 中缝铰链）
+    ui->fillRoundRect(5, 80, 150, 45, 6, rgb565(22, 30, 58));
+    ui->drawRoundRect(5, 80, 150, 45, 6, blend565(accent, C_LINE, 150));
+    ui->fillRect(6, 80, 148, 22, rgb565(27, 37, 70));
+    ui->fillRect(6, 102, 148, 1, rgb565(8, 12, 24));
+    ui->fillCircle(10, 102, 1, rgb565(170, 160, 150));
+    ui->fillCircle(150, 102, 1, rgb565(170, 160, 150));
+    fitUtf8(fitted, sizeof(fitted), ltxt, 22, false);
+    drawCn(12, 85, fitted, lunar[0] ? C_TEXT : C_HINT, rgb565(27, 37, 70));
+    fitUtf8(fitted, sizeof(fitted), htxt, 22, true);
+    drawCn(12, 108, fitted, holiday[0] ? C_YELLOW : C_HINT, rgb565(22, 30, 58));
+  } else if (variant == 3) {
+    // 样式 3：极简文字（左侧色条 + 细分隔线，无卡片底）
+    const uint16_t bg = backdropColorAt(102);
+    ui->fillRoundRect(5, 84, 3, 37, 1, accent);
+    fitUtf8(fitted, sizeof(fitted), ltxt, 22, false);
+    drawCn(13, 86, fitted, lunar[0] ? C_CYAN : C_HINT, bg);
+    ui->fillRect(13, 102, 139, 1, blend565(accent, bg, 90));
+    fitUtf8(fitted, sizeof(fitted), htxt, 22, true);
+    drawCn(13, 108, fitted, holiday[0] ? C_YELLOW : C_DIM, bg);
+  } else {
+    // 样式 0：经典卡片（圆角卡片 + 左侧主题色竖条）
+    drawCard(5, 80, 150, 45, C_CARD, blend565(accent, C_LINE, 170), 6);
+    ui->fillRoundRect(6, 83, 2, 39, 1, accent);
+    fitUtf8(fitted, sizeof(fitted), ltxt, 22, false);
+    drawCn(12, 86, fitted, lunar[0] ? C_CYAN : C_HINT, C_CARD);
+    ui->fillRect(12, 102, 136, 1, rgb565(30, 42, 74));
+    fitUtf8(fitted, sizeof(fitted), htxt, 22, true);
+    drawCn(12, 108, fitted, holiday[0] ? C_YELLOW : C_HINT, C_CARD);
+  }
 }
 
 static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
@@ -7246,7 +7381,7 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
       const char* labs[3] = {"时", "分", "秒"};
       const uint16_t accents[3] = {C_CYAN, C_PURPLE, C_GREEN};
       for (int i = 0; i < 3; i++) {
-        const int x = 5 + i * 53, y = 37, w = 44, h = 50;
+        const int x = 5 + i * 53, y = 19, w = 44, h = 50;
         // 卡片投影 + 主体
         ui->fillRoundRect(x + 1, y + 2, w, h, 8, rgb565(5, 8, 18));
         ui->fillRoundRect(x, y, w, h, 8, C_CARD);
@@ -7260,14 +7395,14 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
         drawCn(x + w / 2, y + 39, labs[i], accents[i], C_CARD, lgfx::textdatum_t::middle_center);
       }
       const uint16_t dotCol = ((now / 480UL) & 1U) ? C_CYAN : blend565(C_CYAN, C_CARD, 120);
-      ui->fillCircle(54, 54, 1, dotCol);
-      ui->fillCircle(54, 63, 1, dotCol);
-      ui->fillCircle(107, 54, 1, dotCol);
-      ui->fillCircle(107, 63, 1, dotCol);
+      ui->fillCircle(54, 36, 1, dotCol);
+      ui->fillCircle(54, 45, 1, dotCol);
+      ui->fillCircle(107, 36, 1, dotCol);
+      ui->fillCircle(107, 45, 1, dotCol);
       break;
     }
     case 2: {   // 经典腕表：左侧圆形腕表 + 右侧数字时间与秒胶囊
-      const int cx = 39, cy = 62, r = 25;
+      const int cx = 39, cy = 46, r = 25;
       ui->fillCircle(cx, cy, r + 3, C_CARD);
       ui->drawCircle(cx, cy, r + 3, blend565(C_CYAN, C_LINE, 140));
       ui->drawCircle(cx, cy, r + 2, rgb565(30, 40, 74));
@@ -7310,35 +7445,35 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
       ui->setFont(&lgfx::fonts::Font4);
       ui->setTextSize(1.0f);
       ui->setTextDatum(lgfx::textdatum_t::top_left);
-      ui->setTextColor(C_TEXT, backdropColorAt(54));
-      ui->drawString(hm, 72, 41);
-      drawCard(72, 70, 80, 17, C_CARD, blend565(C_CYAN, C_LINE, 150), 5);
-      drawCn(78, 72, "秒", C_HINT, C_CARD);
+      ui->setTextColor(C_TEXT, backdropColorAt(36));
+      ui->drawString(hm, 72, 24);
+      drawCard(72, 54, 80, 17, C_CARD, blend565(C_CYAN, C_LINE, 150), 5);
+      drawCn(78, 56, "秒", C_HINT, C_CARD);
       ui->setFont(&lgfx::fonts::Font2);
       ui->setTextSize(1.0f);
       ui->setTextDatum(lgfx::textdatum_t::middle_right);
       ui->setTextColor(C_YELLOW, C_CARD);
-      ui->drawString(ss, 146, 79);
+      ui->drawString(ss, 146, 63);
       break;
     }
     case 3: {   // 巨幕秒数：左侧时:分 + 发光冒号分隔 + 右侧 2 倍大字秒卡片
       ui->setFont(&lgfx::fonts::Font4);
       ui->setTextSize(1.0f);
       ui->setTextDatum(lgfx::textdatum_t::top_left);
-      ui->setTextColor(C_TEXT, backdropColorAt(54));
-      ui->drawString(hm, 8, 41);
-      drawCn(8, 70, "时:分", C_HINT, backdropColorAt(76));
+      ui->setTextColor(C_TEXT, backdropColorAt(36));
+      ui->drawString(hm, 8, 23);
+      drawCn(8, 52, "时:分", C_HINT, backdropColorAt(58));
       const uint16_t dotCol = ((now / 480UL) & 1U) ? C_CYAN : blend565(C_CYAN, C_BG, 110);
-      ui->fillCircle(80, 54, 2, dotCol);
-      ui->fillCircle(80, 66, 2, dotCol);
+      ui->fillCircle(80, 36, 2, dotCol);
+      ui->fillCircle(80, 48, 2, dotCol);
       const uint16_t scol = blend565(C_CYAN, C_YELLOW, (uint8_t)((lt.tm_sec * 255) / 59));
-      ui->fillRoundRect(88, 35, 64, 54, 9, C_CARD);
-      ui->drawRoundRect(88, 35, 64, 54, 9, blend565(scol, C_LINE, 110));
+      ui->fillRoundRect(88, 17, 64, 54, 9, C_CARD);
+      ui->drawRoundRect(88, 17, 64, 54, 9, blend565(scol, C_LINE, 110));
       ui->setFont(&lgfx::fonts::Font4);
       ui->setTextSize(2.0f);
       ui->setTextDatum(lgfx::textdatum_t::middle_center);
       ui->setTextColor(scol, C_CARD);
-      ui->drawString(ss, 120, 62);
+      ui->drawString(ss, 120, 44);
       ui->setTextSize(1.0f);
       break;
     }
@@ -7348,7 +7483,7 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
       const uint16_t cardTop = rgb565(35, 46, 84);
       const uint32_t secPhase = now % 1000UL;
       for (int i = 0; i < 3; i++) {
-        const int x = 8 + i * 50, y = 38, w = 43, h = 48;
+        const int x = 8 + i * 50, y = 19, w = 43, h = 48;
         ui->fillRoundRect(x + 1, y + 2, w, h, 7, rgb565(5, 8, 18));
         ui->fillRoundRect(x, y, w, h, 7, card);
         ui->drawRoundRect(x, y, w, h, 7, blend565(C_ORANGE, C_LINE, 140));
@@ -7369,17 +7504,17 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
         }
       }
       const uint16_t dotCol = ((now / 480UL) & 1U) ? C_ORANGE : blend565(C_ORANGE, C_BG, 130);
-      ui->fillCircle(54, 55, 2, dotCol);
-      ui->fillCircle(54, 69, 2, dotCol);
-      ui->fillCircle(104, 55, 2, dotCol);
-      ui->fillCircle(104, 69, 2, dotCol);
+      ui->fillCircle(54, 37, 2, dotCol);
+      ui->fillCircle(54, 51, 2, dotCol);
+      ui->fillCircle(104, 37, 2, dotCol);
+      ui->fillCircle(104, 51, 2, dotCol);
       break;
     }
     case 5: {   // 辉光管：三只暖橙色辉光管 + 网格阳极 + 灯丝闪烁
       const char* vals[3] = {hh, mm, ss};
       const uint16_t glass = rgb565(20, 10, 14);
       for (int i = 0; i < 3; i++) {
-        const int x = 9 + i * 50, y = 38, w = 42, h = 48;
+        const int x = 9 + i * 50, y = 19, w = 42, h = 48;
         ui->fillRoundRect(x + 1, y + 2, w, h, 11, rgb565(4, 5, 10));
         ui->fillRoundRect(x, y, w, h, 11, glass);
         ui->drawRoundRect(x, y, w, h, 11, rgb565(150, 74, 38));
@@ -7403,25 +7538,25 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
         ui->fillCircle(x + 6, y + 6, 1, rgb565(120, 80, 60));
       }
       const uint16_t dotCol = ((now / 460UL) & 1U) ? rgb565(255, 174, 80) : rgb565(110, 54, 26);
-      ui->fillCircle(54, 55, 2, dotCol);
-      ui->fillCircle(54, 69, 2, dotCol);
-      ui->fillCircle(104, 55, 2, dotCol);
-      ui->fillCircle(104, 69, 2, dotCol);
+      ui->fillCircle(54, 37, 2, dotCol);
+      ui->fillCircle(54, 51, 2, dotCol);
+      ui->fillCircle(104, 37, 2, dotCol);
+      ui->fillCircle(104, 51, 2, dotCol);
       break;
     }
     case 6: {   // 世界时钟：左侧本地大时间 + 右侧东京 / 伦敦 / 纽约
-      drawCard(4, 37, 78, 53, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
-      drawCn(9, 38, "本地", C_HINT, C_CARD);
+      drawCard(4, 19, 78, 53, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
+      drawCn(9, 20, "本地", C_HINT, C_CARD);
       ui->setFont(&lgfx::fonts::Font4);
       ui->setTextSize(1.0f);
       ui->setTextDatum(lgfx::textdatum_t::middle_center);
       ui->setTextColor(C_TEXT, C_CARD);
-      ui->drawString(hm, 43, 64);
+      ui->drawString(hm, 43, 46);
       const uint16_t dotCol = ((now / 480UL) & 1U) ? C_CYAN : blend565(C_CYAN, C_CARD, 130);
-      ui->fillCircle(43 - 9, 79, 1, dotCol);
-      drawCn(43, 78, ss, C_YELLOW, C_CARD, lgfx::textdatum_t::top_center);
+      ui->fillCircle(43 - 9, 61, 1, dotCol);
+      drawCn(43, 60, ss, C_YELLOW, C_CARD, lgfx::textdatum_t::top_center);
 
-      drawCard(86, 37, 69, 53, C_CARD, blend565(C_PURPLE, C_LINE, 150), 7);
+      drawCard(86, 19, 69, 53, C_CARD, blend565(C_PURPLE, C_LINE, 150), 7);
       static const char* CITIES[3] = {"东京", "伦敦", "纽约"};
       static const int OFFS[3] = {9, 0, -5};
       static const uint16_t CDOT[3] = {rgb565(255, 110, 170), C_CYAN, C_YELLOW};
@@ -7435,7 +7570,7 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
           ch = ctm.tm_hour;
           cm = ctm.tm_min;
         }
-        const int y = 40 + i * 16;
+        const int y = 22 + i * 16;
         const uint8_t bl = ((now / 80UL + (uint32_t)i * 3U) & 1U) ? 220 : 150;
         ui->fillCircle(92, y + 6, 2, blend565(C_CARD, CDOT[i], bl));
         char cb[32];
@@ -7449,7 +7584,7 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
       snprintf(hms, sizeof(hms), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
       const int tw = 14 * 6 + 7 * 2;   // Font4: 数字 14px，冒号 7px
       const int x = (TFT_WIDTH - tw) / 2;
-      const int y = 42;
+      const int y = 24;
       drawAsciiGradient(x + 1, y + 1, hms, blend565(C_CYAN, C_BG, 70), blend565(rgb565(255, 120, 190), C_BG, 70), backdropColorAt(y + 14));
       drawAsciiGradient(x, y, hms, C_CYAN, rgb565(255, 130, 190), backdropColorAt(y + 14));
       for (int i = 0; i < 60; i++) {
@@ -7463,7 +7598,7 @@ static void drawClockStyleArea(const struct tm& lt, uint32_t now) {
           col = rgb565(26, 36, 64);
         }
         const int h = (i % 5 == 0) ? 8 : 5;
-        ui->fillRect(sx, 83 - h, 1, h, col);
+        ui->fillRect(sx, 65 - h, 1, h, col);
       }
       break;
     }
@@ -7476,10 +7611,10 @@ static void drawClockPage(uint32_t now) {
 
   const time_t nowT = time(nullptr);
   if (nowT < 1700000000) {
-    drawCard(16, 30, 128, 64, C_CARD, C_LINE, 8);
+    drawCard(16, 20, 128, 88, C_CARD, C_LINE, 8);
     drawCn(80, 42, "等待校时...", C_YELLOW, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(80, 58, "请连接 WiFi 同步时间", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(80, 74, "NTP · 自动校时", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 64, "请连接 WiFi 同步时间", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 86, "NTP · 自动校时", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
     return;
   }
   struct tm lt;
@@ -7566,21 +7701,208 @@ static void drawClockStopwatchScreen(uint32_t now) {
 
 static void drawClockCountdownScreen(uint32_t now) {
   drawBackdrop();
-  drawCn(8, 3, "倒计时", C_CYAN, backdropColorAt(9));
   const bool finished = (cdRemainMs == 0);
-  const char* st = finished ? "时间到" : (cdRunning ? "运行中" : "已暂停");
-  const uint16_t stc = finished ? C_RED : (cdRunning ? C_GREEN : C_YELLOW);
-  drawCn(152, 3, st, stc, backdropColorAt(9), lgfx::textdatum_t::top_right);
-
-  const int cx = 80, cy = 51, rOut = 32, rIn = 27;
-  const uint32_t totalMs = (uint32_t)cdSetMin * 60000UL;
+  const uint32_t totalMs = (uint32_t)cdSetSec * 1000UL;
   float frac = totalMs ? (float)cdRemainMs / (float)totalMs : 0.0f;
   if (frac < 0.0f) frac = 0.0f;
   if (frac > 1.0f) frac = 1.0f;
-  uint16_t arcCol = (frac > 0.5f) ? C_GREEN : ((frac > 0.2f) ? C_YELLOW : C_RED);
-  if (!cdRunning && !finished) arcCol = blend565(arcCol, C_LINE, 110);
+  const uint32_t remSec = (cdRemainMs + 999UL) / 1000UL;
+  const bool urgent = cdRunning && remSec <= 10;
+  const uint16_t topBg = backdropColorAt(9);
 
-  // 外围进度圆环：背景轨道 + 随时间走完的剩余弧
+  // 顶栏：左=倒计时样式（或报警音效+剩余秒数），右=状态（或“短按停止”）
+  if (cdAlarmActive) {
+    const uint32_t elapsed = (uint32_t)(now - cdAlarmStartedAt);
+    const uint32_t left = (elapsed >= CD_ALARM_MAX_MS) ? 0 : ((CD_ALARM_MAX_MS - elapsed + 999UL) / 1000UL);
+    char lb[48];
+    snprintf(lb, sizeof(lb), "%s %lus", alarmSoundNameCn(alarmSound), (unsigned long)left);
+    const bool blink = ((now / 220UL) & 1U) != 0U;
+    drawCn(8, 3, lb, blink ? C_RED : C_YELLOW, topBg);
+    drawCn(152, 3, "短按停止", C_TEXT, topBg, lgfx::textdatum_t::top_right);
+  } else {
+    char lb[32];
+    fitUtf8(lb, sizeof(lb), countdownStyleNameCn(countdownStyle), 10, true);
+    drawCn(8, 3, lb, C_CYAN, topBg);
+    const char* st = finished ? "时间到" : (cdRunning ? (urgent ? "最后冲刺" : "运行中") : "已暂停");
+    uint16_t stc = finished ? C_RED : (cdRunning ? (urgent ? C_RED : C_GREEN) : C_YELLOW);
+    if (finished) stc = ((now / 220UL) & 1U) ? C_RED : C_YELLOW;
+    drawCn(152, 3, st, stc, topBg, lgfx::textdatum_t::top_right);
+  }
+
+  char ts[16];
+  formatMMSS(remSec, ts, sizeof(ts), false);
+  const uint16_t tcol = finished ? (((now / 220UL) & 1U) ? C_RED : rgb565(120, 50, 60))
+                                 : (cdAlarmActive ? (((now / 180UL) & 1U) ? C_TEXT : C_RED)
+                                  : (cdRunning ? (urgent ? C_RED : C_TEXT) : C_YELLOW));
+
+  if (countdownStyle == 1) {
+    // ===== 样式 1：霓虹光环（多重旋转弧 + 进度环 + 轨道粒子 + 中央大数字） =====
+    const int cx = 80, cy = 67, rOut = 44, rIn = 40;
+    uint16_t arcCol = (frac > 0.5f) ? C_GREEN : ((frac > 0.2f) ? C_YELLOW : C_RED);
+    if (cdAlarmActive || finished) arcCol = ((now / 180UL) & 1U) ? C_RED : C_YELLOW;
+    else if (!cdRunning) arcCol = blend565(arcCol, C_LINE, 110);
+    drawThickArc(cx, cy, rOut, rIn, 0.0f, 2.0f * CLOCK_PI, rgb565(20, 30, 56));
+    if (frac > 0.0005f) {
+      const float end = -CLOCK_PI * 0.5f + frac * 2.0f * CLOCK_PI;
+      drawThickArc(cx, cy, rOut, rIn, -CLOCK_PI * 0.5f, end, arcCol);
+      const float mr = ((float)rOut + (float)rIn) * 0.5f;
+      ui->fillCircle(cx + (int)(cosf(end) * mr), cy + (int)(sinf(end) * mr), 2, blend565(arcCol, C_TEXT, 190));
+    }
+    if (cdAlarmActive && ((now / 160UL) & 1U)) ui->drawCircle(cx, cy, 47, C_RED);
+    // 旋转弧段（内圈双向旋转）
+    const float rot = (float)now * (urgent || cdAlarmActive ? 0.0042f : 0.0022f);
+    const uint16_t rc[3] = {C_CYAN, C_PURPLE, rgb565(255, 130, 190)};
+    for (int k = 0; k < 3; k++) {
+      const float a0 = rot * ((k & 1) ? -1.0f : 1.0f) + (float)k * 2.094395f;
+      drawThickArc(cx, cy, 35, 32, a0, a0 + 0.95f, rc[k]);
+    }
+    // 轨道粒子
+    for (int i = 0; i < 5; i++) {
+      const float a = -rot * 1.4f + (float)i * 1.256637f + 0.4f;
+      const int px = cx + (int)(cosf(a) * 38.0f);
+      const int py = cy + (int)(sinf(a) * 38.0f);
+      ui->fillCircle(px, py, (i == 0) ? 2 : 1, (i & 1) ? C_YELLOW : C_CYAN);
+    }
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::middle_center);
+    ui->setTextColor(tcol, backdropColorAt(cy));
+    ui->drawString(ts, cx, cy - 2);
+    char tot[20];
+    formatMMSS(cdSetSec, tot, sizeof(tot), false);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(C_HINT, backdropColorAt(98));
+    char foot[28];
+    snprintf(foot, sizeof(foot), "TOTAL %s", tot);
+    ui->drawString(foot, cx, 88);
+    return;
+  }
+
+  if (countdownStyle == 2) {
+    // ===== 样式 2：翻页大字（四张翻页卡片 MM:SS；≥1 小时用宽卡片 H:MM:SS） =====
+    const uint32_t secPhase = now % 1000UL;
+    const uint16_t card = rgb565(26, 34, 62);
+    const uint16_t cardTop = rgb565(35, 46, 84);
+    const uint16_t accent = (cdAlarmActive || finished) ? (((now / 220UL) & 1U) ? C_RED : C_YELLOW)
+                                                        : (urgent ? C_RED : C_ORANGE);
+    if (cdSetSec >= 3600 || remSec >= 3600) {
+      const int x = 6, y = 38, w = 148, h = 50;
+      ui->fillRoundRect(x + 1, y + 2, w, h, 7, rgb565(5, 8, 18));
+      ui->fillRoundRect(x, y, w, h, 7, card);
+      ui->drawRoundRect(x, y, w, h, 7, accent);
+      ui->fillRect(x + 1, y + 1, w - 2, h / 2 - 1, cardTop);
+      ui->fillRect(x + 1, y + h / 2 - 1, w - 2, 2, rgb565(8, 12, 24));
+      ui->fillCircle(x + 4, y + h / 2, 1, rgb565(160, 150, 140));
+      ui->fillCircle(x + w - 4, y + h / 2, 1, rgb565(160, 150, 140));
+      char hs[12];
+      snprintf(hs, sizeof(hs), "%lu:%02lu:%02lu", (unsigned long)(remSec / 3600UL),
+               (unsigned long)((remSec % 3600UL) / 60UL), (unsigned long)(remSec % 60UL));
+      ui->setFont(&lgfx::fonts::Font4);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(tcol, card);
+      ui->drawString(hs, 80, y + h / 2 + 1);
+      if (secPhase < 180UL) {
+        const int fy = y + (int)((float)secPhase / 180.0f * (float)h);
+        ui->fillRect(x + 2, fy, w - 4, 1, blend565(accent, C_TEXT, 170));
+      }
+    } else {
+      const uint32_t mm = remSec / 60UL, ss = remSec % 60UL;
+      char digits[4] = {(char)('0' + (mm / 10) % 10), (char)('0' + mm % 10),
+                        (char)('0' + (ss / 10) % 10), (char)('0' + ss % 10)};
+      const int xs[4] = {8, 40, 88, 120};
+      for (int k = 0; k < 4; k++) {
+        const int x = xs[k], y = 34, w = 28, h = 52;
+        ui->fillRoundRect(x + 1, y + 2, w, h, 6, rgb565(5, 8, 18));
+        ui->fillRoundRect(x, y, w, h, 6, card);
+        ui->drawRoundRect(x, y, w, h, 6, accent);
+        ui->fillRect(x + 1, y + 1, w - 2, h / 2 - 1, cardTop);
+        ui->fillRect(x + 1, y + h / 2 - 1, w - 2, 2, rgb565(8, 12, 24));
+        ui->fillCircle(x + 3, y + h / 2, 1, rgb565(160, 150, 140));
+        ui->fillCircle(x + w - 3, y + h / 2, 1, rgb565(160, 150, 140));
+        const uint16_t bgc = (k >= 2 && secPhase < 150UL) ? blend565(card, accent, 55) : card;
+        char dc[2] = {digits[k], 0};
+        ui->setFont(&lgfx::fonts::Font4);
+        ui->setTextSize(1.0f);
+        ui->setTextDatum(lgfx::textdatum_t::middle_center);
+        ui->setTextColor(k >= 2 ? (urgent ? C_YELLOW : C_TEXT) : C_TEXT, bgc);
+        ui->drawString(dc, x + w / 2, y + h / 2 + 1);
+        if (k >= 2 && secPhase < 160UL) {
+          const int fy = y + (int)((float)secPhase / 160.0f * (float)h);
+          ui->fillRect(x + 2, fy, w - 4, 1, blend565(accent, C_TEXT, 170));
+          if (fy + 1 < y + h - 1) ui->fillRect(x + 2, fy + 1, w - 4, 2, rgb565(10, 14, 28));
+        }
+      }
+      const uint16_t dotCol = ((now / 480UL) & 1U) ? accent : blend565(accent, C_BG, 140);
+      ui->fillCircle(78, 51, 2, dotCol);
+      ui->fillCircle(78, 69, 2, dotCol);
+    }
+    char tot[20];
+    formatMMSS(cdSetSec, tot, sizeof(tot), false);
+    char foot[32];
+    snprintf(foot, sizeof(foot), "总时长 %s", tot);
+    drawCn(80, 94, foot, C_HINT, backdropColorAt(100), lgfx::textdatum_t::top_center);
+    return;
+  }
+
+  if (countdownStyle == 3) {
+    // ===== 样式 3：心跳警报（心电网格 + 滚动 ECG 波形 + 呼吸心形 + 大数字） =====
+    const uint16_t bg = rgb565(3, 10, 14);
+    for (int y = 18; y < TFT_HEIGHT; y += 12) ui->fillRect(0, y, TFT_WIDTH, 1, rgb565(8, 26, 28));
+    for (int x = 0; x < TFT_WIDTH; x += 16) ui->fillRect(x, 18, 1, TFT_HEIGHT - 18, rgb565(8, 26, 28));
+    const float speed = (urgent || cdAlarmActive) ? 92.0f : 58.0f;
+    const float scroll = (float)now * 0.001f * speed;
+    const int baseY = 47;
+    uint16_t wcol = (cdAlarmActive || finished) ? (((now / 160UL) & 1U) ? C_RED : C_YELLOW)
+                                                : (urgent ? C_RED : C_GREEN);
+    if (!cdRunning && !finished && !cdAlarmActive) wcol = blend565(wcol, C_BG, 100);
+    for (int x = 0; x < TFT_WIDTH; x++) {
+      const float p = fmodf(((float)x + scroll) / 44.0f, 1.0f);
+      const int v = (int)(ecgWaveAt(p) * 0.72f);
+      const int y = baseY - v;
+      if (y < 18 || y > 62) continue;
+      ui->drawPixel(x, y, wcol);
+      ui->drawPixel(x, y + 1, blend565(bg, wcol, 150));
+      ui->drawPixel(x, y - 1, blend565(bg, wcol, 80));
+    }
+    // 心跳心形（随节拍脉动）
+    const float beat = fmodf((float)now * 0.001f * (urgent || cdAlarmActive ? 1.9f : 1.15f), 1.0f);
+    const bool pulse = beat < 0.16f;
+    const uint16_t hc = pulse ? rgb565(255, 110, 130) : rgb565(130, 44, 58);
+    const int hx = 17, hy = 76;
+    ui->fillCircle(hx - 3, hy, 3, hc);
+    ui->fillCircle(hx + 3, hy, 3, hc);
+    for (int dy = 0; dy < 5; dy++) {
+      const int half = 4 - dy;
+      ui->fillRect(hx - half, hy + 2 + dy, half * 2 + 1, 1, hc);
+    }
+    // 剩余大数字
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(tcol, backdropColorAt(80));
+    ui->drawString(ts, 92, 70);
+    // 底部进度条 + 总时长
+    char tot[20], foot[32];
+    formatMMSS(cdSetSec, tot, sizeof(tot), false);
+    snprintf(foot, sizeof(foot), "总时长 %s", tot);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(C_HINT, backdropColorAt(120));
+    ui->drawString(foot, 80, 104);
+    drawBar(20, 114, 120, 4, (int)(frac * 100.0f), cdAlarmActive ? C_RED : (urgent ? C_RED : C_CYAN), C_PANEL2);
+    return;
+  }
+
+  // ===== 样式 0（默认）：经典沙漏（环形进度 + 漏斗沙粒下落 + 底部大数字） =====
+  const int cx = 80, cy = 51, rOut = 32, rIn = 27;
+  uint16_t arcCol = (frac > 0.5f) ? C_GREEN : ((frac > 0.2f) ? C_YELLOW : C_RED);
+  if (cdAlarmActive || finished) arcCol = ((now / 180UL) & 1U) ? C_RED : C_YELLOW;
+  else if (!cdRunning) arcCol = blend565(arcCol, C_LINE, 110);
+
   drawThickArc(cx, cy, rOut, rIn, 0.0f, 2.0f * CLOCK_PI, rgb565(20, 30, 56));
   if (frac > 0.0005f) {
     const float end = -CLOCK_PI * 0.5f + frac * 2.0f * CLOCK_PI;
@@ -7589,6 +7911,7 @@ static void drawClockCountdownScreen(uint32_t now) {
     ui->fillCircle(cx + (int)(cosf(end) * mr), cy + (int)(sinf(end) * mr), 2, blend565(arcCol, C_TEXT, 190));
   }
   if (finished && ((now / 200UL) & 1U)) ui->drawCircle(cx, cy, 37, C_RED);
+  if (cdAlarmActive && ((now / 150UL) & 1U)) ui->drawCircle(cx, cy, 37, C_YELLOW);
 
   // 漏斗内部深色底
   ui->fillTriangle(65, 40, 95, 40, 80, 61, rgb565(10, 18, 34));
@@ -7629,11 +7952,7 @@ static void drawClockCountdownScreen(uint32_t now) {
       ui->drawPixel(px, py, sandCol);
     }
   }
-  // 底部大数字：剩余 MM:SS（≥1 小时 H:MM:SS）
-  char ts[16];
-  formatMMSS((cdRemainMs + 999UL) / 1000UL, ts, sizeof(ts), false);
-  const uint16_t tcol = finished ? (((now / 220UL) & 1U) ? C_RED : rgb565(120, 50, 60))
-                                 : (cdRunning ? C_TEXT : C_YELLOW);
+  // 底部大数字
   ui->setFont(&lgfx::fonts::Font4);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_center);
@@ -7715,7 +8034,12 @@ enum MenuItem : uint8_t {
   MI_STOPWATCH,   // v5.4：秒表 开始/暂停
   MI_STOPRST,     // v5.4：秒表归零
   MI_COUNTDOWN,   // v5.5：进入倒计时独立全屏界面（运行中）
-  MI_CDSET,       // v5.4：倒计时时长（分钟，编辑模式）
+  MI_CDSET,       // v5.4/v5.8.1：倒计时时长（分:秒，编辑模式）
+  MI_CDRST,       // v5.8.1：清空 / 重置倒计时
+  MI_CDSTYLE,     // v5.8.1：倒计时动画样式（4 种）
+  MI_ALARMSTYLE,  // v5.8.1：结束报警音效（6 种）
+  MI_ALARM,       // v5.8.1：倒计时结束报警开关（独立于计时蜂鸣）
+  MI_CLOCKINFO,   // v5.8.1：农历 / 节假日日历样式（5 种）
   MI_MUSICSTYLE,  // v5.5：音乐播放器样式（短按循环切换）
   MI_CLEARANIM,   // 清除自定义动画
   MI_FACTORY,     // 恢复出厂设置（确认框）
@@ -7749,6 +8073,11 @@ static const char* menuLabel(int i) {
     case MI_STOPRST:    return "秒表归零";
     case MI_COUNTDOWN:  return "倒计时";
     case MI_CDSET:      return "倒计时时长";
+    case MI_CDRST:      return "清空倒计时";
+    case MI_CDSTYLE:    return "倒计时动画";
+    case MI_ALARMSTYLE: return "报警音效";
+    case MI_ALARM:      return "结束报警";
+    case MI_CLOCKINFO:  return "日历样式";
     case MI_MUSICSTYLE: return "播放器样式";
     case MI_CLEARANIM: return "清除自定义动画";
     case MI_FACTORY:   return "恢复出厂设置";
@@ -7801,13 +8130,24 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
     }
     case MI_STOPRST:    strlcpy(out, "执行", n); col = C_DIM; break;
     case MI_COUNTDOWN: {
-      char cs[16];
-      formatMMSS((cdRemainMs + 999UL) / 1000UL, cs, sizeof(cs), false);
+      char cs[20];
+      if (cdAlarmActive) {
+        const uint32_t el = (uint32_t)(millis() - cdAlarmStartedAt);
+        const uint32_t left = (el >= CD_ALARM_MAX_MS) ? 0UL : ((CD_ALARM_MAX_MS - el + 999UL) / 1000UL);
+        snprintf(cs, sizeof(cs), "报警 %lus", (unsigned long)left);
+      } else {
+        formatMMSS((cdRemainMs + 999UL) / 1000UL, cs, sizeof(cs), false);
+      }
       strlcpy(out, cs, n);
-      col = cdRunning ? C_GREEN : (cdFinishedAt ? C_YELLOW : C_DIM);
+      col = cdAlarmActive ? C_RED : (cdRunning ? C_GREEN : (cdFinishedAt ? C_YELLOW : C_DIM));
       break;
     }
-    case MI_CDSET:      snprintf(out, n, "%u分", (unsigned)cdSetMin); col = C_CYAN; break;
+    case MI_CDSET:      formatMMSS(cdSetSec, out, n, false); col = C_CYAN; break;
+    case MI_CDRST:      strlcpy(out, "执行", n); col = C_DIM; break;
+    case MI_CDSTYLE:    strlcpy(out, countdownStyleNameCn(countdownStyle), n); col = C_CYAN; break;
+    case MI_ALARMSTYLE: strlcpy(out, alarmSoundNameCn(alarmSound), n); col = C_YELLOW; break;
+    case MI_ALARM:      strlcpy(out, cdAlarmEnabled ? "开" : "关", n); col = cdAlarmEnabled ? C_GREEN : C_DIM; break;
+    case MI_CLOCKINFO:  strlcpy(out, clockInfoStyleNameCn(clockInfoStyle), n); col = C_CYAN; break;
     case MI_MUSICSTYLE: strlcpy(out, musicStyleNameCn(musicStyle), n); col = rgb565(255, 130, 190); break;
     case MI_CLEARANIM: strlcpy(out, animHasFrame ? "执行" : "--", n); col = animHasFrame ? C_DIM : C_HINT; break;
     case MI_FACTORY:   strlcpy(out, "执行", n); col = C_ORANGE; break;
@@ -7963,32 +8303,66 @@ static void drawMenuPageSelect() {
   drawHintCenter("短按切换 · 长按返回", C_DIM, C_HEADER);
 }
 
-// 子页面：编辑（背光亮度 0..100 实时预览 / 倒计时时长 1..180 分钟）
+// 子页面：编辑（背光亮度 0..100 实时预览 / 倒计时时长 分:秒 双字段）
 static void drawMenuEdit() {
   drawBackdrop();
   const bool cdEdit = (editTarget == 1);
-  drawMenuHeader(cdEdit ? "倒计时时长" : "背光亮度", "", C_PURPLE);
+  if (cdEdit) {
+    drawMenuHeader("倒计时时长", "", C_PURPLE);
+    drawCard(12, 26, 136, 54, C_CARD, C_LINE, 6);
+    char mb[8], sb[8];
+    if (editMinPart >= 100) snprintf(mb, sizeof(mb), "%u", (unsigned)editMinPart);
+    else snprintf(mb, sizeof(mb), "%02u", (unsigned)editMinPart);
+    snprintf(sb, sizeof(sb), "%02u", (unsigned)editSecPart);
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    const int wm = ui->textWidth(mb);
+    const int wc = ui->textWidth(":");
+    const int ws = ui->textWidth(sb);
+    const int totalW = wm + wc + ws;
+    const int x0 = (TFT_WIDTH - totalW) / 2;
+    const int y0 = 38;
+    // 高亮当前正在编辑的字段
+    if (editField == 0) {
+      ui->fillRoundRect(x0 - 4, 34, wm + 8, 34, 5, C_CARD_HI);
+      ui->drawRoundRect(x0 - 4, 34, wm + 8, 34, 5, C_CYAN);
+    } else {
+      ui->fillRoundRect(x0 + wm + wc - 4, 34, ws + 8, 34, 5, C_CARD_HI);
+      ui->drawRoundRect(x0 + wm + wc - 4, 34, ws + 8, 34, 5, C_YELLOW);
+    }
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    const uint16_t mBg = (editField == 0) ? C_CARD_HI : C_CARD;
+    const uint16_t sBg = (editField == 1) ? C_CARD_HI : C_CARD;
+    ui->setTextColor((editField == 0) ? C_CYAN : C_DIM, mBg);
+    ui->drawString(mb, x0, y0);
+    ui->setTextColor(C_DIM, C_CARD);
+    ui->drawString(":", x0 + wm, y0);
+    ui->setTextColor((editField == 1) ? C_YELLOW : C_DIM, sBg);
+    ui->drawString(sb, x0 + wm + wc, y0);
+    // 字段标签
+    drawCn(x0 + wm / 2, 63, "分", (editField == 0) ? C_CYAN : C_HINT, C_CARD, lgfx::textdatum_t::top_center);
+    drawCn(x0 + wm + wc + ws / 2, 63, "秒", (editField == 1) ? C_YELLOW : C_HINT, C_CARD, lgfx::textdatum_t::top_center);
+    const uint16_t editBg = backdropColorAt(100);
+    drawCn(80, 86, (editField == 0) ? "旋转调分 · 短按切到秒" : "旋转调秒 · 短按保存", C_DIM, editBg, lgfx::textdatum_t::top_center);
+    drawCn(80, 101, "范围 00:01 ~ 180:00", C_HINT, editBg, lgfx::textdatum_t::top_center);
+    drawHintCenter("长按取消", C_DIM, C_HEADER);
+    return;
+  }
+  drawMenuHeader("背光亮度", "", C_PURPLE);
   drawCard(24, 26, 112, 44, C_CARD, C_LINE, 6);
   char vb[16];
-  if (cdEdit) snprintf(vb, sizeof(vb), "%d分", editValue);
-  else snprintf(vb, sizeof(vb), "%d%%", editValue);
+  snprintf(vb, sizeof(vb), "%d%%", editValue);
   ui->setFont(&lgfx::fonts::Font4);
+  ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(C_TEXT, C_CARD);
   ui->drawString(vb, TFT_WIDTH / 2, 48);
 
   const uint16_t editBg = backdropColorAt(100);
-  if (cdEdit) {
-    drawBar(18, 78, 124, 9, (editValue * 100) / 180, C_CYAN);
-    drawCn(18, 91, "1", C_HINT, editBg);
-    drawCn(142, 91, "180", C_HINT, editBg, lgfx::textdatum_t::top_right);
-    drawCn(TFT_WIDTH / 2, 101, "旋转调节倒计时分钟", C_DIM, editBg, lgfx::textdatum_t::middle_center);
-  } else {
-    drawBar(18, 78, 124, 9, editValue, editValue < 30 ? C_ORANGE : C_CYAN);
-    drawCn(20, 91, "0", C_HINT, editBg);
-    drawCn(140, 91, "100", C_HINT, editBg, lgfx::textdatum_t::top_right);
-    drawCn(TFT_WIDTH / 2, 101, "旋转调节亮度", C_DIM, editBg, lgfx::textdatum_t::middle_center);
-  }
+  drawBar(18, 78, 124, 9, editValue, editValue < 30 ? C_ORANGE : C_CYAN);
+  drawCn(20, 91, "0", C_HINT, editBg);
+  drawCn(140, 91, "100", C_HINT, editBg, lgfx::textdatum_t::top_right);
+  drawCn(TFT_WIDTH / 2, 101, "旋转调节亮度", C_DIM, editBg, lgfx::textdatum_t::middle_center);
   drawHintCenter("短按保存 · 长按取消", C_DIM, C_HEADER);
 }
 
@@ -8118,8 +8492,9 @@ void quickOpen(int page) {
       add(MI_MUSICSTYLE); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_CLOCK:
-      add(MI_CLOCKSTYLE); add(MI_COUNTDOWN); add(MI_STOPWATCH); add(MI_CDSET);
-      add(MI_STOPRST); add(MI_CLOCKBEEP); add(MI_MORE); add(MI_EXIT);
+      add(MI_CLOCKSTYLE); add(MI_COUNTDOWN); add(MI_CDSET); add(MI_CDRST);
+      add(MI_CDSTYLE); add(MI_ALARMSTYLE); add(MI_ALARM); add(MI_STOPWATCH);
+      add(MI_STOPRST); add(MI_CLOCKBEEP); add(MI_CLOCKINFO); add(MI_MORE); add(MI_EXIT);
       break;
     default:
       add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
@@ -8186,9 +8561,14 @@ void menuRotate(int dir) {
     }
     case UI_EDIT:
       if (editTarget == 1) {
-        editValue = clampInt(editValue + dir, 1, 180);
+        // v5.8.1：分 / 秒双字段编辑，旋转只调当前字段（分 0..180，秒 0..59，总时长 00:01..180:00）
+        if (editField == 0) editMinPart = (uint16_t)clampInt((int)editMinPart + dir, 0, 180);
+        else editSecPart = (uint16_t)clampInt((int)editSecPart + dir, 0, 59);
+        int total = (int)editMinPart * 60 + (int)editSecPart;
+        if (total < 1) { editSecPart = 1; total = 1; }
+        if (total > 10800) { editMinPart = 180; editSecPart = 0; total = 10800; }
         if (!cdRunning) {
-          cdRemainMs = (uint32_t)editValue * 60000UL;
+          cdRemainMs = (uint32_t)total * 1000UL;
           cdLastBeepSec = 0xFFFFFFFFUL;
           cdFinishedAt = 0;
         }
@@ -8302,7 +8682,10 @@ static void menuActivate() {
     case MI_CLOCKBEEP:
       clockBeep = !clockBeep;
       prefs.putBool("clockBeep", clockBeep);
-      if (!clockBeep) noTone(BUZZER_PIN);
+      if (!clockBeep) {
+        cdTickPulsesLeft = 0;
+        if (!cdAlarmActive) noTone(BUZZER_PIN);
+      }
       menuSetToast(clockBeep ? "计时蜂鸣已开启" : "计时蜂鸣已关闭");
       break;
     case MI_STOPWATCH:
@@ -8318,9 +8701,52 @@ static void menuActivate() {
     case MI_CDSET:
       editTarget = 1;
       editReturnItem = menuIndex;
-      editOldValue = (int)cdSetMin;
-      editValue = (int)cdSetMin;
+      editOldValue = (int)cdSetSec;
+      editOldRemainMs = cdRemainMs;
+      editMinPart = (uint16_t)(cdSetSec / 60);
+      editSecPart = (uint16_t)(cdSetSec % 60);
+      editField = 0;
       uiMode = UI_EDIT;
+      break;
+    case MI_CDRST:
+      clockResetCountdown();
+      menuSetToast("倒计时已清空");
+      break;
+    case MI_CDSTYLE:
+      countdownStyle = (uint8_t)((countdownStyle + 1) % COUNTDOWN_STYLE_COUNT);
+      prefs.putUChar("cdStyle", countdownStyle);
+      if (clockToolView == 2 || disp.page == DPAGE_CLOCK) { disp.dirty = true; disp.lastDraw = 0; }
+      {
+        char tb[48];
+        snprintf(tb, sizeof(tb), "倒计时动画: %s", countdownStyleNameCn(countdownStyle));
+        menuSetToast(tb);
+      }
+      break;
+    case MI_ALARMSTYLE:
+      alarmSound = (uint8_t)((alarmSound + 1) % ALARM_SOUND_COUNT);
+      prefs.putUChar("cdAlarm", alarmSound);
+      if (cdAlarmActive) { cdAlarmNoteIdx = 0; cdAlarmNextAt = millis(); }
+      {
+        char tb[48];
+        snprintf(tb, sizeof(tb), "报警音效: %s", alarmSoundNameCn(alarmSound));
+        menuSetToast(tb);
+      }
+      break;
+    case MI_ALARM:
+      cdAlarmEnabled = !cdAlarmEnabled;
+      prefs.putBool("cdAlarmOn", cdAlarmEnabled);
+      if (!cdAlarmEnabled && cdAlarmActive) clockAlarmStop();
+      menuSetToast(cdAlarmEnabled ? "结束报警已开启" : "结束报警已关闭");
+      break;
+    case MI_CLOCKINFO:
+      clockInfoStyle = (uint8_t)((clockInfoStyle + 1) % CLOCK_INFO_STYLE_COUNT);
+      prefs.putUChar("clockInfo", clockInfoStyle);
+      if (disp.page == DPAGE_CLOCK) { disp.dirty = true; disp.lastDraw = 0; }
+      {
+        char tb[48];
+        snprintf(tb, sizeof(tb), "日历样式: %s", clockInfoStyleNameCn(clockInfoStyle));
+        menuSetToast(tb);
+      }
       break;
     case MI_MUSICSTYLE: {
       musicStyle = (uint8_t)((musicStyle + 1) % MUSIC_STYLE_COUNT);
@@ -8390,9 +8816,21 @@ void menuShortPress() {
     }
     case UI_EDIT:
       if (editTarget == 1) {
-        clockSetCountdownMinutes(editValue);
-        prefs.putUInt("cdMin", (uint32_t)cdSetMin);
-        menuSetToast("倒计时时长已保存");
+        if (editField == 0) {
+          editField = 1;   // 先切到“秒”字段，再短按保存
+          menuRedrawNow();
+          return;
+        }
+        int total = (int)editMinPart * 60 + (int)editSecPart;
+        if (total < 1) total = 1;
+        if (total > 10800) total = 10800;
+        clockSetCountdownSeconds((uint16_t)total);
+        prefs.putUInt("cdSec", (uint32_t)cdSetSec);
+        prefs.putUInt("cdMin", (uint32_t)((cdSetSec + 59) / 60));   // 旧版兼容备份
+        char cs[20], tb[40];
+        formatMMSS(cdSetSec, cs, sizeof(cs), false);
+        snprintf(tb, sizeof(tb), "时长 %s 已保存", cs);
+        menuSetToast(tb);
       } else {
         disp.brightness = (uint8_t)clampInt(editValue, 0, 100);
         displayApplyBrightness();
@@ -8456,9 +8894,8 @@ void menuLongPress() {
     case UI_EDIT:
       // 取消编辑：恢复进入编辑前的值
       if (editTarget == 1) {
-        editValue = editOldValue;
         if (!cdRunning) {
-          cdRemainMs = (uint32_t)editOldValue * 60000UL;
+          cdRemainMs = editOldRemainMs;
           cdLastBeepSec = 0xFFFFFFFFUL;
           cdFinishedAt = 0;
         }
@@ -8621,14 +9058,25 @@ void displayLoadSettings() {
   if (animPreset >= ANIM_BUILTIN_COUNT) animPreset = 0;
   gameSel = prefs.getUChar("gameSel", (uint8_t)GAME_SEL_DIRT);
   if (gameSel >= GAME_SEL_COUNT) gameSel = GAME_SEL_DIRT;
-  // v5.4：时钟样式 / 计时蜂鸣 / 倒计时设定
+  // v5.4/v5.8.1：时钟样式 / 计时蜂鸣 / 倒计时分秒设定 / 倒计时动画 / 报警音效 / 日历样式
   clockStyle = prefs.getUChar("clockStyle", 0);
   if (clockStyle >= CLOCK_STYLE_COUNT) clockStyle = 0;
   clockBeep = prefs.getBool("clockBeep", true);
-  int cdmin = prefs.getInt("cdMin", 5);
-  if (cdmin < 1 || cdmin > 180) cdmin = 5;
-  cdSetMin = (uint16_t)cdmin;
-  cdRemainMs = (uint32_t)cdSetMin * 60000UL;
+  uint32_t cdsec = prefs.getUInt("cdSec", 0);
+  if (cdsec < 1 || cdsec > 10800) {
+    int cdmin = prefs.getInt("cdMin", 5);
+    if (cdmin < 1 || cdmin > 180) cdmin = 5;
+    cdsec = (uint32_t)cdmin * 60UL;
+  }
+  cdSetSec = (uint16_t)cdsec;
+  cdRemainMs = (uint32_t)cdSetSec * 1000UL;
+  countdownStyle = prefs.getUChar("cdStyle", 0);
+  if (countdownStyle >= COUNTDOWN_STYLE_COUNT) countdownStyle = 0;
+  alarmSound = prefs.getUChar("cdAlarm", 0);
+  if (alarmSound >= ALARM_SOUND_COUNT) alarmSound = 0;
+  cdAlarmEnabled = prefs.getBool("cdAlarmOn", true);
+  clockInfoStyle = prefs.getUChar("clockInfo", 0);
+  if (clockInfoStyle >= CLOCK_INFO_STYLE_COUNT) clockInfoStyle = 0;
   // v5.5：音乐播放器样式
   musicStyle = prefs.getUChar("musicStyle", 0);
   if (musicStyle >= MUSIC_STYLE_COUNT) musicStyle = 0;
@@ -9155,34 +9603,183 @@ void clockResetStopwatch() {
   swLastBeepSec = 0xFFFFFFFFUL;
   noTone(BUZZER_PIN);
 }
+// 0 滴嘟警报：高-低双音循环（“滴嘟~滴嘟~”）
+static const CdAlarmNote CD_ALARM_SIREN[] = {
+  {2350, 150, 20}, {1450, 180, 130}
+};
+// 1 警车警报：快速高-低交替 + 短暂停顿
+static const CdAlarmNote CD_ALARM_POLICE[] = {
+  {2600, 130, 0}, {1850, 130, 0}, {2600, 130, 0}, {1850, 130, 0}, {0, 70, 40}
+};
+// 2 卡农（Canon in D 主题，移高两个八度适配无源蜂鸣器）
+static const CdAlarmNote CD_ALARM_CANON[] = {
+  {1480, 170, 15}, {1319, 170, 15}, {1175, 170, 15}, {1109, 170, 15},
+  {988, 170, 15}, {880, 170, 15}, {988, 170, 15}, {1109, 170, 15},
+  {1175, 170, 15}, {1109, 170, 15}, {988, 170, 15}, {880, 170, 15},
+  {784, 170, 15}, {740, 170, 15}, {784, 170, 15}, {880, 170, 15},
+  {988, 170, 15}, {880, 170, 15}, {784, 170, 15}, {740, 170, 15},
+  {659, 170, 15}, {587, 170, 15}, {659, 170, 15}, {740, 170, 15}
+};
+// 3 致爱丽丝（Für Elise 主题）
+static const CdAlarmNote CD_ALARM_ELISE[] = {
+  {1319, 130, 10}, {1245, 130, 10}, {1319, 130, 10}, {1245, 130, 10},
+  {1319, 130, 10}, {988, 130, 10}, {1175, 130, 10}, {1047, 130, 10},
+  {880, 190, 15}, {880, 130, 10}, {1047, 130, 10}, {1175, 130, 10},
+  {1319, 190, 15}, {1245, 130, 10}, {1319, 130, 10}, {1245, 130, 10},
+  {1319, 130, 10}, {988, 130, 10}, {1175, 130, 10}, {1047, 130, 10}, {880, 190, 15}
+};
+// 4 欢乐颂（Ode to Joy）
+static const CdAlarmNote CD_ALARM_ODE[] = {
+  {1319, 190, 20}, {1319, 190, 20}, {1397, 190, 20}, {1568, 190, 20},
+  {1568, 190, 20}, {1397, 190, 20}, {1319, 190, 20}, {1175, 190, 20},
+  {1047, 190, 20}, {1047, 190, 20}, {1175, 190, 20}, {1319, 190, 20},
+  {1319, 250, 20}, {1175, 190, 20}, {1175, 250, 20}
+};
+// 5 小星星（Twinkle Twinkle Little Star）
+static const CdAlarmNote CD_ALARM_TWINKLE[] = {
+  {1047, 190, 20}, {1047, 190, 20}, {1568, 190, 20}, {1568, 190, 20},
+  {1760, 190, 20}, {1760, 190, 20}, {1568, 250, 25},
+  {1397, 190, 20}, {1397, 190, 20}, {1319, 190, 20}, {1319, 190, 20},
+  {1175, 190, 20}, {1175, 190, 20}, {1047, 250, 25}
+};
+
+static uint16_t clockAlarmPatternLen(uint8_t s) {
+  switch (s) {
+    case 1: return (uint16_t)(sizeof(CD_ALARM_POLICE) / sizeof(CD_ALARM_POLICE[0]));
+    case 2: return (uint16_t)(sizeof(CD_ALARM_CANON) / sizeof(CD_ALARM_CANON[0]));
+    case 3: return (uint16_t)(sizeof(CD_ALARM_ELISE) / sizeof(CD_ALARM_ELISE[0]));
+    case 4: return (uint16_t)(sizeof(CD_ALARM_ODE) / sizeof(CD_ALARM_ODE[0]));
+    case 5: return (uint16_t)(sizeof(CD_ALARM_TWINKLE) / sizeof(CD_ALARM_TWINKLE[0]));
+    default: return (uint16_t)(sizeof(CD_ALARM_SIREN) / sizeof(CD_ALARM_SIREN[0]));
+  }
+}
+
+static CdAlarmNote clockAlarmNoteAt(uint8_t s, uint16_t idx) {
+  switch (s) {
+    case 1: return CD_ALARM_POLICE[idx % (sizeof(CD_ALARM_POLICE) / sizeof(CD_ALARM_POLICE[0]))];
+    case 2: return CD_ALARM_CANON[idx % (sizeof(CD_ALARM_CANON) / sizeof(CD_ALARM_CANON[0]))];
+    case 3: return CD_ALARM_ELISE[idx % (sizeof(CD_ALARM_ELISE) / sizeof(CD_ALARM_ELISE[0]))];
+    case 4: return CD_ALARM_ODE[idx % (sizeof(CD_ALARM_ODE) / sizeof(CD_ALARM_ODE[0]))];
+    case 5: return CD_ALARM_TWINKLE[idx % (sizeof(CD_ALARM_TWINKLE) / sizeof(CD_ALARM_TWINKLE[0]))];
+    default: return CD_ALARM_SIREN[idx % (sizeof(CD_ALARM_SIREN) / sizeof(CD_ALARM_SIREN[0]))];
+  }
+}
+
+static void clockAlarmPlayNext(uint32_t now) {
+  if (!cdAlarmActive) return;
+  // 使用有符号差值：串口/菜单刚启动报警时，本轮的 now 可能比 millis() 略早几毫秒
+  if ((int32_t)(now - cdAlarmStartedAt) >= (int32_t)CD_ALARM_MAX_MS) {
+    clockAlarmStop();
+    return;
+  }
+  if ((int32_t)(now - cdAlarmNextAt) < 0) return;
+  const uint16_t len = clockAlarmPatternLen(alarmSound);
+  if (!len) return;
+  if (cdAlarmNoteIdx >= len) cdAlarmNoteIdx = 0;
+  CdAlarmNote note = clockAlarmNoteAt(alarmSound, cdAlarmNoteIdx);
+  if (note.freq > 0) {
+    tone(BUZZER_PIN, note.freq, note.dur);
+    cdAlarmNotesPlayed++;
+  }
+  cdAlarmNoteIdx++;
+  if (cdAlarmNoteIdx >= len) cdAlarmNoteIdx = 0;
+  uint32_t step = (uint32_t)note.dur + (uint32_t)note.gap;
+  if (step < 10UL) step = 10UL;
+  cdAlarmNextAt = now + step;
+}
+
+void clockAlarmStart(uint32_t now, bool force) {
+  if (!cdAlarmEnabled && !force) return;
+  cdAlarmActive = true;
+  cdAlarmStartedAt = now;
+  cdAlarmNextAt = now;
+  cdAlarmNoteIdx = 0;
+  cdAlarmNotesPlayed = 0;
+  cdTickPulsesLeft = 0;
+  clockAlarmPlayNext(now);
+  disp.dirty = true;
+  disp.lastDraw = 0;
+}
+
+void clockAlarmStop() {
+  if (!cdAlarmActive) return;
+  cdAlarmActive = false;
+  cdAlarmNoteIdx = 0;
+  noTone(BUZZER_PIN);
+  disp.dirty = true;
+  disp.lastDraw = 0;
+}
+
+// 倒计时滴答：普通秒清脆短滴；最后 10 秒双连滴；最后 3 秒三连急滴（电影式紧迫感）
+static void clockCountdownTickSound(uint32_t now, uint32_t sec) {
+  if (sec <= 3) {
+    cdTickPulsesLeft = 3;
+    cdTickFreq = 3200;
+    cdTickDur = 50;
+    cdTickGap = 65;
+    cdTickNextAt = now;
+  } else if (sec <= 10) {
+    cdTickPulsesLeft = 2;
+    cdTickFreq = 2800;
+    cdTickDur = 45;
+    cdTickGap = 85;
+    cdTickNextAt = now;
+  } else {
+    tone(BUZZER_PIN, sec <= 30 ? 2500 : 2200, 48);
+  }
+}
+
 void clockToggleCountdown() {
+  if (cdAlarmActive) {
+    clockAlarmStop();   // 报警期间短按只关闭报警
+    return;
+  }
   if (!cdRunning) {
-    if (cdRemainMs == 0) cdRemainMs = (uint32_t)cdSetMin * 60000UL;
+    if (cdRemainMs == 0) {
+      cdRemainMs = (uint32_t)cdSetSec * 1000UL;
+      cdFinishedAt = 0;
+    }
     cdRunning = true;
     cdLastBeepSec = 0xFFFFFFFFUL;
     cdFinishedAt = 0;
+    cdTickPulsesLeft = 0;
   } else {
     cdRunning = false;
     cdLastBeepSec = 0xFFFFFFFFUL;
+    cdTickPulsesLeft = 0;
     noTone(BUZZER_PIN);
   }
 }
+
+void clockSetCountdownSeconds(uint16_t seconds) {
+  if (seconds < 1) seconds = 1;
+  if (seconds > 10800) seconds = 10800;
+  cdSetSec = seconds;
+  if (!cdRunning) {
+    cdRemainMs = (uint32_t)cdSetSec * 1000UL;
+    cdLastBeepSec = 0xFFFFFFFFUL;
+    cdFinishedAt = 0;
+    cdTickPulsesLeft = 0;
+  }
+  if (cdAlarmActive) clockAlarmStop();
+}
+
 void clockSetCountdownMinutes(int minutes) {
   if (minutes < 1) minutes = 1;
   if (minutes > 180) minutes = 180;
-  cdSetMin = (uint16_t)minutes;
-  if (!cdRunning) {
-    cdRemainMs = (uint32_t)cdSetMin * 60000UL;
-    cdLastBeepSec = 0xFFFFFFFFUL;
-    cdFinishedAt = 0;
-  }
+  clockSetCountdownSeconds((uint16_t)(minutes * 60));
 }
+
 void clockResetCountdown() {
   cdRunning = false;
-  cdRemainMs = (uint32_t)cdSetMin * 60000UL;
+  cdRemainMs = (uint32_t)cdSetSec * 1000UL;
   cdLastBeepSec = 0xFFFFFFFFUL;
   cdFinishedAt = 0;
+  cdTickPulsesLeft = 0;
+  if (cdAlarmActive) clockAlarmStop();
   noTone(BUZZER_PIN);
+  disp.dirty = true;
+  disp.lastDraw = 0;
 }
 
 void clockToolsTick(uint32_t now) {
@@ -9198,8 +9795,17 @@ void clockToolsTick(uint32_t now) {
       swLastBeepSec = sec;
     } else if (sec != swLastBeepSec) {
       swLastBeepSec = sec;
-      if (clockBeep) tone(BUZZER_PIN, (sec % 60UL == 0) ? 2400 : 1600, (sec % 60UL == 0) ? 45 : 16);
+      if (clockBeep && !cdAlarmActive) {
+        tone(BUZZER_PIN, (sec % 60UL == 0) ? 2400 : 1600, (sec % 60UL == 0) ? 45 : 20);
+      }
     }
+  }
+
+  // 倒计时滴答脉冲序列（双连滴 / 三连急滴）
+  if (cdTickPulsesLeft > 0 && (int32_t)(now - cdTickNextAt) >= 0) {
+    if (clockBeep && !cdAlarmActive) tone(BUZZER_PIN, cdTickFreq, cdTickDur);
+    cdTickPulsesLeft--;
+    cdTickNextAt = now + (uint32_t)cdTickDur + (uint32_t)cdTickGap;
   }
 
   if (cdRunning) {
@@ -9213,18 +9819,23 @@ void clockToolsTick(uint32_t now) {
       if (sec == 0) {
         cdRunning = false;
         cdFinishedAt = now;
-        if (clockBeep) tone(BUZZER_PIN, 3000, 450);
+        cdTickPulsesLeft = 0;
+        clockAlarmStart(now, false);
       } else if (clockBeep) {
-        tone(BUZZER_PIN, sec <= 3 ? 2500 : 1300, sec <= 3 ? 70 : 14);
+        clockCountdownTickSound(now, sec);
       }
     }
     if (cdRemainMs == 0 && cdRunning) {
       cdRunning = false;
       cdFinishedAt = now;
       cdLastBeepSec = 0;
-      if (clockBeep) tone(BUZZER_PIN, 3000, 450);
+      cdTickPulsesLeft = 0;
+      clockAlarmStart(now, false);
     }
   }
+
+  // 结束报警音序器：循环播放所选警报/音乐，最长 60 秒，直到手动关闭
+  if (cdAlarmActive) clockAlarmPlayNext(now);
 }
 
 // ================= v5.0 在线天气（Open-Meteo 免费接口，HTTP 明文，无需 TLS / API Key） =================
@@ -9645,7 +10256,12 @@ void cmdDispQuery() {
   j += ",\"swMs\":"; j += String((unsigned long)swAccumMs);
   j += ",\"cdRunning\":"; j += cdRunning ? "true" : "false";
   j += ",\"cdRemainSec\":"; j += String((unsigned long)((cdRemainMs + 999UL) / 1000UL));
-  j += ",\"cdSetMin\":"; j += String((int)cdSetMin);
+  j += ",\"cdSetSec\":"; j += String((int)cdSetSec);
+  j += ",\"cdSetMin\":"; j += String((int)(cdSetSec / 60));
+  j += ",\"cdStyle\":"; j += String((int)countdownStyle);
+  j += ",\"cdStyleName\":\""; j += countdownStyleNameCn(countdownStyle); j += "\"";
+  j += ",\"cdAlarmName\":\""; j += alarmSoundNameCn(alarmSound); j += "\"";
+  j += ",\"cdAlarmActive\":"; j += cdAlarmActive ? "true" : "false";
   j += ",\"clockTool\":\""; j += (clockToolView == 1 ? "stopwatch" : (clockToolView == 2 ? "countdown" : "none")); j += "\"";
   j += ",\"wxStyle\":"; j += String((int)weatherStyle);
   j += ",\"wxStyleName\":\""; j += weatherStyleNameCn(weatherStyle); j += "\"";
@@ -9921,7 +10537,7 @@ void cmdAnim(const String& args) {
   txOk();
 }
 
-// CLOCK? → 时钟样式 / 计时状态 / 农历与节假日（便于配置工具与联调）
+// CLOCK? → 时钟样式 / 日历样式 / 计时状态 / 倒计时分秒与报警状态 / 农历与节假日
 void cmdClockQuery() {
   char lunar[80] = "", holiday[64] = "";
   const time_t nowT = time(nullptr);
@@ -9931,30 +10547,71 @@ void cmdClockQuery() {
     buildLunarAndHoliday(lt, lunar, sizeof(lunar), holiday, sizeof(holiday));
   }
   String j;
-  j.reserve(420);
+  j.reserve(760);
   j = "{\"style\":"; j += String((int)clockStyle);
   j += ",\"styleName\":\""; j += clockStyleNameCn(clockStyle); j += "\"";
+  j += ",\"infoStyle\":"; j += String((int)clockInfoStyle);
+  j += ",\"infoStyleName\":\""; j += clockInfoStyleNameCn(clockInfoStyle); j += "\"";
   j += ",\"beep\":"; j += clockBeep ? "true" : "false";
   j += ",\"swRunning\":"; j += swRunning ? "true" : "false";
   j += ",\"swMs\":"; j += String((unsigned long)swAccumMs);
   j += ",\"cdRunning\":"; j += cdRunning ? "true" : "false";
   j += ",\"cdRemainSec\":"; j += String((unsigned long)((cdRemainMs + 999UL) / 1000UL));
-  j += ",\"cdSetMin\":"; j += String((int)cdSetMin);
+  j += ",\"cdSetSec\":"; j += String((int)cdSetSec);
+  j += ",\"cdSetMin\":"; j += String((int)(cdSetSec / 60));
+  j += ",\"cdStyle\":"; j += String((int)countdownStyle);
+  j += ",\"cdStyleName\":\""; j += countdownStyleNameCn(countdownStyle); j += "\"";
+  j += ",\"cdAlarm\":"; j += String((int)alarmSound);
+  j += ",\"cdAlarmName\":\""; j += alarmSoundNameCn(alarmSound); j += "\"";
+  j += ",\"cdAlarmEnabled\":"; j += cdAlarmEnabled ? "true" : "false";
+  j += ",\"cdAlarmActive\":"; j += cdAlarmActive ? "true" : "false";
+  uint32_t alarmLeft = 0;
+  if (cdAlarmActive) {
+    const uint32_t elapsed = (uint32_t)(millis() - cdAlarmStartedAt);
+    alarmLeft = (elapsed >= CD_ALARM_MAX_MS) ? 0 : ((CD_ALARM_MAX_MS - elapsed + 999UL) / 1000UL);
+  }
+  j += ",\"cdAlarmRemainSec\":"; j += String((unsigned long)alarmLeft);
+  j += ",\"cdAlarmNotes\":"; j += String((unsigned long)cdAlarmNotesPlayed);
   j += ",\"tool\":\""; j += (clockToolView == 1 ? "stopwatch" : (clockToolView == 2 ? "countdown" : "none")); j += "\"";
   j += ",\"lunar\":\""; j += jsonEscape(lunar);
   j += "\",\"holiday\":\""; j += jsonEscape(holiday); j += "\"}";
   txJson(j);
 }
 
-// CLOCK style=0..6|next|prev;beep=0|1;sw=start|pause|toggle|reset;cd=start|pause|toggle|reset;min=1..180
+static bool parseMmSs(const String& raw, uint16_t& outSec) {
+  String s = raw;
+  s.trim();
+  const int c = s.indexOf(':');
+  if (c <= 0 || c >= (int)s.length() - 1) return false;
+  String a = s.substring(0, c);
+  String b = s.substring(c + 1);
+  a.trim(); b.trim();
+  int mm = 0, ss = 0;
+  if (!parseIntStrict(a, mm) || !parseIntStrict(b, ss)) return false;
+  if (mm < 0 || mm > 180 || ss < 0 || ss > 59) return false;
+  const long total = (long)mm * 60L + (long)ss;
+  if (total < 1 || total > 10800) return false;
+  outSec = (uint16_t)total;
+  return true;
+}
+
+// CLOCK style=0..6|next|prev; info=0..4|next|prev; beep=0|1; sw=start|pause|reset;
+//       cd=start|pause|stop|toggle|reset|clear; sec=1..10800 | min=1..180 | mmss=MM:SS;
+//       cdstyle=0..3|next|prev; alarm=0..5|next|prev|stop|test; alarm_en=0|1; tool=...
 void cmdClock(const String& args) {
-  KvPair kv[10];
-  const int n = parsePairs(args, kv, 10);
+  KvPair kv[16];
+  const int n = parsePairs(args, kv, 16);
   if (!n) { txErr("empty"); return; }
   int newStyle = (int)clockStyle;
+  int newInfoStyle = (int)clockInfoStyle;
+  int newCdStyle = (int)countdownStyle;
+  int newAlarmSound = (int)alarmSound;
   bool newBeep = clockBeep;
-  bool styleGiven = false, beepGiven = false, minGiven = false;
-  int newMin = (int)cdSetMin;
+  bool newAlarmEnabled = cdAlarmEnabled;
+  uint16_t newSec = cdSetSec;
+  bool styleGiven = false, infoGiven = false, cdStyleGiven = false, alarmStyleGiven = false;
+  bool beepGiven = false, secGiven = false, alarmEnGiven = false;
+  bool alarmStopAct = false, alarmTestAct = false;
   String swAct = "", cdAct = "", toolAct = "";
   for (int i = 0; i < n; i++) {
     const String& k = kv[i].key;
@@ -9970,6 +10627,16 @@ void cmdClock(const String& args) {
         newStyle = sv;
       }
       styleGiven = true;
+    } else if (k == "info" || k == "infostyle") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") newInfoStyle = ((int)clockInfoStyle + 1) % (int)CLOCK_INFO_STYLE_COUNT;
+      else if (lv == "prev") newInfoStyle = ((int)clockInfoStyle + (int)CLOCK_INFO_STYLE_COUNT - 1) % (int)CLOCK_INFO_STYLE_COUNT;
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)CLOCK_INFO_STYLE_COUNT) { txErr("bad info"); return; }
+        newInfoStyle = sv;
+      }
+      infoGiven = true;
     } else if (k == "beep") {
       String lv = v; lv.toLowerCase();
       if (lv == "1" || lv == "true" || lv == "on") newBeep = true;
@@ -9981,11 +10648,47 @@ void cmdClock(const String& args) {
       if (swAct != "start" && swAct != "pause" && swAct != "stop" && swAct != "toggle" && swAct != "reset") { txErr("bad sw"); return; }
     } else if (k == "cd") {
       cdAct = v; cdAct.toLowerCase();
-      if (cdAct != "start" && cdAct != "pause" && cdAct != "stop" && cdAct != "toggle" && cdAct != "reset") { txErr("bad cd"); return; }
+      if (cdAct != "start" && cdAct != "pause" && cdAct != "stop" && cdAct != "toggle" && cdAct != "reset" && cdAct != "clear") { txErr("bad cd"); return; }
     } else if (k == "min" || k == "minutes") {
       int mv = 0;
       if (!parseIntStrict(v, mv) || mv < 1 || mv > 180) { txErr("bad min"); return; }
-      newMin = mv; minGiven = true;
+      newSec = (uint16_t)(mv * 60); secGiven = true;
+    } else if (k == "sec" || k == "seconds") {
+      int sv = 0;
+      if (!parseIntStrict(v, sv) || sv < 1 || sv > 10800) { txErr("bad sec"); return; }
+      newSec = (uint16_t)sv; secGiven = true;
+    } else if (k == "mmss" || k == "dur") {
+      uint16_t parsed = 0;
+      if (!parseMmSs(v, parsed)) { txErr("bad mmss"); return; }
+      newSec = parsed; secGiven = true;
+    } else if (k == "cdstyle") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") newCdStyle = ((int)countdownStyle + 1) % (int)COUNTDOWN_STYLE_COUNT;
+      else if (lv == "prev") newCdStyle = ((int)countdownStyle + (int)COUNTDOWN_STYLE_COUNT - 1) % (int)COUNTDOWN_STYLE_COUNT;
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)COUNTDOWN_STYLE_COUNT) { txErr("bad cdstyle"); return; }
+        newCdStyle = sv;
+      }
+      cdStyleGiven = true;
+    } else if (k == "alarm") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "stop" || lv == "off") alarmStopAct = true;
+      else if (lv == "test" || lv == "start") alarmTestAct = true;
+      else if (lv == "next") newAlarmSound = ((int)alarmSound + 1) % (int)ALARM_SOUND_COUNT;
+      else if (lv == "prev") newAlarmSound = ((int)alarmSound + (int)ALARM_SOUND_COUNT - 1) % (int)ALARM_SOUND_COUNT;
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)ALARM_SOUND_COUNT) { txErr("bad alarm"); return; }
+        newAlarmSound = sv;
+      }
+      if (!alarmStopAct && !alarmTestAct) alarmStyleGiven = true;
+    } else if (k == "alarm_en" || k == "alarmon") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "1" || lv == "true" || lv == "on") newAlarmEnabled = true;
+      else if (lv == "0" || lv == "false" || lv == "off") newAlarmEnabled = false;
+      else { txErr("bad alarm_en"); return; }
+      alarmEnGiven = true;
     } else if (k == "tool") {
       toolAct = v; toolAct.toLowerCase();
       if (toolAct != "stopwatch" && toolAct != "sw" && toolAct != "countdown" && toolAct != "cd" && toolAct != "exit" && toolAct != "none") {
@@ -10000,14 +10703,36 @@ void cmdClock(const String& args) {
     clockStyle = (uint8_t)newStyle;
     prefs.putUChar("clockStyle", clockStyle);
   }
+  if (infoGiven) {
+    clockInfoStyle = (uint8_t)newInfoStyle;
+    prefs.putUChar("clockInfo", clockInfoStyle);
+  }
   if (beepGiven) {
     clockBeep = newBeep;
     prefs.putBool("clockBeep", clockBeep);
-    if (!clockBeep) noTone(BUZZER_PIN);
+    if (!clockBeep) {
+      cdTickPulsesLeft = 0;
+      if (!cdAlarmActive) noTone(BUZZER_PIN);
+    }
   }
-  if (minGiven) {
-    clockSetCountdownMinutes(newMin);
-    prefs.putUInt("cdMin", (uint32_t)cdSetMin);
+  if (secGiven) {
+    clockSetCountdownSeconds(newSec);
+    prefs.putUInt("cdSec", (uint32_t)cdSetSec);
+    prefs.putUInt("cdMin", (uint32_t)((cdSetSec + 59) / 60));
+  }
+  if (cdStyleGiven) {
+    countdownStyle = (uint8_t)newCdStyle;
+    prefs.putUChar("cdStyle", countdownStyle);
+  }
+  if (alarmStyleGiven) {
+    alarmSound = (uint8_t)newAlarmSound;
+    prefs.putUChar("cdAlarm", alarmSound);
+    if (cdAlarmActive) { cdAlarmNoteIdx = 0; cdAlarmNextAt = millis(); }
+  }
+  if (alarmEnGiven) {
+    cdAlarmEnabled = newAlarmEnabled;
+    prefs.putBool("cdAlarmOn", cdAlarmEnabled);
+    if (!cdAlarmEnabled && cdAlarmActive) clockAlarmStop();
   }
   if (swAct.length()) {
     if (swAct == "reset") clockResetStopwatch();
@@ -10016,17 +10741,27 @@ void cmdClock(const String& args) {
     else clockToggleStopwatch();
   }
   if (cdAct.length()) {
-    if (cdAct == "reset") clockResetCountdown();
-    else if (cdAct == "start") { if (!cdRunning) clockToggleCountdown(); }
-    else if (cdAct == "pause" || cdAct == "stop") { if (cdRunning) clockToggleCountdown(); }
-    else clockToggleCountdown();
+    if (cdAct == "reset" || cdAct == "clear") clockResetCountdown();
+    else if (cdAct == "start") {
+      if (cdAlarmActive) clockAlarmStop();
+      if (!cdRunning) clockToggleCountdown();
+    } else if (cdAct == "pause") {
+      if (cdRunning) clockToggleCountdown();
+    } else if (cdAct == "stop") {
+      if (cdRunning) clockToggleCountdown();
+      if (cdAlarmActive) clockAlarmStop();
+    } else {
+      clockToggleCountdown();
+    }
   }
+  if (alarmStopAct) clockAlarmStop();
+  if (alarmTestAct) clockAlarmStart(millis(), true);
   if (toolAct.length()) {
     if (toolAct == "stopwatch" || toolAct == "sw") clockEnterTool(1);
     else if (toolAct == "countdown" || toolAct == "cd") clockEnterTool(2);
     else clockExitTool();
   }
-  if (disp.page == DPAGE_CLOCK) { disp.dirty = true; disp.lastDraw = 0; }
+  if (disp.page == DPAGE_CLOCK || clockToolView != 0) { disp.dirty = true; disp.lastDraw = 0; }
   txOk();
 }
 
