@@ -89,6 +89,14 @@
  *   - 真实音频律动：pc-agent 通过 WASAPI 系统音频回环（soundcard + numpy）采集系统声音，计算 16 段频谱 / 电平 / 节拍，
  *     以 15Hz 随 UDP 20780 新 MusicPacket（version 2，330 字节）发送；设备端 25fps 快起慢落平滑 + 峰值帽 + 节拍光晕
  *   - 串口协议升级到 protocol 9：MUSIC? 追加 level / beat / audioActive / spectrum[16]，INFO? caps 追加 music-spectrum
+ *
+ * v5.6.1 变更要点（纯优化，功能全部保留）：
+ *   - 离屏画布优先放内部 SRAM（40KB），内部内存充足时不再占用 PSRAM；绘制与 SPI 推屏显著加快
+ *   - 按页面内容调度重绘：状态页 1s / 网络页 1s / 电脑页有数据 1s / 天气页有数据 60s（数据到达仍立即重绘）；
+ *     菜单只在变化或底部提示显示期间重绘；游戏 / 音乐 / 秒表 / 表盘刷新率保持不变
+ *   - 网络页 IP 地址改用 snprintf 字节格式化，避免临时 String 分配
+ *   - 串口协议升级到 protocol 10：新增 PERF? / PERF reset 性能诊断（帧数、帧/推屏耗时、堆内存、画布位置），
+ *     INFO? caps 追加 perf-stats
  */
 
 #include <Preferences.h>
@@ -107,9 +115,9 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.6.0"
-#define FW_BUILD   "2026-12-19"
-#define FW_PROTOCOL 9
+#define FW_VERSION "5.6.1"
+#define FW_BUILD   "2026-12-20"
+#define FW_PROTOCOL 10
 
 // ================= 引脚定义 =================
 const int MODE_MACRO_PIN   = 8;
@@ -418,11 +426,12 @@ struct DisplayState {
   bool dirty;           // 需要尽快重绘当前页
   bool present;         // 屏幕驱动初始化完成
   bool canvasReady;     // 离屏画布分配成功（否则直接画到屏幕）
+  bool canvasPsram;     // v5.6.1：离屏画布位于 PSRAM（false = 内部 SRAM，更快）
   uint32_t lastSwitch;  // 上次切页时间（自动轮播用）
   uint32_t lastDraw;    // 上次推屏时间
   DisplayPage lastNormalPage;   // v5.1：上次普通页（0..4）；游戏页只读显示，不写入 NVS dispPage
 };
-DisplayState disp = {DPAGE_STATUS, false, 80, true, false, false, 0, 0, DPAGE_STATUS};
+DisplayState disp = {DPAGE_STATUS, false, 80, true, false, false, false, 0, 0, DPAGE_STATUS};
 
 // 有离屏画布时画到 canvas 再一次性推屏，避免闪烁；分配失败则直接画到 tft
 lgfx::LovyanGFX* ui = &tft;
@@ -1964,7 +1973,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -2347,8 +2356,10 @@ void handleCommand(const String& raw) {
   if (line == "PC?") { cmdPcQuery(); return; }
   if (line == "WEA?") { cmdWeatherQuery(); return; }
   if (line == "WIFI?") { cmdWifiQuery(); return; }
+  if (line == "PERF?") { cmdPerfQuery(); return; }
+  if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIM preset=0..5|next|prev | CLOCK style=0..3|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..2|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? PC? WEA? WIFI? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | ANIM preset=0..5|next|prev | CLOCK style=0..3|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..2|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -2864,8 +2875,52 @@ static void copyUtf8(char* dst, size_t dstSize, const char* src) {
 }
 
 // ---------- 通用绘制辅助 ----------
+// ================= v5.6.1 性能统计（串口 PERF? / PERF reset，诊断用，不影响界面） =================
+uint32_t perfFrames = 0;          // 已推屏帧数
+uint64_t perfFrameUsSum = 0;      // displayTick 绘制 + 推屏耗时累计（us）
+uint32_t perfFrameUsMax = 0;
+uint64_t perfPushUsSum = 0;       // 仅 SPI 推屏耗时累计（us）
+uint32_t perfPushUsMax = 0;
+uint32_t perfPushCount = 0;
+uint32_t perfLoopUsMax = 0;       // loop() 单次迭代最长耗时（us）
+bool     perfTickDrew = false;    // 本轮 displayTick 是否发生了绘制 / 推屏
+
+static inline void perfNotePush(uint32_t us) {
+  perfPushUsSum += us;
+  perfPushCount++;
+  if (us > perfPushUsMax) perfPushUsMax = us;
+  perfTickDrew = true;
+}
+
+static void perfReset() {
+  perfFrames = 0; perfFrameUsSum = 0; perfFrameUsMax = 0;
+  perfPushUsSum = 0; perfPushUsMax = 0; perfPushCount = 0; perfLoopUsMax = 0;
+}
+
+void cmdPerfQuery() {
+  char buf[320];
+  const unsigned long frames = (unsigned long)perfFrames;
+  const unsigned long avgFrame = frames ? (unsigned long)(perfFrameUsSum / frames) : 0UL;
+  const unsigned long avgPush = perfPushCount ? (unsigned long)(perfPushUsSum / perfPushCount) : 0UL;
+  snprintf(buf, sizeof(buf),
+           "{\"frames\":%lu,\"frameAvgUs\":%lu,\"frameMaxUs\":%lu,\"pushes\":%lu,\"pushAvgUs\":%lu,"
+           "\"pushMaxUs\":%lu,\"loopMaxUs\":%lu,\"heap\":%lu,\"minHeap\":%lu,\"psramSize\":%lu,"
+           "\"psramFree\":%lu,\"canvasPsram\":%s,\"uptime\":%lu}",
+           frames, avgFrame, (unsigned long)perfFrameUsMax,
+           (unsigned long)perfPushCount, avgPush, (unsigned long)perfPushUsMax,
+           (unsigned long)perfLoopUsMax,
+           (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+           (unsigned long)ESP.getPsramSize(), (unsigned long)ESP.getFreePsram(),
+           disp.canvasPsram ? "true" : "false",
+           (unsigned long)(millis() / 1000UL));
+  txJson(String(buf));
+}
+
 static void uiPush() {
-  if (disp.canvasReady) canvas.pushSprite(0, 0);
+  if (!disp.canvasReady) return;
+  const uint32_t t0 = micros();
+  canvas.pushSprite(0, 0);
+  perfNotePush((uint32_t)(micros() - t0));
 }
 
 // v5.2 主题辅助：RGB565 插值（t=0 -> a，t=255 -> b）
@@ -3998,7 +4053,9 @@ void displayPushAnimFrame() {
   // ST7735S 的像素流正好也是大端：必须以 swapBytes=false 原样推给屏幕。
   // v5.2 这里误用了 setSwapBytes(true)，会把每个像素的高低字节交换，导致图片 / GIF 颜色错乱。
   tft.setSwapBytes(false);
+  const uint32_t t0 = micros();
   tft.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(animFrameBuf));
+  perfNotePush((uint32_t)(micros() - t0));
 }
 
 void drawAnimPage(uint32_t now) {
@@ -4040,8 +4097,11 @@ void drawNetPage(uint32_t now) {
   drawCn(43, 36, buf, conn ? C_TEXT : C_DIM, C_CARD);
 
   drawCn(11, 48, "地址", C_HINT, C_CARD);
-  if (conn) snprintf(buf, sizeof(buf), "%s", WiFi.localIP().toString().c_str());
-  else strlcpy(buf, "--", sizeof(buf));
+  // v5.6.1：直接用四段字节格式化，避免 WiFi.localIP().toString() 临时 String 分配 / 释放造成堆碎片
+  if (conn) {
+    const IPAddress ip = WiFi.localIP();
+    snprintf(buf, sizeof(buf), "%u.%u.%u.%u", (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
+  } else strlcpy(buf, "--", sizeof(buf));
   drawCn(43, 48, buf, conn ? C_CYAN : C_DIM, C_CARD);
 
   // 卡片 2：本地时间 / 天气来源 / 空气质量
@@ -6679,12 +6739,21 @@ void displayInit() {
   tft.setRotation(TFT_ROTATION);
   tft.fillScreen(rgb565(0, 0, 0));
 
-  // 离屏画布：优先 PSRAM，失败则用内部 RAM，再失败就直接画 tft
+  // v5.6.1：离屏画布优先放内部 SRAM（160x128x16bit = 40KB），绘制与 SPI 推屏都远快于 PSRAM；
+  // 仅当内部堆偏紧（WiFi / 天气缓存等需要余量）时才退回 PSRAM，都失败就直接画 tft
   canvas.setColorDepth(16);
   bool ok = false;
-  if (psramFound()) {
+  disp.canvasPsram = false;
+  if (ESP.getFreeHeap() > 120UL * 1024UL) {
+    canvas.setPsram(false);
+    ok = (canvas.createSprite(TFT_WIDTH, TFT_HEIGHT) != nullptr);
+    if (!ok) canvas.deleteSprite();
+  }
+  if (!ok && psramFound()) {
     canvas.setPsram(true);
     ok = (canvas.createSprite(TFT_WIDTH, TFT_HEIGHT) != nullptr);
+    if (ok) disp.canvasPsram = true;
+    else canvas.deleteSprite();
   }
   if (!ok) {
     canvas.setPsram(false);
@@ -6844,8 +6913,11 @@ void displayTick(uint32_t now) {
   if (!disp.present) return;
 
   // 系统菜单打开：只绘制菜单界面，暂停自动轮播与其他页面刷新
+  // v5.6.1：菜单内容静态，仅在菜单变化或底部临时提示（1.8s）显示期间重绘；
+  // 提示到期后 +150ms 内再补绘一次恢复默认底栏，不再无脑 120ms 轮询
   if (uiMode != UI_NORMAL) {
-    if (menuNeedsRedraw || (uint32_t)(now - disp.lastDraw) >= 120UL) {
+    const bool toastAlive = menuToast[0] && (int32_t)(menuToastUntil + 150UL - now) > 0;
+    if (menuNeedsRedraw || (toastAlive && (uint32_t)(now - disp.lastDraw) >= 120UL)) {
       disp.lastDraw = now;
       disp.dirty = false;
       drawMenuScreen(now);
@@ -6877,13 +6949,14 @@ void displayTick(uint32_t now) {
     return;
   }
 
-  uint32_t interval = 100;                         // 状态页实时刷新
-  if (disp.page == DPAGE_PC) interval = 500;       // 电脑页：数据更新时由 dirty 立即重绘
-  else if (disp.page == DPAGE_WEATHER) interval = 1000;
-  else if (disp.page == DPAGE_NET) interval = 500;
+  // v5.6.1：按页面内容决定刷新周期——静态页不再高频重绘，状态变化仍由 disp.dirty 立即触发
+  uint32_t interval = 1000;                        // 状态页：仅“运行时长”每秒变化，按键 / 模式变化走 dirty
+  if (disp.page == DPAGE_PC) interval = pcStats.valid ? 1000 : 500;       // 电脑页：数据到达走 dirty；无数据时保留呼吸动画 500ms
+  else if (disp.page == DPAGE_WEATHER) interval = weatherInfo.valid ? 60000 : 1000;   // 天气：在线 / 推送更新走 dirty；无数据保留呼吸动画
+  else if (disp.page == DPAGE_NET) interval = 1000;                       // 网络页：时钟秒级刷新，原 500ms 会同一秒内重复重绘
   else if (disp.page == DPAGE_GAME) interval = 33;  // v5.2：游戏仪表 / 等待动画约 30 fps
   else if (disp.page == DPAGE_MUSIC) interval = 40;   // v5.6：频谱 / 歌词 / 黑胶动画约 25fps
-  else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 100;   // v5.5 秒表/倒计时全屏约 30fps
+  else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 100;   // v5.5 秒表/倒计时全屏约 30fps；表盘有亚秒动画保持 100ms
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
@@ -8718,6 +8791,7 @@ void setup() {
 
 // ================= Loop 主循环 =================
 void loop() {
+  const uint32_t perfLoopT0 = micros();
   const uint32_t now = millis();
 
   serialPump();
@@ -8787,7 +8861,17 @@ void loop() {
   clockToolsTick(now);   // v5.4：秒表 / 倒计时计时与蜂鸣
   // 推流期间不做阻塞 HTTP，避免打断动画；手柄模式停在游戏页时也跳过在线天气刷新，避免比赛中卡顿
   if (!animStreamActive && !(currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME)) weatherTick(now);
+  const uint32_t perfDispT0 = micros();
+  perfTickDrew = false;
   displayTick(now);
+  const uint32_t perfDispUs = (uint32_t)(micros() - perfDispT0);
+  if (perfTickDrew) {
+    perfFrames++;
+    perfFrameUsSum += perfDispUs;
+    if (perfDispUs > perfFrameUsMax) perfFrameUsMax = perfDispUs;
+  }
 
   serialPump();
+  const uint32_t perfLoopUs = (uint32_t)(micros() - perfLoopT0);
+  if (perfLoopUs > perfLoopUsMax) perfLoopUsMax = perfLoopUs;
 }

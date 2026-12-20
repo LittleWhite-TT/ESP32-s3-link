@@ -1,8 +1,9 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.6.0）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.6.1）
 
-本目录是“增高架按键项目”的最新版本（**v5.6.0**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
-v5.6.0 音乐中心全面重做：3 种播放器样式升级（流光唱片 / 沉浸歌词 / 霓虹电台），歌词改为平滑滚动 / 淡入淡出，新增 WASAPI 系统音频回环的真实 16 段频谱 / 电平 / 节拍律动（15Hz 发送，25fps 平滑）；
-新增 `BOOTLOADER` 串口命令可免按键重启进下载模式；串口协议 protocol 9。
+本目录是“增高架按键项目”的最新版本（**v5.6.1**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.6.1 是纯优化版（功能全部保留）：离屏画布优先放内部 SRAM、按页面内容调度重绘（状态 / 网络 1s，主机监控有数据 1s，天气有数据 60s，菜单按需重绘；游戏 / 音乐 / 秒表 / 表盘刷新率不变）、网络页 IP 改用 `snprintf`、新增 `PERF?` / `PERF reset` 性能诊断；串口协议 protocol 10，caps 追加 `perf-stats`。
+v5.6.0 音乐中心全面重做：3 种播放器样式升级（流光唱片 / 沉浸歌词 / 霓虹电台），歌词改为平滑滚动 / 淡入淡出，新增 WASAPI 系统音频回环的真实 16 段频谱 / 电平 / 节拍律动（15Hz 发送，25fps 平滑），
+新增 `BOOTLOADER` 串口命令可免按键重启进下载模式（v5.6.0 串口协议 protocol 9）。
 v5.5.0 新增**当前模式长按专属快捷设置**（动态屏保直接选动画、时钟中心直接选倒计时 / 秒表 / 表盘 / 蜂鸣 / 时长、音乐中心切换 3 种播放器样式）；
 动态屏保全屏纯展示（无标题 / 无页码）、6 个内置动画（无限扫描编译、智能之眼、黑洞视界等）；时钟中心 4 套全新表盘与独立的秒表 / 倒计时全屏动画界面（倒计时漏斗 + 环形进度）；
 音乐中心 3 种播放器样式，pc-agent 对酷狗 20.1 增加只读内存时间轴修复歌词不滚动 / 无进度；正式模式命名与串口 protocol 8。
@@ -49,7 +50,17 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 ## 2. 这一版改了什么
 
-### v5.6.0 变更（当前版本）
+### v5.6.1 变更（当前版本 · 纯优化，功能全部保留）
+
+1. **离屏画布优先放内部 SRAM**：`displayInit()` 在内部空闲堆 > 120KB 时用 `canvas.setPsram(false)` 把 160×128×16bit 画布（40KB）放进内部 RAM；内部堆偏紧时自动回退 PSRAM，再失败则直接画 tft。绘制与 SPI 推屏均快于 PSRAM，同时释放 PSRAM 空间（实测 `canvasPsram:false`、PSRAM 空闲 +42KB）。
+2. **按页面内容调度重绘**：设备概览 100ms → 1s、网络信息 500ms → 1s、主机监控有数据 500ms → 1s、天气信息有数据 1s → 60s（数据到达 / 按键 / 模式 / 天气更新仍由 `disp.dirty` 在 35ms 内立即重绘）；动态屏保 30fps、游戏中心 30fps、音乐中心 25fps、时钟表盘 100ms、秒表 / 倒计时 30fps 全部保持不变。
+3. **系统菜单按需重绘**：仅在菜单变化或底部临时提示显示的 1.8s 内重绘，不再固定 120ms 轮询。
+4. **网络页 IP 改用 `snprintf` 字节格式化**：避免每帧 `WiFi.localIP().toString()` 的临时 `String` 分配 / 释放。
+5. **新增性能诊断命令**：`PERF?` 返回 `frames/frameAvgUs/frameMaxUs/pushes/pushAvgUs/pushMaxUs/loopMaxUs/heap/minHeap/psramSize/psramFree/canvasPsram/uptime`；`PERF reset` 清零统计；`HELP?` 同步列出。
+6. **协议升级 protocol 10（仅新增，向后兼容）**：`INFO?` caps 追加 `perf-stats`；原有命令与字段全部不变。
+7. **版本**：固件 / 配置工具 / `pc-agent.py` 升为 **v5.6.1**（演示模式 `5.6.1-demo`，protocol 10）；编译体积约 1,426,511 字节（45%）Flash + 95,340 字节（29%）全局变量。实测：推屏平均 9,255µs → 8,312µs（−10%），各页面单帧绘制 + 推屏耗时下降 15%–22%，静态页重绘频次降至 1s / 60s。
+
+### v5.6.0 变更（历史）
 
 1. **真实音频律动（取代固定动画）**：`pc-agent.py` 新增 `AudioSpectrumCapture`，用 `soundcard`（WASAPI 系统音频回环）+ `numpy` 采集默认扬声器正在播放的声音，FFT 1024 点 @ 48kHz → 16 段对数频段（45Hz–14kHz）→ 0..255 快起慢落平滑 + 整体电平 + 低频节拍脉冲。仅在音乐播放中发送频谱，暂停 / 无声音 / 未安装依赖时发送全 0（设备端不做假动画）。需要 `pip install soundcard numpy`（不装时其他功能照常，仅频谱保持静止）。
 2. **MusicPacket v2（UDP 20780，330 字节）**：在原 308 字节后追加 `spectrum[16] / level / beat / audioActive / reserved`，发送频率 2Hz → **15Hz**；固件兼容旧版 308 字节 v1 包。
@@ -1148,6 +1159,8 @@ python pc-tool/pc-agent.py --yield-port
 | `PC?` | 最近一次电脑状态 JSON（v4.0.0+）：`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age` |
 | `WEA?` | 最近一次天气 JSON（v4.0.0+）：`valid/city/desc/temp/tmin/tmax/hum/code/age`；v5.0.0 另含 `wind/aqi/pm25/source` |
 | `WIFI?` | WiFi / 在线天气 / NTP / 系统开关状态 JSON（v5.0.0+）：`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`（**永不回传密码**） |
+| `PERF?` | v5.6.1 性能诊断 JSON：`frames/frameAvgUs/frameMaxUs/pushes/pushAvgUs/pushMaxUs/loopMaxUs/heap/minHeap/psramSize/psramFree/canvasPsram/uptime`（推屏帧数、整帧与纯推屏耗时、loop 最长耗时、堆与 PSRAM、画布是否在 PSRAM、运行秒数） |
+| `PERF reset` | v5.6.1：清零性能统计，回复 `OK` |
 
 `DISP?` 字段说明：
 
@@ -1260,6 +1273,8 @@ python pc-tool/pc-agent.py --yield-port
 > **v5.3.0 追加**：`protocol` 升为 **`6`**；`INFO?` 的 `caps` 追加 `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`，新增 `games[]` / `animPresets[]`；
 > `DISP?` 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`；新增 `ANIM preset=...` 与 `DISP ...;game=...`；
 > 游戏页双击切游戏上报 `GAME:SEL=n`，长按退出回到最近普通页。设备新增 WiFi UDP **20779**（magic `MP`，type 1=ETS2 48 字节 / type 2=CS2 36 字节，小端），由 `pc-agent.py` v5.3.0 后台桥接发送。
+>
+> **v5.6.1 追加**：`protocol` 升为 **`10`**，`caps` 追加 `perf-stats`；新增 `PERF?` / `PERF reset` 性能诊断命令。其余命令与字段与 v5.6.0 完全一致（`protocol 9` 新增 `MUSIC?` 的 `level/beat/audioActive/spectrum[16]` 与 `music-spectrum` 能力位保持不变）。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 

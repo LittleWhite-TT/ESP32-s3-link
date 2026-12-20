@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.6.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.6.1 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -1112,9 +1112,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.6.0';
+const TOOL_VERSION = '5.6.1';
 const UI_VERSIONS = [
-  { id: 'v5.6.0', label: 'v5.6.0 · 最新固件（音乐 3 样式升级 + 真实音频频谱律动 + 歌词平滑滚动）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.6.1', label: 'v5.6.1 · 最新固件（纯优化：画布入内部 SRAM + 按内容调度重绘 + PERF 诊断）', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1811,7 +1811,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.6.0-demo', build: 'demo', protocol: 9,
+      version: '5.6.1-demo', build: 'demo', protocol: 10,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 8 },
@@ -1819,7 +1819,7 @@ async function demoCommand(cmd) {
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
              'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
              'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools',
-             'quick-settings', 'music-style', 'music-spectrum'],
+             'quick-settings', 'music-style', 'music-spectrum', 'perf-stats'],
       games: [
         { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
         { id: 2, key: 'cs2', name: 'CS2' }
@@ -1834,7 +1834,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.6.0-demo',
+      version: '5.6.1-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2292,8 +2292,8 @@ async function demoConnect() {
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
-                'game-hub', 'game-ets2', 'game-cs2', 'anim-presets'];
-  state.version = '5.6.0-demo';
+                'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats'];
+  state.version = '5.6.1-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;

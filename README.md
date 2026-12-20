@@ -4,6 +4,11 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.6.1 更新（纯优化，功能全部保留）**：
+① **离屏画布移入内部 SRAM**：160×128×16bit 画布（40KB）在内部内存充足时优先放内部 RAM，绘制与 SPI 推屏更快、不再占用 PSRAM；内存偏紧时才自动回退 PSRAM。
+② **按页面内容调度重绘**：静态页面不再高频重绘——状态页 1s、网络页 1s、主机监控有数据 1s（无数据保留 500ms 等待动画）、天气信息有数据 60s（新数据到达仍立即重绘）；菜单只在变化或底部提示显示期间重绘；游戏 30fps / 音乐 25fps / 秒表 30fps / 时钟表盘 10fps 保持不变。
+③ 网络页 IP 改用 `snprintf` 直接格式化，避免临时 `String` 分配；新增 `PERF?` / `PERF reset` 性能诊断命令（帧数、帧/推屏耗时、堆内存、画布位置）；版本 **v5.6.1** / 串口 **protocol 10** / caps 追加 `perf-stats`。
+
 **v5.6.0 更新**：音乐中心重做——
 ① **3 种播放器样式升级**：`流光唱片`（旋转黑胶 + 环形 16 段真实频谱 + 节拍光晕）、`沉浸歌词`（顶部歌名 + 大歌词平滑滚动卡片 + 16 段频谱柱 + 峰值帽）、`霓虹电台`（动态封面色块 + ON AIR 卡片 + 平滑歌词 + 镜像频谱）。
 ② **歌词平滑滚动**：逐行上滑 / 下滑 + 颜色渐变（460ms smoothstep），切歌 / 大跳时淡入淡出，不再生硬瞬切。
@@ -34,10 +39,10 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.6.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.6.1-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 
-> **当前版本 v5.6.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.6.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -158,14 +163,14 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
-│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.6.0 固件（Arduino IDE 打开这个）
+│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.6.1 固件（Arduino IDE 打开这个）
 │   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
 │       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       ├── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       └── v4.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   ├── config-tool.html            # 当前 v5.6.0 配置工具（Chrome / Edge；8 页屏幕 + 6 动态屏保 + 本地图片/GIF 推流 + 文件限制）
-│   ├── pc-agent.py                 # v5.6.0 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
+│   ├── config-tool.html            # 当前 v5.6.1 配置工具（Chrome / Edge；8 页屏幕 + 6 动态屏保 + 本地图片/GIF 推流 + 文件限制）
+│   ├── pc-agent.py                 # v5.6.1 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
 │   ├── install-autostart.ps1       # v5.1.0：一键安装 / 卸载 pc-agent 开机自启（默认共享串口、隐藏运行，-Remove 卸载）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html
@@ -582,6 +587,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `CLOCK style=0..3\|next\|prev;beep=0\|1;sw=start\|pause\|reset;cd=start\|pause\|reset;min=1..180;tool=stopwatch\|countdown\|exit` / `CLOCK?` | v5.5：设置表盘样式 / 计时蜂鸣 / 秒表 / 倒计时 / 倒计时分钟（写入 NVS）；`tool=` 直接进入秒表 / 倒计时全屏动画界面或退出到时钟表盘；`CLOCK?` 返回样式、计时状态、当前工具、农历与节假日 |
 | `MUSIC style=0..2\|next\|prev` / `MUSIC?` | 切换音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台，写入 NVS `musicStyle`）；`MUSIC?` 返回样式、当前歌曲 / 歌词 / 进度，v5.6 追加 `level` / `beat` / `audioActive` / `spectrum[16]` |
 | `BOOTLOADER` | v5.6：设备回 `OK` 后重启进 ROM 下载模式（原生 USB 切换为下载串口，供免按键烧录脚本使用） |
+| `PERF?` / `PERF reset` | v5.6.1：性能诊断——`PERF?` 返回 `JSON:{"frames","frameAvgUs","frameMaxUs","pushes","pushAvgUs","pushMaxUs","loopMaxUs","heap","minHeap","psramSize","psramFree","canvasPsram","uptime"}`（帧 / 推屏耗时、堆内存、画布是否在 PSRAM、运行秒数）；`PERF reset` 清零统计并回 `OK` |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态（由 `pc-agent.py` 发送） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]` | 写入天气（由 `pc-agent.py` 发送，`source="pc"`） |
 | `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；`pass` 语义见下） |
