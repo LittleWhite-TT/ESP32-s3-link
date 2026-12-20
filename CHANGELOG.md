@@ -588,3 +588,32 @@
 - 测试：`test_music_bridge.py`、`test_game_bridge.py`、`test_pc_agent.py`、配置工具 CDP 演示测试全部通过。
 - 已知限制同 v5.6.0：系统菜单打开后的降频效果只能靠代码逻辑验证（菜单仅由实体长按打开，无法通过串口模拟），实际手感需实体长按确认。
 
+---
+
+## v5.6.2 — 2026-12-20（修复：HID 释放加固，防止主机修饰键卡住导致桌面无法点击 / 快捷键失效；LOCK 自动解锁防误触）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.6.2；`FW_PROTOCOL` 保持 **10**（仅 `PERF?` 追加 `hidGuards` 字段，向后兼容）；`CONFIG_VERSION` 保持 5；无新增 NVS 键；全部页面 / 菜单 / 动画 / 音乐 / 时钟 / 游戏 / 配置功能保持不变。
+
+### 问题现象与根因
+
+- 现象：在电脑桌面上使用宏键盘时，系统突然无法点击任何内容、所有快捷键失效，只能强制关机重启（Windows 事件日志 Kernel-Power 41 / BugcheckCode 0，无蓝屏转储）。
+- 根因：`executeKeyCombo()` / `tapConsumer()` 在组合键结束时只调用一次 `Keyboard.releaseAll()` / `Consumer.release()`。arduino-esp32 核心库 `USBHID::SendReport()` 在 USB HID 端点忙、主机未就绪或等待完成超时（默认 100ms）时会直接返回失败且不重试，`USBHIDKeyboard::releaseAll()` 又不检查返回值。一旦“松开报文”丢失，主机侧 Ctrl / Alt / Shift / Win 修饰键会一直保持按下（例如自定义快捷键 Ctrl+Alt+Shift+A / G / M 或 Win+Tab 切窗口），表现为鼠标点击异常、快捷键全部变成带修饰键的组合而失效。
+- 另一处隐患：v5.4 的 `LOCK` 自动解锁只要检测到 DTR 掉线就立即解锁；`pc-agent --yield-port` 每次推送都会短暂打开 / 关闭串口（DTR 脉冲），会反复清掉配置工具的锁定状态。
+
+### 修复内容
+
+- **动作结束补发零报文**：新增 `hidReleaseKeyboard()`（`releaseAll()` 间隔 2ms 连发两次）与 `hidReleaseConsumer()`（首次 `Consumer.release()` 返回失败时 2ms 后重试），用于 `executeKeyCombo()`、`tapConsumer()`、编码器“横向滚动”（Shift+滚轮）与 `resetHIDStates()`。
+- **空闲周期兜底**：主循环每 400ms 执行 `hidIdleGuard()`，向主机补发键盘 / 媒体键“全部松开”零报文并松开鼠标按键（`Mouse.release(MOUSE_ALL)`）。组合键在 `loop()` 调用栈内同步执行，空闲守护不会打断正在发送的按键；零报文在主机侧无副作用。即使某次松开报文丢失，也会在 0.4s 内自动清除卡住的修饰键。
+- **`resetHIDStates()`** 同步松开鼠标按键并走加固后的释放路径（模式切换 / LOCK 切换 / 手柄退出时调用）。
+- **`LOCK` 自动解锁防误触**：`cdcLineStateEvent()` 记录 DTR 保持高电平的起始时间，只有连接持续 ≥4s（配置工具网页会话）后断开才触发自动解锁，并在主循环中执行解锁与 HID 复位；`pc-agent --yield-port` 约 0.3~0.8s 的短 DTR 脉冲不再清除锁定。
+- **诊断**：`PERF?` 追加 `hidGuards`（空闲守护执行次数，`PERF reset` 清零），便于确认守护在运行。
+
+### 版本 / 工具 / 测试
+
+- 固件编译：1,426,967 字节（45%）Flash + 95,356 字节（29%）全局变量（v5.6.1 为 1,426,511 / 95,340）。
+- 配置工具 v5.6.2：`TOOL_VERSION` / 界面版本切换默认 `v5.6.2`；演示模式 `5.6.2-demo` / protocol 10；caps 与 v5.6.1 一致（含 `perf-stats`）。
+- pc-agent v5.6.2：仅版本号升级，串口 / 遥测 / 音乐逻辑不变，已重装开机自启。
+- 真机 v5.6.2 烧录与自检：`hw_test_v562.py` 全部通过（INFO 5.6.2 / protocol 10 / pages 8；`PERF?` 含 `hidGuards` 且 1.5s 内由 0 增至 4；8 页切换、6 屏保、4 表盘、秒表 / 倒计时、3 种音乐样式、330 字节 v2 与 308 字节 v1 音乐包、3.5s 超时清除；短 DTR 脉冲 2 次后 `LOCK?` 仍为 true，长连接（>4s）断开后自动解锁为 false）。
+- 测试：`test_music_bridge.py`、`test_game_bridge.py`、`test_pc_agent.py`、配置工具 `ct_check.mjs` / CDP 演示测试全部通过。
+- 说明：本次修复针对“松开报文丢失导致修饰键卡住”的根因，并加了 0.4s 周期兜底；若主机 USB 栈整体无响应，仍需重新插拔设备或重启电脑。
+

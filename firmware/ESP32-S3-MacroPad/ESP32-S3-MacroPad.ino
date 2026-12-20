@@ -97,6 +97,14 @@
  *   - 网络页 IP 地址改用 snprintf 字节格式化，避免临时 String 分配
  *   - 串口协议升级到 protocol 10：新增 PERF? / PERF reset 性能诊断（帧数、帧/推屏耗时、堆内存、画布位置），
  *     INFO? caps 追加 perf-stats
+ *
+ * v5.6.2 修复要点（HID 释放加固，防止主机按键/修饰键卡住）：
+ *   - 组合键 / 媒体键结束时补发“全部松开”零报文（executeKeyCombo / tapConsumer / 横向滚动 / resetHIDStates），
+ *     主循环每 400ms 再补发一次零报文兜底（hidIdleGuard），修复 USB 端点忙或主机未就绪时
+ *     releaseAll()/release() 静默失败导致 Ctrl/Alt/Shift/Win 卡住、桌面无法点击 / 快捷键失效的问题
+ *   - 周期守护同时松开鼠标按键；PERF? 追加 hidGuards（守护执行次数，便于诊断）
+ *   - LOCK 自动解锁仅在“长时间（≥4s）保持 DTR=1 的配置工具连接”断开时触发，
+ *     pc-agent --yield-port 的短 DTR 脉冲不再误清锁定
  */
 
 #include <Preferences.h>
@@ -115,7 +123,7 @@
 #include <esp_heap_caps.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.6.1"
+#define FW_VERSION "5.6.2"
 #define FW_BUILD   "2026-12-20"
 #define FW_PROTOCOL 10
 
@@ -844,12 +852,28 @@ bool advancedLongEnabled(int i) {
 const uint16_t BUZZER_MS = 28;
 
 #if defined(ARDUINO_USB_MODE) && (ARDUINO_USB_MODE == 0)
-// v5.4：配置工具页面异常关闭/刷新时 DTR 掉线，自动解除 HID 锁定，避免编码器单击动作失效直到重启
+// v5.4：配置工具页面异常关闭/刷新时 DTR 掉线，自动解除 HID 锁定，避免编码器单击动作失效直到重启。
+// v5.6.2：只有“长时间保持 DTR=1 的连接”（配置工具网页）断开才触发自动解锁。
+// pc-agent --yield-port 每次推送只打开串口约 0.3~0.8s（DTR 短脉冲），不再误清 LOCK。
+const uint32_t HID_UNLOCK_MIN_DTR_HIGH_MS = 4000;
+volatile bool cdcDtrHigh = false;
+volatile uint32_t cdcDtrHighSince = 0;
+volatile bool cdcAutoUnlockPending = false;
+
 static void cdcLineStateEvent(void* arg, esp_event_base_t base, int32_t id, void* data) {
   if (id == ARDUINO_USB_CDC_LINE_STATE_EVENT && data) {
     auto* ev = (arduino_usb_cdc_event_data_t*)data;
-    if (!ev->line_state.dtr) {
-      hidLocked = false;
+    const uint32_t nowMs = millis();
+    if (ev->line_state.dtr) {
+      if (!cdcDtrHigh) {
+        cdcDtrHigh = true;
+        cdcDtrHighSince = nowMs;
+      }
+    } else if (cdcDtrHigh) {
+      cdcDtrHigh = false;
+      if ((uint32_t)(nowMs - cdcDtrHighSince) >= HID_UNLOCK_MIN_DTR_HIGH_MS) {
+        cdcAutoUnlockPending = true;
+      }
     }
   }
 }
@@ -870,9 +894,42 @@ void announceMode(Mode mode) {
 }
 
 // ================= 工具函数 =================
-void resetHIDStates() {
+// ===== v5.6.2: HID 释放加固 =====
+// 旧版动作结束时只调用一次 Keyboard.releaseAll()/Consumer.release()，而核心库 USBHID::SendReport
+// 在端点忙 / 主机未就绪 / 等待完成超时（默认 100ms）时会静默失败且不重试。
+// 一旦“全部松开”报文丢失，主机侧 Ctrl/Alt/Shift/Win 会一直保持按下，
+// 表现为桌面无法点击、快捷键全部失效（只能重启电脑）。
+// 现在：动作结束补发零报文，主循环再周期补发零报文兜底（零报文在主机侧无副作用）。
+const uint32_t HID_IDLE_GUARD_MS = 400;
+uint32_t hidLastGuardAt = 0;
+uint32_t hidGuardCount = 0;   // 空闲守护执行次数（PERF? 中可查看，用于确认守护在运行）
+
+void hidReleaseKeyboard() {
+  Keyboard.releaseAll();
+  delay(2);
+  Keyboard.releaseAll();   // 补发一次，覆盖第一帧偶发丢弃/端点忙
+}
+
+void hidReleaseConsumer() {
+  if (Consumer.release() == 0) {
+    delay(2);
+    Consumer.release();
+  }
+}
+
+// 周期兜底：空闲时反复向主机补发“无按键”报文，即使某次松开报文丢失也会在 0.4s 内被清除。
+// 组合键动作在 loop() 调用栈内同步执行，执行期间空闲守护不会插入，因此不会打断正在发送的按键。
+void hidIdleGuard() {
+  hidGuardCount++;
   Keyboard.releaseAll();
   Consumer.release();
+  Mouse.release(MOUSE_ALL);
+}
+
+void resetHIDStates() {
+  hidReleaseKeyboard();
+  hidReleaseConsumer();
+  Mouse.release(MOUSE_ALL);
 
   for (int i = 0; i < 32; i++) Gamepad.releaseButton((uint8_t)i);
   for (int i = 0; i < 10; i++) {
@@ -969,7 +1026,7 @@ void executeKeyCombo(uint8_t mods, uint8_t key) {
   if (mods & 0x08) Keyboard.press(KEY_LEFT_GUI);
   if (key != 0) Keyboard.press(key);
   delay(HID_HOLD_MS);
-  Keyboard.releaseAll();
+  hidReleaseKeyboard();
 }
 
 // 多媒体键：按下后同样保持 HID_HOLD_MS，避免 press/release 两个报文被合并。
@@ -977,7 +1034,7 @@ void tapConsumer(uint16_t code) {
   if (hidLocked) return;
   Consumer.press(code);
   delay(HID_HOLD_MS);
-  Consumer.release();
+  hidReleaseConsumer();
 }
 
 void executeCustomMacro(int index) {
@@ -1533,7 +1590,7 @@ void executeEncAction(int action, int direction) {
       delay(HID_HOLD_MS);
       Mouse.move(0, 0, (int8_t)(direction > 0 ? 1 : -1));
       delay(HID_HOLD_MS);
-      Keyboard.releaseAll();
+      hidReleaseKeyboard();
       break;
     case 8:
       // 手柄左摇杆 X：点一下再回中
@@ -2895,23 +2952,25 @@ static inline void perfNotePush(uint32_t us) {
 static void perfReset() {
   perfFrames = 0; perfFrameUsSum = 0; perfFrameUsMax = 0;
   perfPushUsSum = 0; perfPushUsMax = 0; perfPushCount = 0; perfLoopUsMax = 0;
+  hidGuardCount = 0;
 }
 
 void cmdPerfQuery() {
-  char buf[320];
+  char buf[360];
   const unsigned long frames = (unsigned long)perfFrames;
   const unsigned long avgFrame = frames ? (unsigned long)(perfFrameUsSum / frames) : 0UL;
   const unsigned long avgPush = perfPushCount ? (unsigned long)(perfPushUsSum / perfPushCount) : 0UL;
   snprintf(buf, sizeof(buf),
            "{\"frames\":%lu,\"frameAvgUs\":%lu,\"frameMaxUs\":%lu,\"pushes\":%lu,\"pushAvgUs\":%lu,"
            "\"pushMaxUs\":%lu,\"loopMaxUs\":%lu,\"heap\":%lu,\"minHeap\":%lu,\"psramSize\":%lu,"
-           "\"psramFree\":%lu,\"canvasPsram\":%s,\"uptime\":%lu}",
+           "\"psramFree\":%lu,\"canvasPsram\":%s,\"hidGuards\":%lu,\"uptime\":%lu}",
            frames, avgFrame, (unsigned long)perfFrameUsMax,
            (unsigned long)perfPushCount, avgPush, (unsigned long)perfPushUsMax,
            (unsigned long)perfLoopUsMax,
            (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
            (unsigned long)ESP.getPsramSize(), (unsigned long)ESP.getFreePsram(),
            disp.canvasPsram ? "true" : "false",
+           (unsigned long)hidGuardCount,
            (unsigned long)(millis() / 1000UL));
   txJson(String(buf));
 }
@@ -8770,6 +8829,7 @@ void setup() {
   Mouse.begin();
   USB.begin();
   hidLocked = false;   // 上电默认解锁；网页连接后会自动 LOCK 1
+  hidLastGuardAt = millis();
 
   bootAnimation();
 
@@ -8800,6 +8860,17 @@ void loop() {
   } else {
     handleSerialInput();
   }
+
+#if defined(ARDUINO_USB_MODE) && (ARDUINO_USB_MODE == 0)
+  // v5.6.2：配置工具长时间连接后断开/异常关闭才自动解锁（短 DTR 脉冲不会触发）
+  if (cdcAutoUnlockPending) {
+    cdcAutoUnlockPending = false;
+    if (hidLocked) {
+      hidLocked = false;
+      resetHIDStates();
+    }
+  }
+#endif
 
   processAdvancedButtonTimers(now);
 
@@ -8845,6 +8916,12 @@ void loop() {
       }
     }
     if (anyPressed) resetHIDStates();
+  }
+
+  // v5.6.2：周期补发“全部松开”零报文，兜底丢失的松开报文，防止主机修饰键卡住
+  if ((uint32_t)(now - hidLastGuardAt) >= HID_IDLE_GUARD_MS) {
+    hidLastGuardAt = now;
+    hidIdleGuard();
   }
 
   // 编码器：常态下旋转输出 HID、短按执行配置动作、长按打开系统菜单；

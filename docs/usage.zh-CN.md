@@ -1,6 +1,7 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.6.1）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.6.2）
 
-本目录是“增高架按键项目”的最新版本（**v5.6.1**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+本目录是“增高架按键项目”的最新版本（**v5.6.2**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.6.2 是 HID 释放加固修复版（功能全部保留）：组合键 / 媒体键结束补发“全部松开”零报文，主循环每 400ms 再补发一次兜底（`hidIdleGuard()`），修复 USB 端点忙 / 主机未就绪时松开报文静默丢失导致 Ctrl / Alt / Shift / Win 卡住、桌面无法点击 / 快捷键失效的问题；`PERF?` 追加 `hidGuards`；`LOCK` 自动解锁仅在 ≥4s 的配置工具长连接断开时触发，`pc-agent --yield-port` 的短 DTR 脉冲不再误清锁定；串口协议 protocol 10（向后兼容）。
 v5.6.1 是纯优化版（功能全部保留）：离屏画布优先放内部 SRAM、按页面内容调度重绘（状态 / 网络 1s，主机监控有数据 1s，天气有数据 60s，菜单按需重绘；游戏 / 音乐 / 秒表 / 表盘刷新率不变）、网络页 IP 改用 `snprintf`、新增 `PERF?` / `PERF reset` 性能诊断；串口协议 protocol 10，caps 追加 `perf-stats`。
 v5.6.0 音乐中心全面重做：3 种播放器样式升级（流光唱片 / 沉浸歌词 / 霓虹电台），歌词改为平滑滚动 / 淡入淡出，新增 WASAPI 系统音频回环的真实 16 段频谱 / 电平 / 节拍律动（15Hz 发送，25fps 平滑），
 新增 `BOOTLOADER` 串口命令可免按键重启进下载模式（v5.6.0 串口协议 protocol 9）。
@@ -22,7 +23,7 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 > 在线配置工具：
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 >
-> 在线工具只有一个链接；默认展示 **v5.3.0** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
+> 在线工具只有一个链接；默认展示 **v5.6.2** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
 > `v4.0.0`（4.x，带屏幕、无 WiFi）、`v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面。
 
 ---
@@ -31,9 +32,9 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.3.0（USB HID + 可选设备端 WiFi 在线数据 / NTP + ST7735S 6 页中文霓虹卡片界面 + 系统菜单 + 游戏中心 DiRT/欧卡2/CS2 + 5 个内置动画） |
-| `pc-tool/config-tool.html` | 电脑端配置界面（v5.3.0），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 6 页屏幕显示、内置动画切换、本地图片/GIF 推流与文件限制、WiFi 配置卡片） |
-| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.3.0（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画，并后台桥接欧卡2（ETS2 共享内存）与 CS2（GSI HTTP）遥测到设备 UDP 20779；支持 `--yield-port`、`--log-file`、`--no-game-bridge`、`--game-udp-ip`、`--cs2-gsi-port` |
+| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.6.2（USB HID + 可选设备端 WiFi 在线数据 / NTP + ST7735S 8 页中文霓虹卡片界面 + 系统菜单 + 游戏中心 DiRT/欧卡2/CS2 + 音乐中心 + 时钟中心 + 6 个内置动画 + HID 释放加固） |
+| `pc-tool/config-tool.html` | 电脑端配置界面（v5.6.2），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 8 页屏幕显示、6 个内置动画切换、本地图片/GIF 推流与文件限制（GIF ≤10 帧）、WiFi 配置卡片） |
+| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.6.2（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画，并后台桥接欧卡2（ETS2 共享内存）与 CS2（GSI HTTP）遥测到设备 UDP 20779、SMTC 音乐 / 歌词与 WASAPI 16 段音频频谱到 UDP 20780；支持 `--yield-port`、`--log-file`、`--no-game-bridge`、`--game-udp-ip`、`--cs2-gsi-port` |
 | `pc-tool/install-autostart.ps1` | **v5.1.0 新增**：一键安装 / 卸载 `pc-agent.py` 开机自启（默认共享串口、隐藏窗口运行；`-Remove` 卸载） |
 | `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v4.0.0` 带屏幕离线版、`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
 | `docs/usage.zh-CN.md` | 本文件（烧录、连接、配置、屏幕 / 菜单 / WiFi / `pc-agent.py`、协议、排障） |
@@ -50,7 +51,17 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 ## 2. 这一版改了什么
 
-### v5.6.1 变更（当前版本 · 纯优化，功能全部保留）
+### v5.6.2 变更（当前版本 · HID 释放加固）
+
+1. **问题现象**：在电脑桌面上使用宏键盘时，系统突然无法点击任何内容、所有快捷键失效，只能强制关机重启（Windows 事件日志 Kernel-Power 41 / BugcheckCode 0，无蓝屏转储）。
+2. **根因**：`executeKeyCombo()` / `tapConsumer()` 结束时只调用一次 `Keyboard.releaseAll()` / `Consumer.release()`；arduino-esp32 核心库 `USBHID::SendReport()` 在 USB HID 端点忙、主机未就绪或等待完成超时（默认 100ms）时会直接失败且不重试，`releaseAll()` 又不检查返回值。一旦“松开报文”丢失，主机侧 Ctrl / Alt / Shift / Win 修饰键会一直保持按下（例如自定义快捷键 Ctrl+Alt+Shift+A / G / M 或 Win+Tab 切换窗口），表现为鼠标点击异常、快捷键全部失效。
+3. **动作结束补发零报文**：新增 `hidReleaseKeyboard()`（`releaseAll()` 间隔 2ms 连发两次）与 `hidReleaseConsumer()`（首次 `Consumer.release()` 失败时 2ms 后重试），用于 `executeKeyCombo()`、`tapConsumer()`、编码器“横向滚动”（Shift+滚轮）与 `resetHIDStates()`；`resetHIDStates()` 同步松开鼠标按键。
+4. **空闲周期兜底**：主循环每 400ms 执行 `hidIdleGuard()`，向主机补发键盘 / 媒体键“全部松开”零报文并松开鼠标按键（`Mouse.release(MOUSE_ALL)`）。组合键在 `loop()` 调用栈内同步执行，空闲守护不会打断正在发送的按键；零报文在主机侧无副作用。即使某次松开报文丢失，卡住的修饰键也会在 0.4s 内自动清除。
+5. **`LOCK` 自动解锁防误触**：`cdcLineStateEvent()` 记录 DTR 保持高电平的起始时间，只有连接持续 ≥4s（配置工具网页会话）后断开才触发自动解锁（在主循环中执行解锁与 HID 复位）；`pc-agent --yield-port` 约 0.3~0.8s 的短 DTR 脉冲不再清除锁定。
+6. **诊断与协议**：`PERF?` 追加 `hidGuards`（空闲守护执行次数，`PERF reset` 清零）；`FW_PROTOCOL` 保持 10，`CONFIG_VERSION` 保持 5，无新增 NVS 键；全部页面 / 菜单 / 动画 / 音乐 / 时钟 / 游戏 / 配置功能不变。
+7. **版本**：固件 / 配置工具 / `pc-agent.py` 升为 **v5.6.2**（演示模式 `5.6.2-demo`，protocol 10）；编译体积约 1,426,967 字节（45%）Flash + 95,356 字节（29%）全局变量。
+
+### v5.6.1 变更（历史 · 纯优化，功能全部保留）
 
 1. **离屏画布优先放内部 SRAM**：`displayInit()` 在内部空闲堆 > 120KB 时用 `canvas.setPsram(false)` 把 160×128×16bit 画布（40KB）放进内部 RAM；内部堆偏紧时自动回退 PSRAM，再失败则直接画 tft。绘制与 SPI 推屏均快于 PSRAM，同时释放 PSRAM 空间（实测 `canvasPsram:false`、PSRAM 空闲 +42KB）。
 2. **按页面内容调度重绘**：设备概览 100ms → 1s、网络信息 500ms → 1s、主机监控有数据 500ms → 1s、天气信息有数据 1s → 60s（数据到达 / 按键 / 模式 / 天气更新仍由 `disp.dirty` 在 35ms 内立即重绘）；动态屏保 30fps、游戏中心 30fps、音乐中心 25fps、时钟表盘 100ms、秒表 / 倒计时 30fps 全部保持不变。
@@ -1159,8 +1170,8 @@ python pc-tool/pc-agent.py --yield-port
 | `PC?` | 最近一次电脑状态 JSON（v4.0.0+）：`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age` |
 | `WEA?` | 最近一次天气 JSON（v4.0.0+）：`valid/city/desc/temp/tmin/tmax/hum/code/age`；v5.0.0 另含 `wind/aqi/pm25/source` |
 | `WIFI?` | WiFi / 在线天气 / NTP / 系统开关状态 JSON（v5.0.0+）：`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`（**永不回传密码**） |
-| `PERF?` | v5.6.1 性能诊断 JSON：`frames/frameAvgUs/frameMaxUs/pushes/pushAvgUs/pushMaxUs/loopMaxUs/heap/minHeap/psramSize/psramFree/canvasPsram/uptime`（推屏帧数、整帧与纯推屏耗时、loop 最长耗时、堆与 PSRAM、画布是否在 PSRAM、运行秒数） |
-| `PERF reset` | v5.6.1：清零性能统计，回复 `OK` |
+| `PERF?` | v5.6.1 性能诊断 JSON：`frames/frameAvgUs/frameMaxUs/pushes/pushAvgUs/pushMaxUs/loopMaxUs/heap/minHeap/psramSize/psramFree/canvasPsram/hidGuards/uptime`（推屏帧数、整帧与纯推屏耗时、loop 最长耗时、堆与 PSRAM、画布是否在 PSRAM、v5.6.2 追加 `hidGuards` 空闲 HID 释放守护执行次数、运行秒数） |
+| `PERF reset` | v5.6.1：清零性能统计（v5.6.2 起同时清零 `hidGuards`），回复 `OK` |
 
 `DISP?` 字段说明：
 
@@ -1223,7 +1234,7 @@ python pc-tool/pc-agent.py --yield-port
 | `ADVSAVE i0=17,17,0;i1=0,0,3;...` | 保存双击/长按（动作,动作,flags） |
 | `SOUND 1` / `SOUND 0` | 开/关蜂鸣器 |
 | `SOUNDTEST` | 测试蜂鸣器 |
-| `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v3.0.0+） |
+| `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v3.0.0+）；v5.6.2 起仅当 DTR 持续 ≥4s 的配置工具连接断开 / 掉线时自动解锁，`pc-agent --yield-port` 的短 DTR 脉冲不会误清锁定 |
 | `DISP page=0..5\|status\|pc\|weather\|anim\|net\|game\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|prev\|0..2]` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS（`dispPage` 只保存普通页 0–4，游戏页不写入）；未知字段返回 `ERR:unknown field`；非法页返回 `ERR:bad page`；v5.1.0 起支持 `game` / `5`，但**仅手柄模式可用**（其他模式返回 `ERR:game only in gamepad`），`next` / `prev` 自动跳过当前模式下不可用的页面（v4.0.0+）。v5.3.0 的 `game=` 选择游戏中心当前游戏（`dirt/ets2/cs2/next/prev/0..2`，写入 NVS `gameSel`；非法值返回 `ERR:bad game`） |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态并显示到 PC 页；`cpu`/`mem` 必填（0–100），`gpu` 为 -1 或 0–100，温度 -999 或 -100–200，`up`/`down` 0–1000000，`clock` 0–10000（v4.0.0+） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..][;source=pc]` | 写入天气并显示到 WEATHER 页（来源标为 `pc`，覆盖在线天气）；`temp` 必填（-90–70），`hum` 为 -1 或 0–100，`code` 为 WMO 天气代码 0–99；v5.0.0 可选 `wind`（-1–300 km/h）、`aqi`（-1–500）、`pm25`（-1–2000），`city` 按 11 列、`desc` 按 15 列 UTF-8 截断（v4.0.0+） |
@@ -1275,6 +1286,8 @@ python pc-tool/pc-agent.py --yield-port
 > 游戏页双击切游戏上报 `GAME:SEL=n`，长按退出回到最近普通页。设备新增 WiFi UDP **20779**（magic `MP`，type 1=ETS2 48 字节 / type 2=CS2 36 字节，小端），由 `pc-agent.py` v5.3.0 后台桥接发送。
 >
 > **v5.6.1 追加**：`protocol` 升为 **`10`**，`caps` 追加 `perf-stats`；新增 `PERF?` / `PERF reset` 性能诊断命令。其余命令与字段与 v5.6.0 完全一致（`protocol 9` 新增 `MUSIC?` 的 `level/beat/audioActive/spectrum[16]` 与 `music-spectrum` 能力位保持不变）。
+>
+> **v5.6.2 追加**：`protocol` 保持 **`10`**，无新增命令 / 能力位；`PERF?` 追加 `hidGuards` 字段（`PERF reset` 同时清零）；`LOCK` 自动解锁改为仅对 DTR 持续 ≥4s 的连接断开生效；其余命令与字段与 v5.6.1 完全一致。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 
