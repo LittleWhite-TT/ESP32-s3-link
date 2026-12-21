@@ -48,7 +48,7 @@ pc-tool/
 > v4.0.0 已归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`；v5.0.0 ~ v5.8.1 是同大版本内的早期版本（git tag 可检出），
 > 下一次大版本发布时会把 v5.x 也归档到 `archive/`。
 >
-> 仓库还包含 `.github/workflows/build.yml`：push / PR 时用 arduino-cli（`esp32:esp32@3.3.11` + `LovyanGFX@1.2.28`）编译验证并上传产物，推送 `v*` 标签时自动创建 Release（`.bin` / `-merged.bin` / `SHA256SUMS.txt`），并把产物与 `latest.json` 清单镜像到 `firmware-dist` 分支的 `firmware/<tag>/` 及 `main` 的 `pc-tool/firmware/`（Pages 同源）供网页烧录器下载（不依赖 `api.github.com`）。
+> 仓库还包含 `.github/workflows/build.yml`：push / PR 时用 arduino-cli（`esp32:esp32@3.3.11` + `LovyanGFX@1.2.28`）编译验证并上传产物，推送 `v*` 标签时自动创建 Release（`.bin` / `-merged.bin` / `SHA256SUMS.txt`），并把各版本固件与 `manifest.json` / `latest.json` / `versions.json` 版本清单镜像到 `firmware-dist` 分支的 `firmware/<tag>/` 及 `main` 的 `pc-tool/firmware/`（Pages 同源）供网页烧录器下载（不依赖 `api.github.com`，网页可按版本选择）。
 
 ## 固件与配置工具的版本对应
 

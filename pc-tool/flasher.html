@@ -137,20 +137,24 @@
     <div>
       <section class="card">
         <h2><span class="dot"></span>1. 选择固件</h2>
-        <p class="lead">默认读取 GitHub 最新 Release 的全量合并镜像（<code>-merged.bin</code>，含 bootloader + 分区表 + 应用），从地址 <code>0x0</code> 单文件烧录。</p>
+        <p class="lead">从 GitHub Pages 同源镜像 / <code>firmware-dist</code> 分支清单读取已发布的全量合并镜像（<code>-merged.bin</code>，含 bootloader + 分区表 + 应用），<b>可选择任意已发布版本</b>（默认最新），从地址 <code>0x0</code> 单文件烧录。</p>
         <div class="rel" id="relCard">
           <div class="rel-head">
-            <span class="tag muted" id="relTag">正在获取最新 Release…</span>
+            <span class="tag muted" id="relTag">正在获取固件列表…</span>
             <button class="btn ghost" id="btnReloadRel" type="button" style="padding:5px 10px;font-size:12px">刷新</button>
           </div>
-          <div class="rel-meta" id="relMeta">请求 api.github.com …</div>
+          <div class="rel-meta" id="verRow" hidden style="margin-bottom:8px">
+            <label for="fwVersionSel">选择固件版本：</label>
+            <select id="fwVersionSel" style="background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;max-width:100%"></select>
+          </div>
+          <div class="rel-meta" id="relMeta">读取 firmware/versions.json …</div>
           <div class="rel-err" id="relErr" hidden></div>
         </div>
         <div class="rel" id="dlBox" hidden>
           <div class="rel-meta" id="dlMeta">尚未下载</div>
         </div>
         <div class="btn-row">
-          <button class="btn" id="btnUseRelease" type="button" disabled>使用最新 Release 固件</button>
+          <button class="btn" id="btnUseRelease" type="button" disabled>下载所选版本固件</button>
           <button class="btn ghost" id="btnCancelDl" type="button" hidden>取消下载</button>
         </div>
         <div class="file-drop" style="margin-top:12px">
@@ -225,9 +229,15 @@ if (!ESPLoader || !Transport) {
 const REPO = 'LittleWhite-TT/ESP32-s3-link';
 const PAGES_BASE = 'https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/firmware/';
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}/firmware-dist/firmware/`;
-const API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
-// 最新固件清单：优先同源（GitHub Pages / 本地仓库目录），其次 Pages 绝对地址与 raw 镜像（均带 CORS 头），
+const API_RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+// 固件版本清单：优先同源（GitHub Pages / 本地仓库目录），其次 Pages 绝对地址与 raw 镜像（均带 CORS 头），
 // 全部不可用时才回退到 GitHub API（api.github.com 在部分网络环境下可能无法访问）。
+const VERSIONS_SOURCES = [
+  { url: './firmware/versions.json', base: './firmware/' },
+  { url: PAGES_BASE + 'versions.json', base: PAGES_BASE },
+  { url: RAW_BASE + 'versions.json', base: RAW_BASE }
+];
+// 兼容旧镜像（只有 latest.json / 单版本 manifest）
 const MANIFEST_SOURCES = [
   { url: './firmware/latest.json', base: './firmware/' },
   { url: PAGES_BASE + 'latest.json', base: PAGES_BASE },
@@ -237,6 +247,7 @@ const MANIFEST_SOURCES = [
 const $ = (id) => document.getElementById(id);
 const ui = {
   relTag: $('relTag'), relMeta: $('relMeta'), relErr: $('relErr'), btnReload: $('btnReloadRel'),
+  verRow: $('verRow'), fwVersionSel: $('fwVersionSel'),
   dlBox: $('dlBox'), dlMeta: $('dlMeta'), btnUseRelease: $('btnUseRelease'), btnCancelDl: $('btnCancelDl'),
   fileInput: $('fileInput'), fwBox: $('fwBox'), fwName: $('fwName'), fwMeta: $('fwMeta'), fwPath: $('fwPath'),
   btnFlash: $('btnFlash'), btnClearLog: $('btnClearLog'), flashHint: $('flashHint'),
@@ -245,7 +256,10 @@ const ui = {
 };
 
 const state = {
-  release: null,          // { tag, name, htmlUrl, publishedAt, asset: {name,url,size,digest}, appAsset }
+  releases: [],           // 可选版本列表（按版本号从新到旧）
+  latestTag: '',
+  selectedTag: '',
+  release: null,          // 当前所选版本 { tag, name, htmlUrl, publishedAt, asset: {name,urls,url,size,sha256,fallbackUrl}, appAsset }
   releaseError: '',
   firmware: null,         // { bytes: Uint8Array, name, source: 'release' | 'file', size, merged: bool }
   releaseLoading: false,
@@ -298,8 +312,8 @@ function uniq(list) { return list.filter((x, i) => !!x && list.indexOf(x) === i)
 function releaseDownloadUrl(tag, name) {
   return `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
 }
-// 由 CI 生成的 firmware/latest.json（Pages 同源镜像与 firmware-dist 分支内容一致）
-function parseManifest(j, base) {
+// 由 CI 生成的单版本清单（Pages 同源镜像与 firmware-dist 分支内容一致）
+function parseVersionEntry(j, base) {
   if (!j || !j.tag || !j.merged || !j.merged.name) return null;
   const tag = j.tag;
   const m = j.merged;
@@ -313,6 +327,11 @@ function parseManifest(j, base) {
     appAsset: a ? { name: a.name, url: releaseDownloadUrl(tag, a.name), size: a.size || 0 } : null
   };
 }
+// versions.json：{ latest, versions: [单版本清单...] }；也兼容直接是单版本清单或数组
+function parseVersionsIndex(j, base) {
+  const arr = Array.isArray(j) ? j : (j && Array.isArray(j.versions) ? j.versions : (j && j.tag ? [j] : []));
+  return arr.map(x => parseVersionEntry(x, base)).filter(Boolean);
+}
 function parseRelease(j) {
   const assets = Array.isArray(j.assets) ? j.assets : [];
   const isFw = (a, suffix) => new RegExp(`ESP32-S3-MacroPad-v[0-9A-Za-z._-]+${suffix}$`).test(a.name || '');
@@ -320,7 +339,7 @@ function parseRelease(j) {
   const app = assets.find(a => isFw(a, '\\.bin') && !/-merged\.bin$/i.test(a.name || '')) || assets.find(a => /\.bin$/i.test(a.name || '') && !/merged/i.test(a.name || ''));
   if (!merged) return null;
   const tag = j.tag_name || '';
-  // raw.githubusercontent.com 带 Access-Control-Allow-Origin: *，浏览器可跨域下载并显示进度；
+  // raw.githubusercontent.com / GitHub Pages 带 Access-Control-Allow-Origin: *，浏览器可跨域下载并显示进度；
   // GitHub Release 下载地址不带 CORS 头，仅作为 fallbackUrl 供手动下载。
   const urls = tag ? uniq([RAW_BASE + encodeURIComponent(tag) + '/' + encodeURIComponent(merged.name), PAGES_BASE + encodeURIComponent(tag) + '/' + encodeURIComponent(merged.name)]) : [];
   return {
@@ -330,23 +349,53 @@ function parseRelease(j) {
     appAsset: app ? { name: app.name, url: app.browser_download_url, size: app.size || 0 } : null
   };
 }
+function versionKey(tag) { return (String(tag).match(/\d+/g) || []).slice(0, 3).map(Number); }
+function sortReleasesDesc(list) {
+  return list.slice().sort((a, b) => {
+    const ka = versionKey(a.tag), kb = versionKey(b.tag);
+    for (let i = 0; i < 3; i++) { const d = (kb[i] || 0) - (ka[i] || 0); if (d) return d; }
+    return String(b.tag).localeCompare(String(a.tag));
+  });
+}
+function renderVersionSelect() {
+  const list = state.releases || [];
+  if (!list.length) { ui.verRow.hidden = true; return; }
+  const sig = list.map(r => r.tag).join('|') + '#' + state.latestTag;
+  if (ui.fwVersionSel.dataset.sig !== sig) {
+    ui.fwVersionSel.innerHTML = '';
+    for (const r of list) {
+      const o = document.createElement('option');
+      o.value = r.tag;
+      o.textContent = r.tag + (r.tag === state.latestTag ? '（最新）' : '（历史版本）') + (r.publishedAt ? ' · ' + fmtDate(r.publishedAt) : '');
+      ui.fwVersionSel.appendChild(o);
+    }
+    ui.fwVersionSel.dataset.sig = sig;
+  }
+  ui.verRow.hidden = false;
+  if (state.release) ui.fwVersionSel.value = state.release.tag;
+}
 function renderReleaseCard() {
   const r = state.release;
+  renderVersionSelect();
   if (r) {
-    ui.relTag.className = 'tag';
-    ui.relTag.textContent = `最新固件 ${r.tag}`;
+    const isLatest = r.tag === state.latestTag;
+    ui.relTag.className = 'tag' + (isLatest ? '' : ' muted');
+    ui.relTag.textContent = isLatest ? `最新固件 ${r.tag}` : `已选历史版本 ${r.tag}`;
     ui.relMeta.innerHTML = `发布：${fmtDate(r.publishedAt)} · 全量镜像：<code>${escapeHtml(r.asset.name)}</code>（${fmtBytes(r.asset.size)}）` +
       (r.appAsset ? `<br>单独应用固件：<code>${escapeHtml(r.appAsset.name)}</code>（${fmtBytes(r.appAsset.size)}）` : '') +
       `<br><a href="${escapeAttr(r.htmlUrl)}" target="_blank" rel="noopener">查看 Release 说明</a>` +
+      (state.releases.length > 1 ? `<br><span class="muted">共 ${state.releases.length} 个已发布版本可选（${escapeHtml(state.releases.map(x => x.tag).join(' / '))}）</span>` : '') +
       (r.asset.sha256 ? `<br><span class="muted">SHA-256：<code>${escapeHtml(r.asset.sha256.slice(0, 16))}…</code>（下载后自动校验）</span>` : '');
     ui.relErr.hidden = true;
+    ui.btnUseRelease.textContent = `下载所选版本固件（${r.tag}）`;
     ui.btnUseRelease.disabled = state.releaseLoading || state.flashing;
   } else {
     ui.relTag.className = 'tag muted';
-    ui.relTag.textContent = state.releaseLoading ? '正在获取最新固件…' : '未找到可用的固件信息';
-    ui.relMeta.textContent = state.releaseLoading ? '读取 firmware/latest.json 清单…'
-      : '无法获取最新固件信息（清单与 GitHub API 均不可用）。';
+    ui.relTag.textContent = state.releaseLoading ? '正在获取固件列表…' : '未找到可用的固件信息';
+    ui.relMeta.textContent = state.releaseLoading ? '读取 firmware/versions.json 清单…'
+      : '无法获取固件信息（版本清单与 GitHub API 均不可用）。';
     if (state.releaseError) { ui.relErr.hidden = false; ui.relErr.textContent = state.releaseError; }
+    ui.btnUseRelease.textContent = '下载所选版本固件';
     ui.btnUseRelease.disabled = true;
   }
 }
@@ -368,34 +417,66 @@ async function loadLatestRelease() {
   state.releaseError = '';
   renderReleaseCard();
   const errors = [];
+  let releases = [];
+  let latestTag = '';
+  let sourceLabel = '';
   try {
-    let found = null;
-    for (const src of MANIFEST_SOURCES) {
-      if (found) break;
+    // 1) 版本清单 versions.json（同源 → Pages → raw 镜像）
+    for (const src of VERSIONS_SOURCES) {
+      if (releases.length) break;
       try {
         const resp = await fetchJsonWithTimeout(src.url, {}, 5000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const parsed = parseManifest(await resp.json(), src.base);
-        if (!parsed) throw new Error('清单缺少 merged 字段');
-        found = parsed;
+        const data = await resp.json();
+        const parsed = sortReleasesDesc(parseVersionsIndex(data, src.base));
+        if (!parsed.length) throw new Error('清单为空');
+        releases = parsed;
+        latestTag = data && data.latest ? data.latest : parsed[0].tag;
+        sourceLabel = src.url;
       } catch (e) {
         const msg = (e && e.name === 'AbortError') ? '请求超时' : (e && e.message ? e.message : '网络错误');
         errors.push(`${src.url} → ${msg}`);
       }
     }
-    if (!found) {
-      // 回退：GitHub Releases API（没有任何镜像清单时的兜底）
-      const resp = await fetchJsonWithTimeout(API_LATEST, { headers: { 'Accept': 'application/vnd.github+json' } }, 8000);
-      if (!resp.ok) throw new Error(`GitHub API HTTP ${resp.status}${resp.status === 403 ? '（可能触发未认证请求限流）' : ''}`);
-      const parsed = parseRelease(await resp.json());
-      if (!parsed) throw new Error('Release 中没有找到 *-merged.bin');
-      found = parsed;
+    // 2) 兼容只有 latest.json 的旧镜像
+    if (!releases.length) {
+      for (const src of MANIFEST_SOURCES) {
+        if (releases.length) break;
+        try {
+          const resp = await fetchJsonWithTimeout(src.url, {}, 5000);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const parsed = parseVersionsIndex(await resp.json(), src.base);
+          if (!parsed.length) throw new Error('清单缺少 merged 字段');
+          releases = sortReleasesDesc(parsed);
+          latestTag = releases[0].tag;
+          sourceLabel = src.url;
+        } catch (e) {
+          const msg = (e && e.name === 'AbortError') ? '请求超时' : (e && e.message ? e.message : '网络错误');
+          errors.push(`${src.url} → ${msg}`);
+        }
+      }
     }
-    state.release = found;
-    if (found.source && found.source !== 'api') logLine(`[固件] 已读取最新版本 ${found.tag}（来源：${found.source}latest.json）`, 'info');
-    else logLine(`[固件] 已读取最新版本 ${found.tag}（来源：GitHub API）`, 'info');
+    // 3) 回退：GitHub Releases API（没有任何镜像清单时的兜底）
+    if (!releases.length) {
+      const resp = await fetchJsonWithTimeout(API_RELEASES, { headers: { 'Accept': 'application/vnd.github+json' } }, 8000);
+      if (!resp.ok) throw new Error(`GitHub API HTTP ${resp.status}${resp.status === 403 ? '（可能触发未认证请求限流）' : ''}`);
+      const arr = await resp.json();
+      releases = sortReleasesDesc((Array.isArray(arr) ? arr : [arr]).map(parseRelease).filter(Boolean));
+      if (!releases.length) throw new Error('Release 中没有找到 *-merged.bin');
+      latestTag = releases[0].tag;
+      sourceLabel = 'GitHub API';
+    }
+    state.releases = releases;
+    state.latestTag = latestTag || releases[0].tag;
+    const keep = state.release ? releases.find(r => r.tag === state.release.tag) : null;
+    state.release = keep || releases.find(r => r.tag === state.latestTag) || releases[0];
+    state.selectedTag = state.release.tag;
+    logLine(`[固件] 已读取 ${releases.length} 个版本（${releases.map(r => r.tag).join(' / ')}），当前选择 ${state.release.tag}（来源：${sourceLabel}）`, 'info');
   } catch (e) {
+    state.releases = [];
     state.release = null;
+    state.latestTag = '';
+    state.selectedTag = '';
     const main = (e && e.message) ? e.message : '网络请求失败';
     state.releaseError = (main + (errors.length ? '；' + errors.join('；') : '')).slice(0, 300);
   } finally {
@@ -512,7 +593,7 @@ async function downloadReleaseFirmware() {
     logLine(`[下载] 完成：${fmtBytes(bytes.length)}`, 'ok');
     setStatus('', '等待连接设备并烧录');
     setProgress(0, 0, 0);
-    toast('最新 Release 固件已就绪');
+    toast(`${r.tag} 固件已就绪`);
   } catch (e) {
     const aborted = e && e.name === 'AbortError';
     logLine(`[下载] ${aborted ? '已取消' : '失败：' + (e && e.message ? e.message : e)}`, 'err');
@@ -674,6 +755,20 @@ async function flashFirmware() {
 
 // ---------- 绑定 ----------
 ui.btnReload.addEventListener('click', () => { if (!state.releaseLoading) loadLatestRelease(); });
+ui.fwVersionSel.addEventListener('change', () => {
+  const r = state.releases.find(x => x.tag === ui.fwVersionSel.value) || null;
+  if (!r) return;
+  state.release = r;
+  state.selectedTag = r.tag;
+  if (state.firmware && state.firmware.source === 'release' && state.firmware.name !== r.asset.name) {
+    selectFirmware(null);
+    ui.dlBox.hidden = true;
+    ui.dlMeta.textContent = '尚未下载';
+    setProgress(0, 0, 0);
+    logLine(`[固件] 已切换版本为 ${r.tag}（${r.asset.name}）`, 'info');
+  }
+  renderReleaseCard();
+});
 ui.btnUseRelease.addEventListener('click', () => { downloadReleaseFirmware(); });
 ui.btnCancelDl.addEventListener('click', () => { if (state.downloadAbort) { try { state.downloadAbort.abort(); } catch (e) {} } });
 ui.btnFlash.addEventListener('click', () => { flashFirmware(); });

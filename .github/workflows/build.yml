@@ -60,7 +60,7 @@ jobs:
           (cd dist && sha256sum *.bin > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -lh dist
 
-      - name: Generate firmware manifest (latest.json)
+      - name: Generate firmware manifest (manifest.json + latest.json)
         run: |
           python3 - <<'PY'
           import datetime, hashlib, json, os
@@ -80,8 +80,10 @@ jobs:
               'app': info(base + '.bin'),
               'sha256sums': tag + '/SHA256SUMS.txt',
           }
-          open('dist/latest.json', 'w', encoding='utf-8').write(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
-          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          txt = json.dumps(manifest, ensure_ascii=False, indent=2) + '\n'
+          for fn in ('manifest.json', 'latest.json'):
+              open(os.path.join('dist', fn), 'w', encoding='utf-8').write(txt)
+          print(txt)
           PY
 
       - name: Publish firmware mirror branch for the web flasher
@@ -100,10 +102,26 @@ jobs:
           cd /tmp/fwdist
           mkdir -p "firmware/${FW_TAG}"
           cp "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}.bin" "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}-merged.bin" "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" "firmware/${FW_TAG}/"
-          cp "$GITHUB_WORKSPACE/dist/latest.json" firmware/latest.json
+          cp "$GITHUB_WORKSPACE/dist/manifest.json" "firmware/${FW_TAG}/manifest.json"
+          python3 - <<'PY'
+          import glob, json, os, re
+          def key(tag):
+              nums = [int(x) for x in re.findall(r'\d+', tag)[:3]]
+              return tuple(nums) + (len(re.findall(r'\d+', tag)) > 3,)
+          items = []
+          for f in glob.glob('firmware/*/manifest.json'):
+              j = json.load(open(f, encoding='utf-8'))
+              if j.get('tag'):
+                  items.append(j)
+          items.sort(key=lambda j: key(j['tag']), reverse=True)
+          if items:
+              open('firmware/latest.json', 'w', encoding='utf-8').write(json.dumps(items[0], ensure_ascii=False, indent=2) + '\n')
+              open('firmware/versions.json', 'w', encoding='utf-8').write(json.dumps({'latest': items[0]['tag'], 'versions': items}, ensure_ascii=False, indent=2) + '\n')
+              print('firmware/versions.json ->', [x['tag'] for x in items])
+          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "firmware/${FW_TAG}" firmware/latest.json
+          git add "firmware/${FW_TAG}" firmware/latest.json firmware/versions.json
           git commit -m "firmware ${FW_TAG}"
           git push origin HEAD:firmware-dist
 
@@ -118,7 +136,24 @@ jobs:
           cd /tmp/pagesfw
           mkdir -p "pc-tool/firmware/${FW_TAG}"
           cp "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}.bin" "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}-merged.bin" "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" "pc-tool/firmware/${FW_TAG}/"
-          cp "$GITHUB_WORKSPACE/dist/latest.json" pc-tool/firmware/latest.json
+          cp "$GITHUB_WORKSPACE/dist/manifest.json" "pc-tool/firmware/${FW_TAG}/manifest.json"
+          python3 - <<'PY'
+          import glob, json, os, re
+          def key(tag):
+              nums = [int(x) for x in re.findall(r'\d+', tag)[:3]]
+              return tuple(nums) + (len(re.findall(r'\d+', tag)) > 3,)
+          root = 'pc-tool/firmware'
+          items = []
+          for f in glob.glob(os.path.join(root, '*', 'manifest.json')):
+              j = json.load(open(f, encoding='utf-8'))
+              if j.get('tag'):
+                  items.append(j)
+          items.sort(key=lambda j: key(j['tag']), reverse=True)
+          if items:
+              open(os.path.join(root, 'latest.json'), 'w', encoding='utf-8').write(json.dumps(items[0], ensure_ascii=False, indent=2) + '\n')
+              open(os.path.join(root, 'versions.json'), 'w', encoding='utf-8').write(json.dumps({'latest': items[0]['tag'], 'versions': items}, ensure_ascii=False, indent=2) + '\n')
+              print('pc-tool/firmware/versions.json ->', [x['tag'] for x in items])
+          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f pc-tool/firmware
