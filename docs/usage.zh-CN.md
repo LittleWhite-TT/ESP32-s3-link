@@ -1,6 +1,8 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.9.1）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.9.2）
 
-本目录是“增高架按键项目”的最新版本（**v5.9.1**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+本目录是“增高架按键项目”的最新版本（**v5.9.2**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.9.2 修复了动态屏保 GIF / 离线动画卡顿：离线动画（勾选“保存到设备”的 GIF）整段缓存到 PSRAM 后按固定节拍直接推帧，保存时先把帧缓存在 PSRAM、收到结束帧后一次写入 LittleFS（不再只存下一半帧）；实时推流把 USB CDC RX 缓冲从 256B 扩到 24KB 并 4KB 批量读取，配置工具 / `pc-agent.py` 实时推流节奏限制为 ≤8fps 且每帧后至少留 40ms 空闲；串口 protocol 12 不变。
+
 v5.9.1 修复了 v5.9.0 桌面助手通知弹窗 / OTA 浮层的频闪问题并重新设计了弹窗外观：浮层改为先合成进离屏画布、随页面整帧一次推送，不再在推帧后直接刷屏；通知弹窗改为居中深蓝卡片（投影 / 顶部高光 / 双层主题色描边 / 左侧发光竖条），标题行呼吸圆点 + “通知” + `ASSISTANT` + 分隔线，正文自动换行最多 3 行，底部剩余时间进度条，滑入 220ms / 滑出 180ms 动画；OTA 进度浮层同步换新。串口 protocol 12 不变，向后兼容 v5.9.0。
 
 v5.9.0 是“补短板 + 桌面小助手”版（**需要 8MB / 16MB Flash 模组**，自定义 8MB 分区：双 OTA 槽 + 2.625MB LittleFS）：
@@ -9,7 +11,7 @@ v5.9.0 是“补短板 + 桌面小助手”版（**需要 8MB / 16MB Flash 模�
 - **情景配置 Profiles / Scenes**：`PROFILE save/load/del=<名称>` 保存 / 加载按键方案；`SCENE add=<程序名关键字>;profile=<方案>` 规则 + `pc-agent.py` v5.9.0 默认上报前台程序 `SCENE <exe>`，设备自动切换方案（无匹配回退 `default`）。
 - **桌面小助手**：设备连 WiFi 后访问 `http://设备IP/`：屏幕中文通知 + 蜂鸣、切换页面 / 亮度、番茄钟、待办清单、快捷文本（HID 输入 ASCII）；API：`/api/status`、`/api/notify`、`/api/page`、`/api/bright`、`/api/pomodoro`、`/api/todo`、`/api/type`。
 - **配置备份升级**：导出 / 导入 JSON 追加屏幕 / 样式 / 网络设置（不含 WiFi 密码），导入自动应用。
-- 固件 / 配置工具 / `pc-agent.py` 升为 **v5.9.1**，串口 **protocol 12**，`CONFIG_VERSION` 保持 5；配置工具新增 OTA / 离线动画 / Profiles & Scenes / 桌面助手入口卡片，并归档 v5.8.2 界面到 `pc-tool/archive/v5.8.2/`。
+- 固件 / 配置工具 / `pc-agent.py` 升为 **v5.9.2**，串口 **protocol 12**，`CONFIG_VERSION` 保持 5；配置工具新增 OTA / 离线动画 / Profiles & Scenes / 桌面助手入口卡片，并归档 v5.8.2 界面到 `pc-tool/archive/v5.8.2/`。
 
 v5.8.2 是产品化增强版（历史）：**天气 HTTP 请求移入独立 FreeRTOS 任务**（不再阻塞主循环 / 按键 / 动画）；**开机动画固定播放、4 种可切换风格**（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块，各自有画面、时长、LED 节奏与蜂鸣器旋律，菜单 / `BOOT` / 配置工具均可切换，不再提供关闭）；**任务看门狗（15 秒）+ 重启诊断**（重启原因 / 启动次数 / 连续异常次数，连续 3 次异常重启进入安全启动跳过 WiFi）；**`WIFI` 支持十六进制凭据字段**（`ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`，密码含分号 / 等号 / 首尾空格不再出错）；**USB 正式设备身份**（厂商 `LittleWhite-TT` / 产品 `ESP32-S3 MacroPad` / 唯一序列号 / 固件版本）；新增 **GitHub Actions 自动编译发布 `.bin` / `-merged.bin`** 与 **网页烧录工具 `pc-tool/flasher.html`**。
 v5.8.1 是倒计时与时钟细节增强版（历史）：**倒计时 4 种动画**（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报）、**分:秒总时长**（00:01–180:00，双字段编辑）、**清空倒计时**；蜂鸣器滴答更清脆且最后 10 秒双连滴 / 最后 3 秒三连急滴，结束报警独立开关，可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键或编码器手动关闭、最长 60 秒；**日历农历信息 5 种样式**（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）；**移除空白顶栏（含圆形图标），所有页面内容上移并重新铺满屏幕**。
@@ -993,9 +995,9 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
 - 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.9.1）
+### 5.5 电脑端伴侣 pc-agent.py（v5.9.2）
 
-`pc-tool/pc-agent.py`（v5.9.1）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+`pc-tool/pc-agent.py`（v5.9.2）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
 v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
 设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
@@ -1018,7 +1020,7 @@ python pc-tool/pc-agent.py --list-ports                   # 列出候选 USB 串
 python pc-tool/pc-agent.py                                # 自动探测串口，只推电脑状态（默认每秒一次）
 python pc-tool/pc-agent.py --port COM5 --city Beijing     # 指定串口 + 天气（建议英文 / 拼音城市名）
 python pc-tool/pc-agent.py --lat 39.90 --lon 116.40 --city-label Beijing   # 经纬度天气（跳过地理编码）
-python pc-tool/pc-agent.py --gif cat.gif --fps 12         # 电脑状态 + 循环推 GIF（160x128，1–15 fps）
+python pc-tool/pc-agent.py --gif cat.gif --fps 8          # 电脑状态 + 循环推 GIF（160x128，实时推流 1–8 fps）
 python pc-tool/pc-agent.py --gif cat.gif --once           # 推一轮状态 / 天气并完整推一遍 GIF 后退出
 python pc-tool/pc-agent.py --city Beijing --no-stats      # 只推天气 / GIF，不推电脑状态
 python pc-tool/pc-agent.py --yield-port                   # 共享串口：每次推送后释放串口，配置工具可随时连接（默认同时开游戏遥测桥）
@@ -1041,7 +1043,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--lat` / `--lon` | — | 经纬度（必须同时给出，跳过地理编码） |
 | `--city-label` | 城市名 | 屏幕顶栏显示的地点名（ASCII，最多 23 字符，需配合天气参数） |
 | `--gif PATH` | — | 推送到动画页的 GIF / 图片（PNG/JPG 单帧也可以；自动缩放居中、黑边填充到 160×128） |
-| `--fps` | `10` | GIF 推流帧率，1–15 |
+| `--fps` | `8` | GIF 推流帧率，1–8（v5.9.2 起受 USB 串口实时带宽限制，帧间至少留 40ms 空闲） |
 | `--once` | — | 只推一轮状态 / 天气并完整推一遍 GIF 后退出，适合脚本 / 计划任务 |
 | `--no-stats` | — | 不推送电脑状态（只推天气 / GIF；此时至少要有 `--gif` 或天气参数） |
 | `--yield-port` | 关闭 | **共享串口模式（v5.1.0）**：每次推送后关闭串口并休眠到下次推送，配置工具可随时连接；配置工具占用期间自动等待，断开后自动恢复。不能与 `--gif` 同时使用 |
@@ -1049,7 +1051,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
 | `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
 | `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
-| `--version` | — | 显示 `pc-agent.py 5.9.1` |
+| `--version` | — | 显示 `pc-agent.py 5.9.2` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
@@ -1084,10 +1086,9 @@ CH340 / CP2102 等 UART 桥保持 `DTR/RTS=False`，避免触发自动复位电�
   天气失败时只提示警告，约 30–60 秒后重试，不影响电脑状态推送；
 - `pc-agent.py` 推送的 `WEA` 会把天气页的数据来源标为“电脑推送”（`source: "pc"`）并覆盖设备端在线天气显示，
   直到下一次 WiFi 天气刷新（按间隔或菜单“立即刷新天气”/ `WIFI refresh`）才恢复“WiFi 在线”；
-- **GIF 带宽**：每帧 `160×128×2 = 40960` 字节；ESP32 原生 USB 口不受 115200 波特率限制，可流畅推流；
+- **GIF 带宽（v5.9.2 实测）**：每帧 `160×128×2 = 40960` 字节；ESP32-S3 原生 USB 口不受 115200 波特率限制，TinyUSB CDC 实测约 90ms/帧（约 450KB/s），因此实时推流节奏上限约 **8fps**（配置工具 / `pc-agent.py` 已自动限制并保证帧间 ≥40ms 空闲，避免背靠背连续写把接收拖慢）；勾选“保存到设备”后由设备端从 PSRAM 缓存按设定帧率（1–15fps，固件支持最高 30fps）离线循环播放，不受实时推流带宽限制；
   CH340 / CP2102 等 UART 桥接口在 115200 下实际约 11KB/s，一帧需要数秒，动画会非常慢（电脑状态 / 天气不受影响）；
-- **自定义动画帧不写入 Flash**：断电或重启后动画页回到内置动画。**Phase 2（规划中）**：使用 LittleFS 分区在设备本地保存自定义动画，
-  并通过配置工具网页上传后离线播放。
+- **离线动画（v5.9.0 起）**：勾选“保存到设备”会把帧写入 LittleFS（`/anim/custom.anim`），断电 / 重启后自动循环播放；v5.9.2 起播放前整段缓存到 PSRAM（最多 60 帧 ≈ 2.4MB）按固定节拍直接推帧，不再逐帧读 Flash 导致卡顿。
 - 本脚本是**可选**的：不运行它时设备端 WiFi 在线天气（若已配置）、设备状态页、网络信息页与内置动画照常工作，按键 / 手柄 / 配置功能完全不受影响。
 
 **注意事项：**
@@ -1681,7 +1682,7 @@ A：分两类数据来源：
 **Q：`pc-agent.py` 报错“固件过旧”或直接退出（退出码 2）？**
 
 A：`pc-agent.py` 启动时会发 `PING` + `INFO?`，要求 `protocol >= 3` 且 `caps` 含 `display`，即 **v4.0.0+ 固件**。
-请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.9.1）或用网页烧录工具写入 Release 的 `-merged.bin`，并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Flash Size = 8MB`、`Partition Scheme = Custom`（v5.9.0 需要 8MB / 16MB Flash 模组）。
+请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.9.2）或用网页烧录工具写入 Release 的 `-merged.bin`，并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Flash Size = 8MB`、`Partition Scheme = Custom`（v5.9.0 需要 8MB / 16MB Flash 模组）。
 旧固件无法接收 `DISP` / `PC` / `WEA` / `ANIMSTREAM` 命令，配置工具请切到对应的旧界面版本。
 
 **Q：`pc-agent.py` 报 `PermissionError` / 串口被占用？**
@@ -1755,7 +1756,7 @@ v5.2 固件推送自定义帧时误用了 `tft.setSwapBytes(true)`，把已经�
 
 ```bash
 pip install Pillow
-python pc-tool/pc-agent.py --gif 你的动画.gif --fps 10        # 电脑状态 + 循环播放 GIF/图片（160×128，1–15 fps）
+python pc-tool/pc-agent.py --gif 你的动画.gif --fps 8         # 电脑状态 + 循环播放 GIF/图片（160×128，实时推流 1–8 fps）
 python pc-tool/pc-agent.py --gif 你的动画.gif --once          # 只完整推一遍后退出
 python pc-tool/pc-agent.py --gif 你的图片.png --no-stats      # 只推静态图，不推电脑状态
 ```
@@ -1773,11 +1774,11 @@ python pc-tool/pc-agent.py --gif 你的图片.png --no-stats      # 只推静态
 
 1. 用 Chrome / Edge 打开配置工具并连接设备（`INFO?` 含 `display` + `anim-stream`，即 v4.0.0+ 固件）。
 2. **内置动画**（v5.3.0，需固件 `anim-presets` 能力位）：在“内置动画”下拉框选择 15 个预设之一，点“应用内置动画”（发送 `ANIM preset=N`）。选择内置动画会清掉设备上的自定义帧并立即显示所选动画；该选择保存在 NVS `animPreset`，重启后仍生效。
-3. **本地文件**：选择本地 **GIF / PNG / JPG / WebP**，GIF 可设置推流帧率（1–15，默认 10）。
+3. **本地文件**：选择本地 **GIF / PNG / JPG / WebP**，GIF 可设置播放帧率（1–15，默认 10）；实时推流节奏自动限制为 ≤8fps 并保证帧间 ≥40ms 空闲（v5.9.2），勾选“保存到设备”后按设定帧率离线播放。
    - **v5.3 文件限制**：静态图片（PNG / JPG / WebP / 单帧 GIF）最大 **1 MB**、尺寸最大 **1000×1000**（单边 ≤ 1000 且总面积 ≤ 1,000,000）；GIF 最大 **4 MB**、≤ 1000×1000、最多 **160 帧**。超出限制会在解析前直接提示并拒绝。
    - 浏览器用 WebCodecs `ImageDecoder` 在页面内解析帧，等比缩放居中、黑边填充到 160×128，转换为 RGB565 大端像素（每帧 40960 字节）。
 4. **单张静态图片**（v5.3）：按钮文字为 **“显示图片到动画页”**；点击后只发送 **1 帧**，随后自动发送结束帧并等待设备 `OK`，屏幕直接显示并保持这张图片，**不再循环推流**（160×128 原尺寸图片 1:1 显示，不重采样）。
-5. **GIF**：点击 **“开始推流到动画页”**：固件收到 `ANIMSTREAM` 自动切到动画页并进入二进制推帧模式，卡片按帧率循环发送 `[A5 5A 01] + 帧数据`；点 **“停止推流”** / **“断开设备”** 发送结束帧 `[A5 5A 00]` 并等待设备回 `OK`，屏幕保持最后一帧。
+5. **GIF**：点击 **“开始推流到动画页”**：固件收到 `ANIMSTREAM` 自动切到动画页并进入二进制推帧模式，卡片循环发送 `[A5 5A 01] + 帧数据`（v5.9.2 起实时推流节奏上限 8fps、帧间至少留 40ms 空闲，避免 USB 接收掉速卡顿）；点 **“停止推流”** / **“断开设备”** 发送结束帧 `[A5 5A 00]` 并等待设备回 `OK`，屏幕保持最后一帧。勾选 **“保存到设备”** 时先把帧缓存在设备 PSRAM，收到结束帧后一次性写入 LittleFS（最多 10 帧，写入完成后自动切到离线循环播放）；v5.9.2 起保存后由设备整段缓存到 PSRAM，按设定帧率（最高 15fps）平滑循环播放。
 6. **色彩修复（v5.3）**：v5.2 固件在 `displayPushAnimFrame()` 里误用 `setSwapBytes(true)` 对已经是 ST7735S 大端字节序的 RGB565 再交换一次高低字节，导致图片 / GIF 颜色错乱；v5.3 固件改为 `setSwapBytes(false)` 原样推送。**升级固件后请同时 `Ctrl+F5` 刷新在线工具到 v5.3.0。**
 
 注意：
@@ -1785,7 +1786,7 @@ python pc-tool/pc-agent.py --gif 你的图片.png --no-stats      # 只推静态
 - 推流期间串口由配置工具本页独占：其他轮询与文本命令会暂停（`send()` 会拒绝），请保持该标签页在前台，避免浏览器后台节流导致超过 3 秒无字节（设备会报 `ERR:anim timeout` 并退出推流）。
 - 若启用了共享串口自启的 `pc-agent.py`，无需停止它（它会自动等待；游戏遥测桥仍通过 WiFi 继续工作）。
 - 演示模式（`?demo=1`）同样可以解析本地 GIF / 图片、校验限制、切换内置动画并模拟推流用于预览。
-- 自定义帧只保存在设备内存，重启后回到所选内置动画；系统菜单“内置动画”可切换预设，“清除自定义动画”会回到当前内置动画。
+- 未勾选“保存到设备”时自定义帧只保存在设备内存，重启后回到所选内置动画；勾选后写入 LittleFS，断电 / 重启后自动循环播放（v5.9.2 起从 PSRAM 缓存按设定帧率平滑播放）。系统菜单“内置动画”可切换预设，“清除离线动画”/“清除自定义动画”会删除离线文件并回到当前内置动画。
 - `pc-agent.py --gif` 使用相同的文件限制（静态图片 ≤1MB、≤1000×1000；GIF ≤4MB、≤1000×1000、最多 160 帧）；单帧图片在 `--gif` 模式会按电脑状态刷新周期重推同一帧。
 
 **Q：为什么 CPU 温度 / GPU 温度显示 `--`？**

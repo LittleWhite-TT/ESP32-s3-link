@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.9.1 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.9.2 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -43,7 +43,7 @@ ESP32-S3 MacroPad v5.9.1 电脑端伴侣程序（pc-agent.py）
   python pc-agent.py --port COM5             # 指定串口（或设置环境变量 MACROPAD_PORT）
   python pc-agent.py --city Beijing          # 电脑状态 + 天气（建议英文/拼音城市名）
   python pc-agent.py --lat 39.90 --lon 116.40 --city-label Beijing
-  python pc-agent.py --gif cat.gif --fps 10  # 电脑状态 + GIF 推流（每 3 秒刷新一次状态）
+  python pc-agent.py --gif cat.gif --fps 8   # 电脑状态 + GIF 推流（每 3 秒刷新一次状态）
   python pc-agent.py --gif cat.gif --once    # 推一轮状态并完整推一遍 GIF 后退出
   python pc-agent.py --list-ports            # 列出本机串口
 
@@ -84,7 +84,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.9.1"
+AGENT_VERSION = "5.9.2"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -103,7 +103,7 @@ GIF_H = 128
 FRAME_BYTES = GIF_W * GIF_H * 2            # 40960
 ANIM_SYNC_FRAME = b"\xA5\x5A\x01"
 ANIM_END = b"\xA5\x5A\x00"
-FPS_MAX = 15
+FPS_MAX = 8    # v5.9.2：USB 串口实时推流每帧 40KB（约 90ms）上限约 8fps，更高会背靠背写导致设备接收掉速卡顿
 GIF_MAX_FRAMES = 10
 
 # 设备主动上报的事件行（等待命令回复时要跳过）
@@ -2745,9 +2745,8 @@ class Agent:
         for i in range(n):
             self._send_frame(link, i)
             if i + 1 < n:
-                delay = (i + 1) * self.frame_period - (time.monotonic() - start)
-                if delay > 0:
-                    time.sleep(delay)
+                delay = max(0.040, (i + 1) * self.frame_period - (time.monotonic() - start))
+                time.sleep(delay)
         self.leave_stream(link)
         log(f"单次推流完成：共 {n} 帧")
 
@@ -2840,7 +2839,8 @@ class Agent:
                     single_sent = True
                 else:
                     idx = (idx + 1) % n
-                next_frame = max(time.monotonic(), next_frame + self.frame_period)
+                # v5.9.2：每帧后至少留 40ms 空闲（实测 8fps 上限；背靠背连续写会让设备 USB 接收掉速成 ~1fps 卡顿）
+                next_frame = max(time.monotonic() + 0.040, next_frame + self.frame_period)
 
             # 3) 结束推流 -> 回文本模式刷新状态 / 天气 -> 下一轮继续推流
             self.leave_stream(link)
@@ -2884,7 +2884,7 @@ def parse_args(argv=None):
               python pc-agent.py --port COM5              # 指定串口
               python pc-agent.py --city Beijing           # 电脑状态 + 天气（建议英文/拼音城市名）
               python pc-agent.py --lat 39.90 --lon 116.40 --city-label Beijing
-              python pc-agent.py --gif cat.gif --fps 12   # 电脑状态 + GIF 推流
+              python pc-agent.py --gif cat.gif --fps 8    # 电脑状态 + GIF 推流
               python pc-agent.py --gif cat.gif --once     # 推一轮就退出
               python pc-agent.py --yield-port             # 共享串口：每次推送后释放，配置工具可随时连接
               python pc-agent.py --yield-port --log-file "%LOCALAPPDATA%\\ESP32-S3-MacroPad\\pc-agent.log"
@@ -2935,7 +2935,7 @@ def parse_args(argv=None):
     p.add_argument("--lon", type=float, help="经度（配合 --lat 使用）")
     p.add_argument("--city-label", help="屏幕顶栏显示的地点名（ASCII，最多 23 字符；如 Shanghai）")
     p.add_argument("--gif", metavar="PATH", help="推送到「动画」页的 GIF / 图片（PNG/JPG 单帧也可以）")
-    p.add_argument("--fps", type=int, default=10, help="GIF 推流帧率，1–15（默认 10）")
+    p.add_argument("--fps", type=int, default=8, help="GIF 推流帧率，1–8（默认 8；受 USB 串口实时带宽限制）")
     p.add_argument("--once", action="store_true", help="只推一轮状态/天气并完整推一遍 GIF 后退出")
     p.add_argument("--no-stats", action="store_true", help="不推送电脑状态（只推天气 / GIF）")
     p.add_argument("--yield-port", action="store_true",
@@ -2971,7 +2971,7 @@ def parse_args(argv=None):
     if args.fps < 1:
         args.fps = 1
     if args.fps > FPS_MAX:
-        warn(f"--fps {args.fps} 超过建议上限，已限制为 {FPS_MAX}")
+        warn(f"--fps {args.fps} 超过实时推流上限，已限制为 {FPS_MAX}")
         args.fps = FPS_MAX
     args.interval = max(0.2, args.interval)
     args.telemetry_every = max(0.5, args.telemetry_every)

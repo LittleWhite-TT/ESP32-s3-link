@@ -865,3 +865,22 @@
 - 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,678,976 字节**（占 2.625MB OTA 槽约 64%），全局变量 **100,332 字节（30%）**；固件二进制 SHA-256 `9ad0a766c1bb774f36faa0eb9038ff5413ba34cab4bebea81370bca30357af5b`。
 - 真机验证（HTTP 助手 `http://192.168.1.247/`，静默通知 `beep` 省略）：静态页（主机监控）空闲 1.2s 仅 3 帧，通知显示 4.4s 期间 21 帧（均 16.4ms / 最大 17.5ms）；天气页空闲 27fps，通知 2.3s 期间 63 帧（均 12.8ms / 最大 14.1ms），无卡顿 / 崩溃；NVS 保留（WiFi 配置与页面偏好不变）。
 - 配置工具 v5.9.1：`TOOL_VERSION` / 界面版本默认 `v5.9.1`，演示模式 `5.9.1-demo` / protocol 12；网页烧录工具标题同步到 v5.9.1；`pc-agent.py` v5.9.1 版本号与文档字符串升级，逻辑不变。
+
+---
+
+## v5.9.2 — 2026-12-21（动态屏保 GIF / 离线动画流畅度修复）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.9.2；`FW_PROTOCOL` 保持 **12**，`CONFIG_VERSION` 保持 5，串口协议与 v5.9.1 完全兼容。
+
+### 修复
+
+- **保存到设备的 GIF 离线播放卡顿**：v5.9.0 的离线播放每帧都要 LittleFS `open` + `seek` + `read` 40KB（实测约 25ms）再 `pushImage`（约 9ms），而且下一帧时间按“当前时间 + 帧间隔”计算，读帧 / 推帧耗时全部叠加到帧间隔里（10fps 实际只有约 7fps，15fps 约 9.7fps，且有 Flash 抖动）→ 明显卡顿。v5.9.2 在播放前把整段离线动画一次缓存到 PSRAM（最多 60 帧 ≈ 2.4MB），播放时直接从 PSRAM 推帧；并按固定节拍调度（上一帧目标时间 + 周期，落后超过 2 个周期才重新对齐）。无 PSRAM 时回退逐帧读 Flash，同样使用固定节拍。
+- **保存到设备只存下一半帧**：保存模式（`ANIMSTREAM save=1;fps=N`）原先在每帧收完时同步写 LittleFS（单帧 40KB 写 Flash 阻塞 100~800ms），主循环被卡住期间 USB 接收队列溢出 → 10 帧 GIF 经常只存下 5~6 帧（甚至 1 帧），播放时缺帧、卡顿。v5.9.2 改为先把收到的帧拷贝到 PSRAM 缓存（最多 60 帧 ≈ 2.4MB），收到结束帧后一次性写入 `/anim/tmp.anim` 并回写文件头；上传期间主循环不再被 Flash 写阻塞。没有 PSRAM 时回退旧的逐帧写 Flash 流程。
+- **实时推流（不保存）丢帧 / 卡顿**：本板 `USBMode=default` 实为 TinyUSB `USBCDC`，默认 RX 队列只有 256 字节，推 GIF 帧时每帧 40KB 突发到达，主循环推屏（约 9ms）或其它耗时期间队列瞬间溢出丢字节 → 帧损坏 / 重同步丢帧；而且队列满时 `USBCDC::_onRX()` 的带超时入队会把 USB 接收拖慢到约 70KB/s（背靠背连续写时最明显）。v5.9.2 在 `setup()` 里把 RX 缓冲扩到 24KB，`ANIMSTREAM` 负载改为 4KB 批量读取（`Serial.read(buf, n)`）。实测 8fps 推流（帧间留 ≥40ms 空闲）连续 5 轮 20/20 帧全部收到。
+- **配置工具 / pc-agent 实时推流节奏**：受 USB 串口实时带宽（每帧 40KB 约 90ms）限制，实时推流节奏上限为 **8fps**，并且每帧后至少保留 40ms 空闲，避免连续写触发设备接收掉速；勾选“保存到设备”时按设定帧率（1–15fps）播放的是设备端离线动画，不受该上限影响。`pc-agent.py --gif` 的 `--fps` 上限同步改为 8（默认 8）。
+
+### 版本 / 工具 / 测试
+
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,680,192 字节**（占 2.625MB OTA 槽约 64%），全局变量 **103,676 字节（31%）**；固件二进制 SHA-256 `2955aef3ffad84ed5304cdc402efcfd781126fd8b07ea45a7ad00e02cf88565c`。
+- 真机验证（串口 + HTTP 助手）：内置动画页 30.7fps（1.5s 46 帧）；实时推流 8fps 连续 5 轮 20/20 帧全部收到（约 7.2–7.6fps、loopMax ≤ 177ms、无丢帧）；保存 10 帧 @10fps 10/10 帧写入成功，离线播放 3s 正好 30 帧（10.0fps，平均 9.3ms/帧、loopMax 11ms），保存 @15fps 播放 45 帧/3s（15.0fps）；离线播放期间叠加通知弹窗正常（滑入滑出约 30fps 补推）；WiFi（`Lolisi` 已连接、深圳）与 NVS 配置保留，天气 HTTPS 刷新正常（空闲堆约 97KB）。测试后已清除测试用离线动画。
+- 配置工具 v5.9.2：`TOOL_VERSION` / 界面版本默认 `v5.9.2`，演示模式 `5.9.2-demo` / protocol 12；GIF 卡片说明与实时推流节奏更新，保存等待 `waitDeviceOk` 提高到 9s；网页烧录工具标题同步到 v5.9.2；`pc-agent.py` v5.9.2 版本号与 `--fps` 上限（8）更新，`python -m py_compile` 通过。

@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.9.2 更新（动态屏保 GIF / 离线动画流畅度修复）**：
+① **修复“保存到设备”的 GIF 离线播放卡顿**：v5.9.0 的离线播放每帧都要 LittleFS 打开 / 定位 / 读 40KB（约 25ms）再推屏（约 9ms），而且帧间隔按“当前时间 + 周期”计算，读帧耗时全部叠加进间隔（10fps 实际只有约 7fps 且忽快忽慢）。v5.9.2 在播放前把整段离线动画一次缓存到 PSRAM（最多 60 帧 ≈ 2.4MB），直接从 PSRAM 推帧，并按固定节拍调度（落后超过 2 个周期才重新对齐）；无 PSRAM 时回退逐帧读 Flash。
+② **修复保存到设备时只存下一半帧**：原先每收完一帧就同步写 LittleFS（单帧阻塞 100~800ms），期间 USB 接收队列溢出导致 10 帧 GIF 经常只存下 5~6 帧。v5.9.2 改为先把帧缓存在 PSRAM（最多 60 帧），收到结束帧后一次性写入 `/anim/custom.anim`；上传期间主循环不再被 Flash 写阻塞。
+③ **修复实时推流丢帧 / 卡顿**：USB CDC 默认 RX 队列只有 256 字节，推流每帧 40KB 突发到达时推屏 / 其它耗时期间瞬间溢出丢字节。v5.9.2 把 RX 缓冲扩到 24KB，`ANIMSTREAM` 负载改为 4KB 批量读取；实测 8fps 推流全程不掉帧。配置工具 / `pc-agent.py` 实时推流节奏上限改为 **8fps** 且每帧后至少留 40ms 空闲（背靠背连续写会把设备接收拖慢成约 1fps）；勾选“保存到设备”后离线播放按设定帧率（最高 15fps）不受此限制。
+④ **版本 / 协议**：固件 / 配置工具 / `pc-agent.py` 升级到 **v5.9.2**，串口 **protocol 12** 不变，向后兼容 v5.9.1。
+
 **v5.9.1 更新（桌面助手通知弹窗修复与重设计）**：
 ① **修复通知 / OTA 浮层频闪**：v5.9.0 在 `uiPush()` 推完页面帧后又直接往屏幕刷浮层，且 `assistantDisplayTick()` 每 120ms 再刷一次，页面帧（静态页保活、天气 / 音乐 / 时钟等 20–30fps 页面）不停把浮层擦掉再重画，形成明显频闪。v5.9.1 改为在 `uiPush()` 中先把浮层画进离屏画布 `ui`，再整帧一次 `pushSprite()` 推屏；`assistantDisplayTick()` 只负责在通知出现、滑入 / 滑出动画期间、到期以及 OTA 状态变化时请求重绘；自定义动画帧仍把浮层直接叠加到屏幕。
 ② **通知弹窗重新设计**：居中深蓝卡片（投影 + 顶部高光 + 双层主题色描边 + 左侧发光竖条），标题行呼吸圆点 + “通知” + 右侧 `ASSISTANT` + 分隔线，正文按宽度自动换行最多 3 行，底部剩余时间进度条带亮色进度头，卡片高度随行数自适应；滑入 220ms（ease-out）/ 滑出 180ms（ease-in）动画；OTA 进度浮层同步换新（标题 + 百分比 + 渐变进度条 + 提示）。
@@ -88,13 +94,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.9.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.9.2-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.9.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.9.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.1-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.1.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.2-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.2.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -116,7 +122,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.9.1 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.9.2 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -188,7 +194,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   完整菜单含 26 项：显示页面（8 页，手柄模式含游戏中心）、自动轮播、背光亮度、WiFi 开关、在线天气、天气样式、立即刷新天气、开机动画（4 种风格循环切换）、按键声音、LED、动态屏保、表盘样式、计时蜂鸣、秒表、秒表归零、倒计时、倒计时时长、清空倒计时、倒计时动画、报警音效、结束报警、日历样式、播放器样式、清除自定义动画、恢复出厂设置、退出。菜单打开时暂停自动轮播、编码器不输出 HID。
 - **编码器日常操作（v5.1.0；v5.5 时钟工具界面扩展）**：**双击**切换下一个可用显示页面（写入 NVS 并上报 `DISP:PAGE`）；**长按 0.65 秒**打开当前模式快捷设置（游戏页仍退出）；**短按**执行原配置动作（延后约 0.3 秒等待双击判定）。时钟秒表 / 倒计时全屏界面内：**单击暂停 / 继续，长按退回时钟表盘**。
   **短按**执行原配置动作（会延后约 0.3 秒等待双击判定）。8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
-- **电脑端伴侣 `pc-agent.py`（v5.9.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（1–15 fps，最多 10 帧）；v5.9.0 默认监听前台窗口并发送 `SCENE <exe>` 驱动设备情景配置自动切换（`--no-scene-watch` 关闭、`--scene-interval` 调整间隔）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
+- **电脑端伴侣 `pc-agent.py`（v5.9.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（实时推流 1–8 fps，最多 10 帧）；v5.9.0 默认监听前台窗口并发送 `SCENE <exe>` 驱动设备情景配置自动切换（`--no-scene-watch` 关闭、`--scene-interval` 调整间隔）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
   后台游戏 / 音乐桥（默认开启，`--no-game-bridge` 关闭）：ETS2 共享内存 + CS2 GSI HTTP（自动写入 `gamestate_integration_macropad.cfg`，端口 3052）→ 设备 UDP `20779`；SMTC 音乐信息 + 网易云 LRC 同步歌词 → UDP `20780`（酷狗 20.1.x 的 SMTC 时间轴恒为 0，v5.5 起额外通过只读内存时间轴读取播放位置 / 总时长，歌词随进度滚动）。v5.5 起 pc-agent 从串口 `WIFI?` 自动读取设备当前 IP 并用于 UDP 发送，同时在 IP 变化时自动更新 DiRT Rally 2.0 `hardware_settings_config.xml` 的 `<udp ... port="20778">` 目标地址（每 20 秒复核，设备换 IP 不再需要手动改游戏配置）。
   附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行）。
   游戏遥测桥是独立线程，配置工具占用串口时仍能通过 WiFi 更新游戏页；不运行 pc-agent 时 DiRT 直连、设备端 WiFi 天气与内置动画照常工作。
@@ -432,12 +438,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.9.1.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.9.1-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.9.2.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.9.2-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.1-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.2-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录
@@ -510,8 +516,8 @@ python pc-tool/pc-agent.py --port COM5 --city Beijing
 # 用经纬度 + 屏幕顶栏地点名
 python pc-tool/pc-agent.py --port COM5 --lat 39.90 --lon 116.40 --city-label Beijing
 
-# 推电脑状态 + 循环播放 GIF / 图片（160x128、1–15 fps，默认 10）
-python pc-tool/pc-agent.py --port COM5 --gif cat.gif --fps 12
+# 推电脑状态 + 循环播放 GIF / 图片（160x128、实时推流 1–8 fps，默认 8）
+python pc-tool/pc-agent.py --port COM5 --gif cat.gif --fps 8
 
 # 推一轮状态/天气并完整推一遍 GIF 后退出
 python pc-tool/pc-agent.py --port COM5 --gif cat.gif --once

@@ -172,6 +172,15 @@
  *     呼吸圆点 + “通知” + ASSISTANT 标题行、分隔线、最多 3 行自动换行正文、底部剩余时间进度条；
  *     滑入 220ms ease-out / 滑出 180ms ease-in 动画，卡片高度随行数自适应
  *   - OTA 进度浮层同步换新外观（标题 + 百分比 + 渐变进度条 + 提示），完成 / 失败状态共用同一套卡片样式
+ *
+ * v5.9.2 变更要点（动态屏保 GIF / 离线动画流畅度修复，protocol 12 不变）：
+ *   - 修复离线动画（保存到设备的 GIF）卡顿：整段动画一次缓存到 PSRAM 后直接推帧，不再每帧 LittleFS open/seek/read 40KB；
+ *     按固定节拍调度（上一帧目标时间 + 周期），不再把读帧 / 推帧耗时叠加进帧间隔；无 PSRAM 时回退逐帧读 Flash 同样固定节拍
+ *   - 修复保存到设备时只存下一半帧：保存模式先把收到的帧缓存在 PSRAM（最多 60 帧），END 时一次性写入 LittleFS 并回写文件头，
+ *     上传期间主循环不再被 Flash 写入阻塞；没有 PSRAM 时回退旧的逐帧写 Flash 流程
+ *   - 修复实时推流丢帧 / 卡顿：USB CDC RX 缓冲从默认 256B 扩到 24KB，ANIMSTREAM 负载改为 4KB 批量读取（Serial.read(buf,n)），
+ *     实测 5~8fps 推流全程不掉帧（更高帧率受 USB 串口实时带宽限制；配置工具 / pc-agent 已把实时推流节奏限制为 ≤8fps 并保证帧间空闲）
+ *   - 通知 / OTA 浮层在离线动画播放期间同样按 ~30fps 补推滑入滑出动画；v5.9.1 的通知弹窗合成进离屏画布修复保持不变
  */
 
 #include <Preferences.h>
@@ -201,7 +210,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.9.1"
+#define FW_VERSION "5.9.2"
 #define FW_BUILD   "2026-12-21"
 #define FW_PROTOCOL 12
 
@@ -993,6 +1002,15 @@ File animSaveFile;
 uint16_t animSaveFrames = 0;
 uint16_t animSaveFps = 10;
 bool animStoredMetaValid = false;
+// v5.9.2：离线动画整段缓存到 PSRAM（最多 60 帧 × 40960B ≈ 2.4MB），播放时直接推帧，
+// 不再每帧 LittleFS open + seek + read 40KB（实测每帧读 Flash 约 25ms，叠加帧间隔后拖慢并抖动）
+uint8_t* animStoreCache = nullptr;
+uint16_t animStoreCacheFrames = 0;
+bool animStoreCacheTried = false;
+// v5.9.2：保存到设备时先把收到的帧缓存在 PSRAM（最多 2.4MB），END 时一次写入 LittleFS，
+// 上传期间主循环不再被 Flash 写入阻塞（之前逐帧写 Flash 阻塞 100~800ms，接收队列溢出 → 只存下一半帧）
+uint8_t* animSaveBuf = nullptr;
+uint16_t animSaveBufFrames = 0;
 
 // ---- OTA 无线升级 ----
 enum OtaState : uint8_t { OTA_IDLE = 0, OTA_CHECKING, OTA_DOWNLOADING, OTA_DONE, OTA_ERROR };
@@ -1802,11 +1820,37 @@ bool animStoreReadHeader(AnimStoreHeader& hdr) {
          hdr.frames > 0 && hdr.frames <= ANIM_STORE_MAX_FRAMES && hdr.fps >= 1 && hdr.fps <= 30;
 }
 
+void animStoreCacheFree() {
+  if (animStoreCache) { heap_caps_free(animStoreCache); animStoreCache = nullptr; }
+  animStoreCacheFrames = 0;
+  animStoreCacheTried = false;
+}
+
+// 把整段离线动画一次读入 PSRAM；PSRAM 不足 / 没有 PSRAM 时返回 false（回退逐帧读 Flash）
+bool animStoreCacheLoad() {
+  animStoreCacheFree();
+  animStoreCacheTried = true;
+  if (!fsReady || !psramFound() || animStoredFrames == 0 || animStoredFrames > ANIM_STORE_MAX_FRAMES) return false;
+  const size_t total = (size_t)animStoredFrames * ANIM_FRAME_BYTES;
+  if (ESP.getFreePsram() < total + 262144UL) return false;
+  File f = LittleFS.open(FS_ANIM_PATH, "r");
+  if (!f) return false;
+  uint8_t* buf = reinterpret_cast<uint8_t*>(heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buf) { f.close(); return false; }
+  bool ok = f.seek((uint32_t)sizeof(AnimStoreHeader)) && (f.read(buf, total) == (int)total);
+  f.close();
+  if (!ok) { heap_caps_free(buf); return false; }
+  animStoreCache = buf;
+  animStoreCacheFrames = animStoredFrames;
+  return true;
+}
+
 void animStoreLoadMeta() {
   animStoredActive = false;
   animStoredFrames = 0;
   animStoredFps = 10;
   animStoredMetaValid = false;
+  animStoreCacheFree();
   AnimStoreHeader hdr{};
   if (!animStoreReadHeader(hdr)) return;
   animStoredFrames = hdr.frames;
@@ -1833,10 +1877,13 @@ void animStoreDelete() {
   animStoredFrames = 0;
   animStoredMetaValid = false;
   animStorePlayIdx = 0;
+  animStoreCacheFree();
 }
 
 void animStoreAbortSave() {
   if (animSaveFile) animSaveFile.close();
+  if (animSaveBuf) { heap_caps_free(animSaveBuf); animSaveBuf = nullptr; }
+  animSaveBufFrames = 0;
   if (fsReady) LittleFS.remove(FS_ANIM_TMP);
   animSaveMode = false;
   animSaveFrames = 0;
@@ -6758,18 +6805,22 @@ void drawBuiltinAnim(uint32_t now) {
 }
 
 
-void displayPushAnimFrame() {
-  if (!animFrameBuf) return;
-  // animFrameBuf 是电脑发来的**大端** RGB565 字节流（每个像素 [高字节, 低字节]），
+// 把一帧 160×128 RGB565（大端，40KB）画面直推屏幕并叠加弹窗 / 通知浮层
+void displayPushAnimFrameFrom(const uint8_t* frame) {
+  if (!frame) return;
+  // 帧数据是电脑发来的**大端** RGB565 字节流（每个像素 [高字节, 低字节]），
   // ST7735S 的像素流正好也是大端：必须以 swapBytes=false 原样推给屏幕。
   // v5.2 这里误用了 setSwapBytes(true)，会把每个像素的高低字节交换，导致图片 / GIF 颜色错乱。
   tft.setSwapBytes(false);
   const uint32_t t0 = micros();
-  tft.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(animFrameBuf));
+  tft.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(frame));
   perfNotePush((uint32_t)(micros() - t0));
   // 自定义帧 / GIF 直接推送到屏幕，模式切换弹窗同样叠加显示在帧上
   drawOverlayToastOn(&tft, millis());
   assistantOverlayPush(&tft);
+}
+void displayPushAnimFrame() {
+  displayPushAnimFrameFrom(animFrameBuf);
 }
 
 void drawAnimPage(uint32_t now) {
@@ -10661,18 +10712,42 @@ void displayTick(uint32_t now) {
       return;
     }
     if (animStreamActive) return;       // 正在收流：先不抢 SPI，等第一帧
-    // v5.9.0：LittleFS 离线动画循环播放（每帧从 flash 读入 animFrameBuf 再推送）
-    if (!animHasFrame && animStoredActive && animFrameBuf && animStoredFrames > 0) {
+    // v5.9.0：LittleFS 离线动画循环播放
+    // v5.9.2：整段动画缓存到 PSRAM 后直接推帧（不卡顿）；按固定节拍调度，不再把读帧 / 推帧耗时叠加到帧间隔；
+    //         无 PSRAM 时回退逐帧读 Flash（同样固定节拍）
+    if (!animHasFrame && animStoredActive && (animFrameBuf || animStoreCache) && animStoredFrames > 0) {
+      if (!animStoreCacheTried) animStoreCacheLoad();
+      const bool useCache = (animStoreCache && animStoreCacheFrames == animStoredFrames);
+      const uint32_t period = 1000UL / (uint32_t)(animStoredFps ? animStoredFps : 10);
+      // 通知 / OTA 浮层滑入滑出期间，按 ~30fps 补推当前帧让动画跟手
+      if ((overlaySliding || assistantOverlayAnimating(now)) && (uint32_t)(now - disp.lastDraw) >= 33UL) {
+        disp.lastDraw = now;
+        const uint16_t shownIdx = (uint16_t)((animStorePlayIdx + animStoredFrames - 1) % animStoredFrames);
+        if (useCache) displayPushAnimFrameFrom(animStoreCache + (size_t)shownIdx * ANIM_FRAME_BYTES);
+        else if (animStoreLoadFrame(shownIdx)) displayPushAnimFrame();
+        return;
+      }
       if ((int32_t)(now - animStoreNextAt) >= 0) {
-        if (animStoreLoadFrame(animStorePlayIdx)) {
+        const uint16_t idx = animStorePlayIdx;
+        // 固定节拍：在上一帧目标时间上累加 period；如果已经落后超过 2 个周期（卡顿 / 切页）则重新对齐
+        if ((uint32_t)(now - animStoreNextAt) > period * 2UL) animStoreNextAt = now + period;
+        else animStoreNextAt += period;
+        if (useCache) {
           animStorePlayIdx = (uint16_t)((animStorePlayIdx + 1) % animStoredFrames);
-          animStoreNextAt = now + (1000UL / (uint32_t)(animStoredFps ? animStoredFps : 10));
+          disp.lastDraw = now;
+          disp.dirty = false;
+          displayPushAnimFrameFrom(animStoreCache + (size_t)idx * ANIM_FRAME_BYTES);
+          return;
+        }
+        if (animStoreLoadFrame(idx)) {
+          animStorePlayIdx = (uint16_t)((animStorePlayIdx + 1) % animStoredFrames);
           disp.lastDraw = now;
           disp.dirty = false;
           displayPushAnimFrame();
           return;
         } else {
           animStoredActive = false;
+          animStoreCacheFree();
         }
       }
       return;
@@ -12699,23 +12774,32 @@ void cmdAnimStream(const String& args) {
   if (save) {
     if (!fsReady) { txErr("no fs"); return; }
     LittleFS.mkdir("/anim");
-    animSaveFile = LittleFS.open(FS_ANIM_TMP, "w");
-    if (!animSaveFile) { txErr("fs open failed"); return; }
-    AnimStoreHeader hdr{};
-    hdr.magic = ANIM_STORE_MAGIC;
-    hdr.fps = (uint16_t)fps;
-    hdr.frames = 0;
-    hdr.frameBytes = ANIM_FRAME_BYTES;
-    hdr.reserved = 0;
-    if (animSaveFile.write((const uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr)) {
-      animSaveFile.close();
-      LittleFS.remove(FS_ANIM_TMP);
-      txErr("fs write failed");
-      return;
-    }
-    animSaveMode = true;
     animSaveFrames = 0;
     animSaveFps = (uint16_t)fps;
+    // v5.9.2：优先把帧缓存到 PSRAM（最多 60 帧 ≈ 2.4MB），END 时一次写入 LittleFS；
+    // 没有 PSRAM / 空间不足时回退旧流程（边收边写 Flash）
+    const size_t saveTotal = (size_t)ANIM_STORE_MAX_FRAMES * ANIM_FRAME_BYTES;
+    if (psramFound() && ESP.getFreePsram() > saveTotal + 262144UL) {
+      animSaveBuf = reinterpret_cast<uint8_t*>(heap_caps_malloc(saveTotal, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    animSaveBufFrames = 0;
+    if (!animSaveBuf) {
+      animSaveFile = LittleFS.open(FS_ANIM_TMP, "w");
+      if (!animSaveFile) { txErr("fs open failed"); return; }
+      AnimStoreHeader hdr{};
+      hdr.magic = ANIM_STORE_MAGIC;
+      hdr.fps = (uint16_t)fps;
+      hdr.frames = 0;
+      hdr.frameBytes = ANIM_FRAME_BYTES;
+      hdr.reserved = 0;
+      if (animSaveFile.write((const uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr)) {
+        animSaveFile.close();
+        LittleFS.remove(FS_ANIM_TMP);
+        txErr("fs write failed");
+        return;
+      }
+    }
+    animSaveMode = true;
   }
 
   // 自动切到动画页并记住，电脑推流时用户直接看到动图
@@ -12991,7 +13075,7 @@ void handleAnimStream(uint32_t now) {
     return;
   }
 
-  static uint8_t chunk[768];
+  static uint8_t chunk[4096];      // v5.9.2：4096B 批量搬运（减少循环 / 拷贝次数）
   int budget = 32768;
   while (budget > 0) {
     // 像素负载：按串口当前可用字节批量搬运
@@ -13002,12 +13086,8 @@ void handleAnimStream(uint32_t now) {
       if (want > avail) want = avail;
       if (want > (int)sizeof(chunk)) want = (int)sizeof(chunk);
       if (want > budget) want = budget;
-      int got = 0;
-      while (got < want) {
-        int c = Serial.read();
-        if (c < 0) break;
-        chunk[got++] = (uint8_t)c;
-      }
+      // v5.9.2：批量读取（USBCDC::read(buf,n) 内部循环取队列，比逐字节 Serial.read() 快一个量级）
+      int got = (int)Serial.read(chunk, (size_t)want);
       if (got <= 0) break;
       memcpy(animFrameBuf + animPayloadRead, chunk, (size_t)got);
       animPayloadRead += (uint32_t)got;
@@ -13019,9 +13099,17 @@ void handleAnimStream(uint32_t now) {
         animHasFrame = true;
         animFrameDirty = true;
         animFramesReceived++;
-        if (animSaveMode && animSaveFile && animSaveFrames < ANIM_STORE_MAX_FRAMES) {
-          if (animSaveFile.write(animFrameBuf, ANIM_FRAME_BYTES) == ANIM_FRAME_BYTES) animSaveFrames++;
-          else { animStoreAbortSave(); }
+        if (animSaveMode && animSaveFrames < ANIM_STORE_MAX_FRAMES) {
+          if (animSaveBuf) {
+            // v5.9.2：先拷贝进 PSRAM 缓存（约 1ms），不阻塞接收；END 时统一写 Flash
+            memcpy(animSaveBuf + (size_t)animSaveFrames * ANIM_FRAME_BYTES, animFrameBuf, ANIM_FRAME_BYTES);
+            animSaveFrames++;
+            animSaveBufFrames = animSaveFrames;
+          } else if (animSaveFile && animSaveFile.write(animFrameBuf, ANIM_FRAME_BYTES) == ANIM_FRAME_BYTES) {
+            animSaveFrames++;
+          } else {
+            animStoreAbortSave();
+          }
         }
       }
       continue;
@@ -13051,7 +13139,48 @@ void handleAnimStream(uint32_t now) {
         if (animSaveMode) {
           animSaveMode = false;
           bool committed = false;
-          if (animSaveFile) {
+          if (animSaveBuf) {
+            // v5.9.2：END 时把 PSRAM 缓存的整段帧一次写入 /anim/tmp.anim，再改名为正式文件
+            const uint16_t nFrames = animSaveFrames;
+            bool okAll = false;
+            if (nFrames > 0 && fsReady) {
+              File f = LittleFS.open(FS_ANIM_TMP, "w");
+              if (f) {
+                AnimStoreHeader hdr{};
+                hdr.magic = ANIM_STORE_MAGIC;
+                hdr.fps = animSaveFps;
+                hdr.frames = nFrames;
+                hdr.frameBytes = ANIM_FRAME_BYTES;
+                hdr.reserved = 0;
+                okAll = (f.write((const uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr));
+                for (uint16_t i = 0; okAll && i < nFrames; i++) {
+                  watchdogFeed();
+                  okAll = (f.write(animSaveBuf + (size_t)i * ANIM_FRAME_BYTES, ANIM_FRAME_BYTES) == ANIM_FRAME_BYTES);
+                }
+                f.close();
+              }
+            }
+            if (okAll && fsReady) {
+              LittleFS.remove(FS_ANIM_PATH);
+              if (LittleFS.rename(FS_ANIM_TMP, FS_ANIM_PATH)) {
+                animStoredFrames = nFrames;
+                animStoredFps = animSaveFps;
+                animStoredMetaValid = true;
+                animStoredActive = true;
+                animStorePlayIdx = 0;
+                animStoreNextAt = 0;
+                animStoreCacheFree();    // 下次播放时重新缓存新保存的动画
+                animHasFrame = false;
+                animFrameDirty = false;
+                disp.dirty = true;
+                committed = true;
+                Serial.printf("[ANIM] stored %u frames @ %u fps\n", (unsigned)animStoredFrames, (unsigned)animStoredFps);
+              }
+            }
+            heap_caps_free(animSaveBuf);
+            animSaveBuf = nullptr;
+            animSaveBufFrames = 0;
+          } else if (animSaveFile) {
             if (animSaveFrames > 0) {
               AnimStoreHeader hdr{};
               hdr.magic = ANIM_STORE_MAGIC;
@@ -13071,6 +13200,7 @@ void handleAnimStream(uint32_t now) {
                   animStoredActive = true;
                   animStorePlayIdx = 0;
                   animStoreNextAt = 0;
+                  animStoreCacheFree();    // 下次播放时重新缓存新保存的动画
                   animHasFrame = false;
                   animFrameDirty = false;
                   disp.dirty = true;
@@ -13512,6 +13642,11 @@ void bootAnimation() {
 
 // ================= Setup =================
 void setup() {
+  // v5.9.2：USB CDC 默认 RX 队列只有 256 字节！推 GIF 帧时每帧 40KB 突发到达，主循环推屏（约 9ms）
+  // 或其它耗时期间 256 字节瞬间溢出 → 丢字节 → 帧损坏 / 重同步丢帧 → 卡顿。
+  // 实测（TinyUSB USBCDC）：RX 队列 16KB 只有 ~90KB/s，≥24KB 可到 ~450KB/s（5~8fps 推流全程不掉帧）；
+  // 这里在 begin() 之前把 RX 缓冲扩到 24KB（内部 RAM 允许范围内留足 HTTPS 天气 / OTA 的堆空间）。
+  Serial.setRxBufferSize(24576);
   Serial.begin(115200);
 #if defined(ARDUINO_USB_MODE) && (ARDUINO_USB_MODE == 0)
   Serial.onEvent(ARDUINO_USB_CDC_LINE_STATE_EVENT, cdcLineStateEvent);

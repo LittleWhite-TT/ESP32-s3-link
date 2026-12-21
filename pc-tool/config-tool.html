@@ -833,7 +833,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp">
         </div>
         <div class="grow" style="min-width:110px;max-width:150px">
-          <label class="field" for="gifFps">GIF 推流帧率（1–15）</label>
+          <label class="field" for="gifFps">GIF 播放帧率（1–15；实时推流节奏上限 8fps）</label>
           <input type="number" id="gifFps" min="1" max="15" step="1" value="10" style="width:100%">
         </div>
       </div>
@@ -853,6 +853,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         推流期间串口由本页占用：配置工具的其他轮询 / 命令会暂停，设备只接收二进制动画帧；点“停止推流”或“断开设备”即结束并保持最后一帧。
         若启用了共享串口开机自启的 <code>pc-agent.py</code>，无需停止脚本（它会自动等待）；推流期间请保持本标签页在前台。
         勾选“保存到设备”时会把帧写入设备 LittleFS（<code>/anim/custom.anim</code>），上传完成后由设备本地循环播放，重启 / 断电不丢失；未勾选时自定义帧只在内存，重启后回到所选内置动画。可在动态屏保页长按选择内置动画，或用「清除离线动画」/「全部设置 → 清除自定义动画」恢复。
+        <b>流畅度（v5.9.2）：</b>实时推流每帧 40KB（约 90ms USB 传输），节奏自动限制在 <b>8fps</b> 并保证帧间至少 40ms 空闲；勾选“保存到设备”后由设备整段缓存到 PSRAM 按设定帧率（最高 15fps）直接推屏，不受实时推流带宽限制。
       </div>
     </div>
 
@@ -1251,9 +1252,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.9.1';
+const TOOL_VERSION = '5.9.2';
 const UI_VERSIONS = [
-  { id: 'v5.9.1', label: 'v5.9.1 · 最新固件（通知弹窗修复频闪 + 新卡片外观；含 v5.9.0 OTA 升级 / 离线动画 / 情景配置 Profiles / 桌面助手等全部功能），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.9.2', label: 'v5.9.2 · 最新固件（GIF / 离线动画流畅度修复 + 通知弹窗无频闪新卡片；含 v5.9.0 OTA 升级 / 离线动画 / 情景配置 Profiles / 桌面助手等全部功能），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', label: 'v5.8.2 · 历史固件（异步天气 / 4 种开机动画 / 看门狗诊断 / WiFi 十六进制凭据）', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
@@ -1951,7 +1952,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.1', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.2', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -1970,7 +1971,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.9.1-demo', build: 'demo', protocol: 12,
+      version: '5.9.2-demo', build: 'demo', protocol: 12,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2005,7 +2006,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.9.1-demo',
+      version: '5.9.2-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2528,21 +2529,21 @@ async function demoCommand(cmd) {
     return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.1' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.2' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.9.1'); o.pending = o.tag || 'v5.9.1'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.9.2'); o.pending = o.tag || 'v5.9.2'; }
     }
-    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.9.1' };
+    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.9.2' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.9.1', latest: 'v5.9.1', update: false };
+    return { current: '5.9.2', latest: 'v5.9.2', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.9.1'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.9.2'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -2603,7 +2604,7 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant'];
-  state.version = '5.9.1-demo';
+  state.version = '5.9.2-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3554,7 +3555,7 @@ async function startGifStream() {
         setGifStatus('正在保存到设备：' + gif.fileName + ' · 第 ' + (i + 1) + '/' + frames.length + ' 帧…');
         await delay(90);
       }
-      const okp = waitDeviceOk(4000);
+      const okp = waitDeviceOk(9000);
       await writer.write(ANIM_END_BYTES);
       await okp;
     } catch (e) {
@@ -3607,19 +3608,22 @@ async function startGifStream() {
 
   gif.loopPromise = (async () => {
     const writer = serial.writer;
-    const frameMs = 1000 / fps;
+    // v5.9.2：USB 串口实时推流节奏上限 8fps（设备实测每帧 40KB 约 90ms + 推屏约 9ms），
+    // 且每帧后至少留 40ms 空闲：背靠背连续写会把设备 USB 接收拖垮成 ~1fps 卡顿。
+    const paceFps = Math.min(fps, 8);
+    const frameMs = 1000 / paceFps;
     let idx = 0;
     let nextAt = performance.now();
     try {
       while (gif.playing && gif.runId === runId && serial.writer === writer && serial.port) {
         await writer.write(frames[idx]);
         gif.framesSent++;
-        setGifStatus('推流中：' + gif.fileName + ' · 第 ' + (idx + 1) + '/' + frames.length + ' 帧 · ' + fps + ' fps · 请保持本标签页在前台');
+        setGifStatus('推流中：' + gif.fileName + ' · 第 ' + (idx + 1) + '/' + frames.length + ' 帧 · ' + paceFps + ' fps' + (fps > paceFps ? '（设定 ' + fps + ' fps，实时推流上限 ' + paceFps + ' fps）' : '') + ' · 请保持本标签页在前台');
         idx = (idx + 1) % frames.length;
-        nextAt += frameMs;
-        const wait = nextAt - performance.now();
+        const now = performance.now();
+        nextAt = Math.max(nextAt + frameMs, now + 40);
+        const wait = nextAt - now;
         if (wait > 0) await delay(wait);
-        else if (wait < -frameMs * 2) nextAt = performance.now();
       }
     } catch (e) {
       if (gif.playing) {
