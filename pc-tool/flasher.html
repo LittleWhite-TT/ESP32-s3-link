@@ -291,10 +291,14 @@ function parseRelease(j) {
   const merged = assets.find(a => isFw(a, '-merged\\.bin')) || assets.find(a => /-merged\.bin$/i.test(a.name || ''));
   const app = assets.find(a => isFw(a, '\\.bin') && !/-merged\.bin$/i.test(a.name || '')) || assets.find(a => /\.bin$/i.test(a.name || '') && !/merged/i.test(a.name || ''));
   if (!merged) return null;
+  const tag = j.tag_name || '';
+  // raw.githubusercontent.com 带 Access-Control-Allow-Origin: *，浏览器可跨域下载并显示进度；
+  // GitHub Release 下载地址不带 CORS 头，仅作为 fallbackUrl 打开手动下载。
+  const mirrorUrl = (name) => `https://raw.githubusercontent.com/${REPO}/firmware-dist/firmware/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
   return {
-    tag: j.tag_name || '', name: j.name || j.tag_name || '', htmlUrl: j.html_url || `https://github.com/${REPO}/releases`,
+    tag, name: j.name || tag || '', htmlUrl: j.html_url || `https://github.com/${REPO}/releases`,
     publishedAt: j.published_at || '', body: j.body || '',
-    asset: { name: merged.name, url: merged.browser_download_url, size: merged.size || 0, digest: merged.digest || '' },
+    asset: { name: merged.name, url: tag ? mirrorUrl(merged.name) : merged.browser_download_url, fallbackUrl: merged.browser_download_url, size: merged.size || 0, digest: merged.digest || '' },
     appAsset: app ? { name: app.name, url: app.browser_download_url, size: app.size || 0 } : null
   };
 }
@@ -396,7 +400,8 @@ async function downloadReleaseFirmware() {
   const ctl = new AbortController();
   state.downloadAbort = ctl;
   try {
-    let resp = await fetch(r.asset.url, { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
+    const target = r.asset.url;
+    let resp = await fetch(target, { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const total = Number(resp.headers.get('content-length')) || r.asset.size || 0;
     const chunks = [];
@@ -430,7 +435,8 @@ async function downloadReleaseFirmware() {
   } catch (e) {
     const aborted = e && e.name === 'AbortError';
     logLine(`[下载] ${aborted ? '已取消' : '失败：' + (e && e.message ? e.message : e)}`, 'err');
-    ui.dlMeta.textContent = aborted ? '已取消下载' : '下载失败：' + (e && e.message ? e.message : e);
+    if (!aborted && r.asset.fallbackUrl) logLine(`[下载] 可到 Release 页面手动下载：${r.asset.fallbackUrl}（或点上方“查看 Release 说明”）`, 'info');
+    ui.dlMeta.textContent = aborted ? '已取消下载' : '下载失败：' + (e && e.message ? e.message : e) + '（可手动下载后选择本地文件）';
     setStatus(aborted ? '' : 'err', aborted ? '已取消下载' : '固件下载失败');
     if (!aborted) toast('固件下载失败：' + (e && e.message ? e.message : e), true);
   } finally {

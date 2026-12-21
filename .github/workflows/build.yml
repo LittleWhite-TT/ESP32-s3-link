@@ -60,6 +60,28 @@ jobs:
           (cd dist && sha256sum *.bin > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -lh dist
 
+      - name: Publish firmware mirror branch for the web flasher
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          MIRROR="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf /tmp/fwdist
+          if git clone --quiet --branch firmware-dist --single-branch "$MIRROR" /tmp/fwdist 2>/dev/null; then
+            echo "using existing firmware-dist branch"
+          else
+            git clone --quiet "$MIRROR" /tmp/fwdist
+            (cd /tmp/fwdist && git checkout --orphan firmware-dist && git rm -rf --quiet . || true)
+          fi
+          cd /tmp/fwdist
+          mkdir -p "firmware/${FW_TAG}"
+          cp "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}.bin" "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}-merged.bin" "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" "firmware/${FW_TAG}/"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "firmware/${FW_TAG}"
+          git commit -m "firmware ${FW_TAG}"
+          git push origin HEAD:firmware-dist
+
       - name: Prepare release notes
         run: |
           python3 - <<'PY'
