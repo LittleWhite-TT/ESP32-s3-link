@@ -802,3 +802,43 @@
 - 配置工具 v5.8.2：`TOOL_VERSION` / 界面版本默认 `v5.8.2`；演示模式 `5.8.2-demo` / protocol 11（演示 `INFO?` 提供 `bootStyles[]`、USB 身份、重启诊断与 `wifi-hex` 等能力位）；新增设备诊断区块与开机动画风格下拉；脚本通过 `node --check` 语法检查。
 - `pc-agent.py` v5.8.2：版本号与文档字符串升级，串口 / 遥测 / 音乐逻辑不变。
 - 说明：本版本完成编译验证与静态检查；烧录、看门狗 / 安全模式、4 种开机动画观感、网页烧录器实际烧录流程尚未在真机上逐项验证，建议升级前用网页烧录工具写入 `-merged.bin` 并保留串口日志。
+
+---
+
+## v5.9.0 — 2026-12-21（补短板 + 桌面小助手：OTA 无线升级 / LittleFS 离线资源 / 情景配置 / 内置 HTTP 助手）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.9.0；`FW_PROTOCOL` 升为 **12**（仅新增命令 / 字段，向后兼容）；`CONFIG_VERSION` 保持 5。**分区方案改为自定义 8MB 布局**（`firmware/ESP32-S3-MacroPad/partitions.csv`）：`nvs` / `otadata` / `app0`、`app1` 各 0x2A0000（2.625MB）/ `spiffs`（LittleFS）0x2A0000 / `coredump` 0x10000；FQBN 为 `USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`（16MB 模组同样选 8M，布局使用前 8MB；4MB 模组无法容纳双 OTA）。
+
+### 存储与 OTA（补短板）
+
+- **LittleFS 离线资源**：新增 `storageInit()` 挂载 `spiffs` 分区为 LittleFS（总容量 2.625MB）；`ANIMSTREAM save=1;fps=N`（fps 1–30）把每帧 40960 字节追加写入 `/anim/tmp.anim`，END 时回写帧数头并原子改名为 `/anim/custom.anim`（最多 60 帧），同时清除 RAM 自定义帧并立即切换为本地播放；重启后 `animStoreLoadMeta()` 自动恢复，动画页按保存帧率从 Flash 逐帧读取循环推送；超时 / 写入失败自动放弃并删除临时文件。
+- 新增 `ANIMSTORE?`（`exists / frames / fps / active / frameBytes`）与 `FS?`（`ready / total / used / animExists / animFrames / animFps / animActive`）；`ANIMCLEAR` 同时删除离线文件与 RAM 帧；`DISP?` 追加 `animStored / animStoredFrames / animStoredFps`。配置工具 GIF 卡片新增“保存到设备”复选框（逐帧 90ms 上传）、离线动画状态行与“清除离线动画”按钮。
+- **OTA 无线升级**：`OTA?`（状态 / 进度 / 目标版本 / 错误 / 待验证版本 / 运行分区）、`OTA check`（读取镜像 `latest.json` 比较版本）、`OTA update [tag=vX.Y.Z]`（缺省取最新）。升级在 core 0 独立任务 `otaTaskMain`（12KB 栈）中执行：读取 `firmware/<tag>/manifest.json` 的 `app.path`，依次从 Pages 同源镜像与 `raw.githubusercontent.com/firmware-dist` 下载应用 `.bin`，经 `Update` 写入备用 OTA 分区；主循环不阻塞，屏幕绘制 OTA 进度浮层（`assistantOverlayPush`），完成后 1.8 秒自动重启。
+- **回滚保护**：升级成功写入 NVS `otaPending=<tag>`；启动时 `otaRollbackCheck()` 在 `crashStreak >= 2` 且存在 `otaPending` 时切回另一 OTA 分区并重启；任意启动稳定运行 60 秒后清除 `otaPending` 并调用 `esp_ota_mark_app_valid_cancel_rollback()` 确认固件有效。
+- 配置工具“设备 / 备份”页新增 **OTA 无线升级** 卡片：检查更新、指定目标版本（留空升级最新）、开始升级（确认弹窗）、进度轮询（500ms，完成自动刷新配置）。
+
+### 情景配置 Profiles / Scenes
+
+- **Profiles**：`PROFILE?` / `PROFILE save=<name>` / `PROFILE load=<name>` / `PROFILE del=<name>`；保存时把 `coreCfg`（宏按键 / 手柄 / 键盘映射动作 / 双击长按 / 编码器 / 声音）、`neutralCfg`、`customCfg` 三个 NVS blob 打包为 `/profiles/<name>.bin`（魔数 + 版本 + CRC32，最多 12 个，名称 1–20 位 `A-Za-z0-9_-`）；加载时校验魔数 / CRC / 各 blob 有效性后写回 NVS 并重新加载到 RAM。当前方案记录在 NVS `activeProfile`。
+- **Scenes**：`/profiles/scenes.txt` 保存 `match=profile` 规则（最多 16 条，匹配前台程序名小写子串，首个匹配生效，无匹配回退到 `default` 方案）；`SCENE?` 查询、`SCENE add=<match>;profile=<name>` / `SCENE del=<match>` / `SCENE clear` / `SCENE on=0|1` 管理规则；`SCENE <exe>` 运行时由设备匹配并自动 `profileLoad`（NVS `sceneOn` 总开关）。
+- `pc-agent.py` v5.9.0：新增 `foreground_process_name()`（Win32 `GetForegroundWindow` + `QueryFullProcessImageNameW`），默认每 0.6 秒检测前台程序变化（`--scene-interval` / `--no-scene-watch`），仅在设备 `caps` 含 `profiles` 时发送 `SCENE <exe>`；普通模式、`--yield-port` 共享模式与 GIF 推流间均支持（仅前台程序变化时才占用串口）。
+- 配置工具新增 **情景配置 Profiles / Scenes** 卡片：保存当前配置为方案、加载 / 删除方案、添加 / 删除情景规则、启用开关与清除全部规则。
+
+### 桌面助手（内置 HTTP 服务）
+
+- 设备连上 WiFi 后在 80 端口启动 `WebServer`（断线 / 重连自动 stop / start），首页 `/` 返回内置移动端网页（深色卡片 UI，不依赖外网资源）。
+- API：`/api/status`（固件 / IP / 当前页 / 亮度 / 番茄钟 / 待办数量）、`/api/notify?text=...&beep=0|1&duration=..`（屏幕浮层通知 + 可选蜂鸣，UTF-8 中文按宽度自动换行最多 2 行，默认 4 秒）、`/api/page?n=0..7|status|pc|weather|anim|net|game|music|clock|next|prev`、`/api/bright?p=0..100`、`/api/pomodoro?action=start|pause|resume|stop|state&work=&break=&label=`（工作 / 休息自动切换，阶段结束屏幕通知 + 蜂鸣）、`/api/todo?action=list|add|toggle|del|clear|show&text=&idx=`（最多 20 条，保存在 `/assistant/todo.txt`，`show` 在屏幕显示未完成项）、`/api/type?text=...`（解锁状态下通过 `USBHIDKeyboard` 逐字输入 ASCII，最多 200 字符）。
+- 浮层渲染：`uiPush()` 与 `displayPushAnimFrame()` 末尾调用 `assistantOverlayPush(&tft)`，`assistantDisplayTick()` 在静态页面保活刷新并在通知 / OTA 结束后触发页面重绘清除；`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort`，caps 追加 `ota / littlefs / anim-store / profiles / assistant`。
+
+### 配置备份升级
+
+- 配置工具导出 JSON（`version: 3`）新增 `settings`：`bootStyle`、屏幕 `auto / bright / wxStyle / musicStyle / clockStyle / clockBeep / animPreset`、WiFi `ssid / enabled / wx / city / lat / lon / wxInterval / tz`（**不包含 WiFi 密码**）。
+- 导入时在原有按键 / 映射 / 自定义 / 声音恢复之后，按能力位依次发送 `BOOT style=`、`DISP auto=..;bright=..`、`WX style=`、`MUSIC style=`、`CLOCK style= / beep=`、`ANIM preset=` 与 `WIFI on=..;ssid_hex=..;city_hex=..;lat=..;lon=..;wx=..;wxinterval=..;tz_hex=..`（保留设备原密码）；旧版 JSON 仍兼容。
+
+### 版本 / 工具 / 测试
+
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：**1,677,391 字节**应用（占 2.625MB OTA 槽约 64%），全局变量 **100,308 字节（30%）**；应用 `.bin` 1,677,536 字节；bootloader / merged 镜像头为 DIO 80MHz / 8MB；分区表解码确认 `app0@0x10000(0x2A0000)` / `app1@0x2B0000(0x2A0000)` / `spiffs@0x550000(0x2A0000)` / `coredump@0x7F0000(0x10000)`。
+- 配置工具 v5.9.0：`TOOL_VERSION` / 界面版本默认 `v5.9.0`，归档 `pc-tool/archive/v5.8.2/config-tool.html`；演示模式 `5.9.0-demo` / protocol 12（新增 OTA、离线动画、Profiles / Scenes 演示状态与命令）；新增 OTA / 离线存储 / Profiles & Scenes / 桌面助手卡片及事件绑定，脚本通过 `node --check` / 无头 Chrome 演示模式点击测试（OTA 检查与模拟进度、保存方案、添加规则、清除离线动画均无异常）。
+- `pc-agent.py` v5.9.0：版本号、`--no-scene-watch` / `--scene-interval` 参数、前台程序监听与 `SCENE` 上报；`python -m py_compile` 通过。
+- 网页烧录器：工具标题更新到 v5.9.0，版本选择（v5.9.0 / v5.8.2 / 历史回填版本）保持不变；CI 工作流 FQBN 更新为自定义分区 + 8M，合并镜像参数 `--flash_size 8MB`。
+- 说明：OTA 下载 / 回滚、LittleFS 离线动画、情景自动切换、HTTP 助手与真机烧录尚未在硬件上逐项验证；需要 8MB / 16MB Flash 模组（N8R8 / N16R8），从 v5.8.2 升级必须整包烧录一次（分区表变化，不能用 OTA 从旧分区直接切到新布局）。

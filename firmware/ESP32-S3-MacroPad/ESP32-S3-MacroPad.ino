@@ -153,12 +153,27 @@
  *     不再被协议分隔符或 trim 破坏；旧明文字段保持兼容
  *   - USB 设置正式厂商 / 产品名（LittleWhite-TT / ESP32-S3 MacroPad）与基于 MAC 的唯一序列号，INFO? 可查询
  *   - FW_PROTOCOL 升级到 11，CONFIG_VERSION 保持 5；INFO? 追加 bootStyles / resetReason / bootCount / crashStreak 等诊断字段
+ *
+ * v5.9.0 变更要点（补短板 + 桌面小助手，protocol 12）：
+ *   - 10MB 级存储分区（8MB Flash 兼容）：双 OTA 应用槽 app0/app1（各 2.625MB）+ LittleFS storage（2.625MB）+ coredump
+ *   - OTA 无线升级：设备从 Pages / raw 镜像清单读取 app 镜像并写入备用 OTA 分区，进度显示在屏幕，完成后自动重启；
+ *     NVS otaPending 标记待验证，连续异常重启时自动回滚到另一分区，稳定运行 60 秒后清除标记
+ *   - LittleFS 离线资源：自定义动画帧可保存到设备（ANIMSTREAM save=1;fps=N），断电后自动循环播放；FS? / ANIMSTORE? 查询 / 清除
+ *   - 情景配置 Profiles + Scenes（LittleFS /profiles）：PROFILE 保存 / 加载 / 删除当前按键配置，SCENE 规则按前台程序自动切换方案（pc-agent 上报 SCENE <exe>）
+ *   - 桌面助手 Assistant：设备内置 HTTP 服务（端口 80）：手机 / 电脑网页遥控页面 / 亮度、发送中文通知（屏幕弹窗 + 蜂鸣）、
+ *     番茄钟、待办清单（LittleFS 持久化）、快捷文本（USB HID 键盘输入 ASCII）
+ *   - INFO? 追加 fs / ota / profiles / assistant 相关字段与能力位：ota / littlefs / anim-store / profiles / assistant
  */
 
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Update.h>
+#include <LittleFS.h>
+#include <WebServer.h>
+#include <esp_ota_ops.h>
 #include <time.h>
 #include "USB.h"
 #include "esp32-hal-tinyusb.h"
@@ -177,9 +192,43 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.8.2"
+#define FW_VERSION "5.9.0"
 #define FW_BUILD   "2026-12-21"
-#define FW_PROTOCOL 11
+#define FW_PROTOCOL 12
+
+// 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
+void displayApplyBrightness();
+void displaySaveSettings();
+static void assistantOverlayPush(lgfx::LovyanGFX* g);
+static const char* gameSelKeyName(int sel);
+static const char* gameSelTitle(int sel);
+void cmdDispQuery();
+void cmdPcQuery();
+void cmdWeatherQuery();
+void cmdWifiQuery();
+void cmdPerfQuery();
+static void perfReset();
+void cmdPcStats(const String& args);
+void cmdWeather(const String& args);
+void cmdDisp(const String& args);
+void cmdAnimStream(const String& args);
+void cmdAnimClear();
+void cmdAnimStoreQuery();
+void cmdFsQuery();
+void cmdOtaQuery();
+void cmdOtaCheck();
+void cmdOtaUpdate(const String& args);
+void cmdProfileQuery();
+void cmdProfile(const String& args);
+void cmdScene(const String& args);
+void cmdBootQuery();
+void cmdBoot(const String& args);
+void cmdWifiScan();
+void cmdWifiConnect();
+void cmdWifiReset();
+void cmdWifiRefresh();
+void cmdWifi(const String& args);
+void clockResetCountdown();
 
 // ================= 引脚定义 =================
 const int MODE_MACRO_PIN   = 8;
@@ -908,6 +957,82 @@ uint32_t animLastByteAt = 0;
 uint32_t animFramesReceived = 0;
 uint32_t animFramesDropped = 0;
 
+// ================= v5.9.0 存储 / OTA / 情景配置 / 桌面助手 =================
+// ---- LittleFS 离线动画存储 ----
+bool fsReady = false;
+const char* FS_ANIM_PATH    = "/anim/custom.anim";
+const char* FS_ANIM_TMP     = "/anim/tmp.anim";
+const char* FS_PROFILE_DIR  = "/profiles";
+const char* FS_SCENE_PATH   = "/profiles/scenes.txt";
+const char* FS_TODO_PATH    = "/assistant/todo.txt";
+const uint32_t ANIM_STORE_MAGIC = 0x3141504DUL;   // 字节序 'M''P''A''1'
+struct AnimStoreHeader {
+  uint32_t magic;
+  uint16_t fps;
+  uint16_t frames;
+  uint32_t frameBytes;
+  uint32_t reserved;
+};
+const uint16_t ANIM_STORE_MAX_FRAMES = 60;        // 60 × 40976 ≈ 2.4MB < 2.625MB
+bool animStoredActive = false;
+uint16_t animStoredFrames = 0;
+uint16_t animStoredFps = 10;
+uint16_t animStorePlayIdx = 0;
+uint32_t animStoreNextAt = 0;
+bool animSaveMode = false;
+File animSaveFile;
+uint16_t animSaveFrames = 0;
+uint16_t animSaveFps = 10;
+bool animStoredMetaValid = false;
+
+// ---- OTA 无线升级 ----
+enum OtaState : uint8_t { OTA_IDLE = 0, OTA_CHECKING, OTA_DOWNLOADING, OTA_DONE, OTA_ERROR };
+volatile OtaState otaState = OTA_IDLE;
+volatile int otaProgress = 0;
+char otaMsg[96] = "";
+char otaTargetTag[24] = "";
+TaskHandle_t otaTaskHandle = nullptr;
+uint32_t otaDoneAt = 0;
+uint32_t otaErrorAt = 0;
+const char* OTA_BASE_PAGES = "https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/firmware/";
+const char* OTA_BASE_RAW   = "https://raw.githubusercontent.com/LittleWhite-TT/ESP32-s3-link/firmware-dist/firmware/";
+
+// ---- 情景配置 Profiles / Scenes ----
+const uint8_t PROFILE_NAME_MAX = 20;
+const uint8_t PROFILE_MAX = 12;
+const uint8_t SCENE_MAX = 16;
+const uint32_t PROFILE_MAGIC = 0x3146504DUL;      // 'M''P''F''1'
+char activeProfile[24] = "";
+char sceneCurrent[48] = "";
+struct SceneRule { char match[32]; char profile[24]; };
+SceneRule sceneRules[SCENE_MAX];
+uint8_t sceneRuleCount = 0;
+bool sceneEnabled = true;
+
+// ---- 桌面助手（HTTP 服务 + 通知 / 番茄钟 / 待办） ----
+WebServer assistantWeb(80);
+bool assistantStarted = false;
+bool assistantRoutesRegistered = false;
+bool assistantWifiPrev = false;
+char assistantNotice[160] = "";
+uint32_t assistantNoticeUntil = 0;
+uint32_t assistantNoticeLastDraw = 0;
+bool assistantPomoRunning = false;
+bool assistantPomoPaused = false;
+uint8_t assistantPomoPhase = 0;                   // 0 专注 / 1 休息
+uint32_t assistantPomoRemainMs = 0;
+uint32_t assistantPomoLastTick = 0;
+uint16_t assistantPomoWorkMin = 25;
+uint16_t assistantPomoBreakMin = 5;
+char assistantPomoLabel[40] = "专注";
+const uint8_t ASSISTANT_TODO_MAX = 20;
+const uint8_t ASSISTANT_TODO_LEN = 96;
+char assistantTodoText[ASSISTANT_TODO_MAX][ASSISTANT_TODO_LEN];
+bool assistantTodoDone[ASSISTANT_TODO_MAX];
+uint8_t assistantTodoCount = 0;
+uint32_t assistantLastOverlayDraw = 0;
+uint32_t assistantLastOtaDraw = 0;
+
 // 编码器中间按键：短按执行配置动作 / 确认；长按进入屏幕系统菜单 / 菜单内返回取消；v5.1 双击切换显示页面
 bool encSwHeld = false;
 bool encSwLongFired = false;
@@ -1627,6 +1752,755 @@ void loadConfig() {
   if (prefs.getBytesLength("customCfg") != sizeof(CustomConfigBlob)) saveCustomConfigNVS();
 }
 
+// ================= v5.9.0 LittleFS 存储 / 离线动画 / 情景配置 =================
+struct ProfileFile {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t reserved;
+  CoreConfigBlob core;
+  NeutralConfigBlob neutral;
+  CustomConfigBlob custom;
+  uint32_t crc32;
+};
+
+bool storageInit() {
+  if (fsReady) return true;
+  fsReady = LittleFS.begin(true, "/littlefs", 10, "spiffs");
+  if (!fsReady) {
+    Serial.println("[FS] LittleFS mount failed");
+    return false;
+  }
+  LittleFS.mkdir("/anim");
+  LittleFS.mkdir("/profiles");
+  LittleFS.mkdir("/assistant");
+  Serial.printf("[FS] LittleFS ready: total=%lu used=%lu\n", (unsigned long)LittleFS.totalBytes(), (unsigned long)LittleFS.usedBytes());
+  return true;
+}
+
+// ---------- 离线动画文件 ----------
+bool animStoreReadHeader(AnimStoreHeader& hdr) {
+  if (!fsReady) return false;
+  File f = LittleFS.open(FS_ANIM_PATH, "r");
+  if (!f) return false;
+  bool ok = (f.read((uint8_t*)&hdr, sizeof(hdr)) == (int)sizeof(hdr));
+  f.close();
+  if (!ok) return false;
+  return hdr.magic == ANIM_STORE_MAGIC && hdr.frameBytes == ANIM_FRAME_BYTES &&
+         hdr.frames > 0 && hdr.frames <= ANIM_STORE_MAX_FRAMES && hdr.fps >= 1 && hdr.fps <= 30;
+}
+
+void animStoreLoadMeta() {
+  animStoredActive = false;
+  animStoredFrames = 0;
+  animStoredFps = 10;
+  animStoredMetaValid = false;
+  AnimStoreHeader hdr{};
+  if (!animStoreReadHeader(hdr)) return;
+  animStoredFrames = hdr.frames;
+  animStoredFps = hdr.fps;
+  animStoredMetaValid = true;
+  animStoredActive = true;
+  animStorePlayIdx = 0;
+  animStoreNextAt = 0;
+}
+
+bool animStoreLoadFrame(uint16_t idx) {
+  if (!fsReady || !animFrameBuf || idx >= animStoredFrames) return false;
+  File f = LittleFS.open(FS_ANIM_PATH, "r");
+  if (!f) return false;
+  uint32_t off = (uint32_t)sizeof(AnimStoreHeader) + (uint32_t)idx * (uint32_t)ANIM_FRAME_BYTES;
+  bool ok = f.seek(off) && (f.read(animFrameBuf, ANIM_FRAME_BYTES) == (int)ANIM_FRAME_BYTES);
+  f.close();
+  return ok;
+}
+
+void animStoreDelete() {
+  if (fsReady) { LittleFS.remove(FS_ANIM_PATH); LittleFS.remove(FS_ANIM_TMP); }
+  animStoredActive = false;
+  animStoredFrames = 0;
+  animStoredMetaValid = false;
+  animStorePlayIdx = 0;
+}
+
+void animStoreAbortSave() {
+  if (animSaveFile) animSaveFile.close();
+  if (fsReady) LittleFS.remove(FS_ANIM_TMP);
+  animSaveMode = false;
+  animSaveFrames = 0;
+}
+
+// ---------- 情景配置 Profiles / Scenes ----------
+bool validProfileName(const String& n) {
+  if (n.length() < 1 || n.length() > PROFILE_NAME_MAX) return false;
+  for (size_t i = 0; i < n.length(); i++) {
+    char c = n[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+  }
+  return true;
+}
+String profileFilePath(const String& name) { return String(FS_PROFILE_DIR) + "/" + name + ".bin"; }
+bool profileExists(const String& name) {
+  if (!fsReady || !validProfileName(name)) return false;
+  return LittleFS.exists(profileFilePath(name));
+}
+bool profileSave(const String& name) {
+  if (!fsReady || !validProfileName(name)) return false;
+  LittleFS.mkdir(FS_PROFILE_DIR);
+  saveCoreConfigNVS();
+  saveNeutralConfigNVS();
+  saveCustomConfigNVS();
+  ProfileFile pf{};
+  pf.magic = PROFILE_MAGIC;
+  pf.version = 1;
+  if (prefs.getBytes("coreCfg", &pf.core, sizeof(pf.core)) != sizeof(pf.core)) return false;
+  if (prefs.getBytes("neutralCfg", &pf.neutral, sizeof(pf.neutral)) != sizeof(pf.neutral)) return false;
+  if (prefs.getBytes("customCfg", &pf.custom, sizeof(pf.custom)) != sizeof(pf.custom)) return false;
+  pf.crc32 = 0;
+  pf.crc32 = crc32Calc((const uint8_t*)&pf, sizeof(pf));
+  File f = LittleFS.open(profileFilePath(name), "w");
+  if (!f) return false;
+  bool ok = (f.write((const uint8_t*)&pf, sizeof(pf)) == sizeof(pf));
+  f.close();
+  if (!ok) { LittleFS.remove(profileFilePath(name)); return false; }
+  strlcpy(activeProfile, name.c_str(), sizeof(activeProfile));
+  prefs.putString("activeProfile", activeProfile);
+  return true;
+}
+bool profileLoad(const String& name) {
+  if (!fsReady || !validProfileName(name)) return false;
+  File f = LittleFS.open(profileFilePath(name), "r");
+  if (!f) return false;
+  ProfileFile pf{};
+  bool ok = (f.read((uint8_t*)&pf, sizeof(pf)) == (int)sizeof(pf));
+  f.close();
+  if (!ok || pf.magic != PROFILE_MAGIC || pf.version != 1) return false;
+  uint32_t savedCrc = pf.crc32;
+  pf.crc32 = 0;
+  if (crc32Calc((const uint8_t*)&pf, sizeof(pf)) != savedCrc) return false;
+  CoreConfigBlob cb = pf.core;
+  NeutralConfigBlob nb = pf.neutral;
+  CustomConfigBlob ub = pf.custom;
+  if (!blobValid(cb, NVS_CORE_MAGIC, CONFIG_VERSION)) return false;
+  if (!blobValid(nb, NVS_NEUTRAL_MAGIC, CONFIG_VERSION_NEUTRAL)) return false;
+  if (!blobValid(ub, NVS_CUSTOM_MAGIC, CONFIG_VERSION_CUSTOM)) return false;
+  prefs.putBytes("coreCfg", &pf.core, sizeof(pf.core));
+  prefs.putBytes("neutralCfg", &pf.neutral, sizeof(pf.neutral));
+  prefs.putBytes("customCfg", &pf.custom, sizeof(pf.custom));
+  loadCoreConfigBlob();
+  loadNeutralConfigBlob();
+  loadCustomMacros();
+  validateNeutralMaps();
+  initAdvancedStates();
+  configDirty = false;
+  strlcpy(activeProfile, name.c_str(), sizeof(activeProfile));
+  prefs.putString("activeProfile", activeProfile);
+  disp.dirty = true;
+  return true;
+}
+bool profileDelete(const String& name) {
+  if (!fsReady || !validProfileName(name)) return false;
+  if (!LittleFS.exists(profileFilePath(name))) return false;
+  LittleFS.remove(profileFilePath(name));
+  if (strcmp(activeProfile, name.c_str()) == 0) { activeProfile[0] = '\0'; prefs.putString("activeProfile", ""); }
+  return true;
+}
+void sceneLoadRules() {
+  sceneRuleCount = 0;
+  sceneEnabled = prefs.getBool("sceneOn", true);
+  if (!fsReady) return;
+  File f = LittleFS.open(FS_SCENE_PATH, "r");
+  if (!f) return;
+  while (f.available() && sceneRuleCount < SCENE_MAX) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (!line.length() || line.startsWith("#")) continue;
+    int eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    String m = line.substring(0, eq); m.trim(); m.toLowerCase();
+    String p = line.substring(eq + 1); p.trim();
+    if (!m.length() || !validProfileName(p)) continue;
+    strlcpy(sceneRules[sceneRuleCount].match, m.c_str(), sizeof(sceneRules[sceneRuleCount].match));
+    strlcpy(sceneRules[sceneRuleCount].profile, p.c_str(), sizeof(sceneRules[sceneRuleCount].profile));
+    sceneRuleCount++;
+  }
+  f.close();
+}
+bool sceneSaveRules() {
+  if (!fsReady) return false;
+  LittleFS.mkdir(FS_PROFILE_DIR);
+  File f = LittleFS.open(FS_SCENE_PATH, "w");
+  if (!f) return false;
+  f.println("# match=profile (match 为前台程序名的一部分，不区分大小写)");
+  for (uint8_t i = 0; i < sceneRuleCount; i++) {
+    f.print(sceneRules[i].match); f.print("="); f.println(sceneRules[i].profile);
+  }
+  f.close();
+  prefs.putBool("sceneOn", sceneEnabled);
+  return true;
+}
+String sceneBaseNameLower(const String& raw) {
+  String s = raw;
+  s.trim();
+  int slash = s.lastIndexOf('/');
+  if (slash >= 0) s = s.substring(slash + 1);
+  slash = s.lastIndexOf('\\');
+  if (slash >= 0) s = s.substring(slash + 1);
+  s.toLowerCase();
+  if (s.length() > 47) s = s.substring(0, 47);
+  return s;
+}
+bool sceneApplyForExe(const String& exeRaw) {
+  String exe = sceneBaseNameLower(exeRaw);
+  if (!exe.length()) return false;
+  strlcpy(sceneCurrent, exe.c_str(), sizeof(sceneCurrent));
+  if (!sceneEnabled || !fsReady) return false;
+  String target = "";
+  for (uint8_t i = 0; i < sceneRuleCount; i++) {
+    if (exe.indexOf(sceneRules[i].match) >= 0) { target = sceneRules[i].profile; break; }
+  }
+  if (!target.length()) target = "default";
+  if (!target.length() || target == activeProfile || !profileExists(target)) return false;
+  bool ok = profileLoad(target);
+  if (ok) Serial.printf("[SCENE] %s -> profile %s\n", exe.c_str(), target.c_str());
+  return ok;
+}
+
+// ================= v5.9.0 OTA 无线升级（Pages / raw 镜像 + 回滚保护） =================
+bool otaJsonGetString(const String& js, const char* key, String& out) {
+  String pat = String("\"") + key + "\":\"";
+  int i = js.indexOf(pat);
+  if (i < 0) return false;
+  i += pat.length();
+  int e = js.indexOf('"', i);
+  if (e < 0) return false;
+  out = js.substring(i, e);
+  return true;
+}
+bool otaJsonGetLong(const String& js, const char* key, long& out) {
+  String pat = String("\"") + key + "\":";
+  int i = js.indexOf(pat);
+  if (i < 0) return false;
+  i += pat.length();
+  while (i < (int)js.length() && (js[i] == ' ' || js[i] == '\t')) i++;
+  long v = 0;
+  bool any = false;
+  while (i < (int)js.length() && js[i] >= '0' && js[i] <= '9') { v = v * 10 + (js[i] - '0'); any = true; i++; }
+  if (!any) return false;
+  out = v;
+  return true;
+}
+String otaFetchText(const char* url, uint16_t timeoutMs) {
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.setTimeout(timeoutMs);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  if (!http.begin(client, url)) return "";
+  int code = http.GET();
+  String body = "";
+  if (code == HTTP_CODE_OK) body = http.getString();
+  http.end();
+  return body;
+}
+bool otaFetchLatestTag(String& tag, String& err) {
+  String js = otaFetchText((String(OTA_BASE_PAGES) + "latest.json").c_str(), 6000);
+  if (!js.length()) js = otaFetchText((String(OTA_BASE_RAW) + "latest.json").c_str(), 6000);
+  if (!js.length()) { err = "manifest unavailable"; return false; }
+  String t;
+  if (!otaJsonGetString(js, "tag", t) || !t.length()) { err = "bad manifest"; return false; }
+  tag = t;
+  return true;
+}
+const char* otaStateKey() {
+  switch (otaState) {
+    case OTA_CHECKING: return "checking";
+    case OTA_DOWNLOADING: return "downloading";
+    case OTA_DONE: return "done";
+    case OTA_ERROR: return "error";
+    default: return "idle";
+  }
+}
+void otaTaskMain(void* pv) {
+  (void)pv;
+  String tag = String(otaTargetTag);
+  otaMsg[0] = '\0';
+  otaProgress = 2;
+  String mf = otaFetchText((String(OTA_BASE_PAGES) + tag + "/manifest.json").c_str(), 8000);
+  if (!mf.length()) mf = otaFetchText((String(OTA_BASE_RAW) + tag + "/manifest.json").c_str(), 8000);
+  if (!mf.length()) {
+    snprintf(otaMsg, sizeof(otaMsg), "manifest unavailable");
+    otaState = OTA_ERROR; otaErrorAt = millis(); otaTaskHandle = nullptr; vTaskDelete(NULL); return;
+  }
+  int appPos = mf.indexOf("\"app\"");
+  String appObj = (appPos >= 0) ? mf.substring(appPos) : mf;
+  String appPath = "";
+  long appSize = 0;
+  if (!otaJsonGetString(appObj, "path", appPath) || !appPath.length()) {
+    snprintf(otaMsg, sizeof(otaMsg), "manifest missing app.path");
+    otaState = OTA_ERROR; otaErrorAt = millis(); otaTaskHandle = nullptr; vTaskDelete(NULL); return;
+  }
+  otaJsonGetLong(appObj, "size", appSize);
+  otaProgress = 5;
+  String urls[2] = { String(OTA_BASE_PAGES) + appPath, String(OTA_BASE_RAW) + appPath };
+  bool ok = false;
+  for (int u = 0; u < 2 && !ok; u++) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    HTTPClient http;
+    http.setTimeout(15000);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    if (!http.begin(client, urls[u])) continue;
+    int code = http.GET();
+    if (code != HTTP_CODE_OK) { http.end(); continue; }
+    int len = http.getSize();
+    if (len <= 0 && appSize > 0) len = (int)appSize;
+    if (!Update.begin(len > 0 ? (size_t)len : UPDATE_SIZE_UNKNOWN)) {
+      snprintf(otaMsg, sizeof(otaMsg), "begin: %s", Update.errorString());
+      http.end();
+      break;
+    }
+    WiFiClient* stream = http.getStreamPtr();
+    uint8_t buf[4096];
+    long written = 0;
+    uint32_t lastData = millis();
+    while (http.connected() || (stream && stream->available())) {
+      size_t avail = stream ? stream->available() : 0;
+      if (!avail) {
+        delay(2);
+        if ((uint32_t)(millis() - lastData) > 15000) break;
+        continue;
+      }
+      int n = stream->readBytes(buf, avail > sizeof(buf) ? sizeof(buf) : avail);
+      if (n <= 0) continue;
+      lastData = millis();
+      if (Update.write(buf, (size_t)n) != (size_t)n) {
+        snprintf(otaMsg, sizeof(otaMsg), "write: %s", Update.errorString());
+        break;
+      }
+      written += n;
+      if (len > 0) {
+        int p = 5 + (int)(written * 90 / len);
+        if (p > 95) p = 95;
+        otaProgress = p;
+      }
+    }
+    http.end();
+    if (written > 0 && (len <= 0 || written == len) && Update.end(true)) {
+      ok = true;
+    } else {
+      if (!otaMsg[0]) snprintf(otaMsg, sizeof(otaMsg), "update: %s", Update.errorString());
+      Update.abort();
+    }
+  }
+  if (ok) {
+    otaProgress = 100;
+    otaState = OTA_DONE;
+    otaDoneAt = millis();
+    snprintf(otaMsg, sizeof(otaMsg), "updated %s", tag.c_str());
+    prefs.putString("otaPending", tag);
+    Serial.printf("[OTA] update OK: %s\n", tag.c_str());
+  } else {
+    if (!otaMsg[0]) snprintf(otaMsg, sizeof(otaMsg), "download failed");
+    otaState = OTA_ERROR;
+    otaErrorAt = millis();
+    Serial.printf("[OTA] update failed: %s\n", otaMsg);
+  }
+  otaTaskHandle = nullptr;
+  vTaskDelete(NULL);
+}
+// 启动早期调用（resetDiagInit 之后）：OTA 后连续异常重启 → 自动回滚到另一 OTA 分区
+void otaRollbackCheck() {
+  if (crashStreak < 2) return;
+  String pending = prefs.getString("otaPending", "");
+  if (!pending.length()) return;
+  const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+  if (!other) return;
+  esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(other, &st) != ESP_OK) return;
+  Serial.printf("[OTA] crashStreak=%lu after OTA %s -> rollback to %s\n",
+                (unsigned long)crashStreak, pending.c_str(), other->label);
+  prefs.putString("otaPending", "");
+  prefs.putUInt("crashStreak", 0);
+  if (esp_ota_set_boot_partition(other) == ESP_OK) {
+    delay(120);
+    ESP.restart();
+  }
+}
+
+// ================= v5.9.0 桌面助手（HTTP 服务 + 通知 / 番茄钟 / 待办 / 快捷文本） =================
+void showAssistantNotice(const String& textIn, bool beep, uint32_t durationMs) {
+  String t = textIn;
+  t.trim();
+  while (t.length() > 150) {
+    int cut = 150;
+    while (cut > 0 && (((uint8_t)t[cut]) & 0xC0) == 0x80) cut--;
+    t = t.substring(0, cut);
+  }
+  strlcpy(assistantNotice, t.c_str(), sizeof(assistantNotice));
+  assistantNoticeUntil = millis() + durationMs;
+  assistantNoticeLastDraw = 0;
+  if (beep) tone(BUZZER_PIN, 2200, 130);
+  disp.dirty = true;
+}
+
+void assistantTodoLoad() {
+  assistantTodoCount = 0;
+  if (!fsReady) return;
+  File f = LittleFS.open(FS_TODO_PATH, "r");
+  if (!f) return;
+  while (f.available() && assistantTodoCount < ASSISTANT_TODO_MAX) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (!line.length()) continue;
+    bool done = false;
+    int bar = line.indexOf('|');
+    if (bar == 1 && (line[0] == '0' || line[0] == '1')) {
+      done = (line[0] == '1');
+      line = line.substring(2);
+    }
+    line.trim();
+    if (!line.length()) continue;
+    strlcpy(assistantTodoText[assistantTodoCount], line.c_str(), ASSISTANT_TODO_LEN);
+    assistantTodoDone[assistantTodoCount] = done;
+    assistantTodoCount++;
+  }
+  f.close();
+}
+bool assistantTodoSave() {
+  if (!fsReady) return false;
+  LittleFS.mkdir("/assistant");
+  File f = LittleFS.open(FS_TODO_PATH, "w");
+  if (!f) return false;
+  for (uint8_t i = 0; i < assistantTodoCount; i++) {
+    f.print(assistantTodoDone[i] ? '1' : '0');
+    f.print('|');
+    f.println(assistantTodoText[i]);
+  }
+  f.close();
+  return true;
+}
+
+String assistantPomodoroJson() {
+  uint32_t sec = (assistantPomoRemainMs + 999UL) / 1000UL;
+  String j = "{\"running\":";
+  j += assistantPomoRunning ? "true" : "false";
+  j += ",\"paused\":";
+  j += assistantPomoPaused ? "true" : "false";
+  j += ",\"phase\":";
+  j += String((int)assistantPomoPhase);
+  j += ",\"remain\":";
+  j += String((unsigned long)sec);
+  j += ",\"work\":";
+  j += String((int)assistantPomoWorkMin);
+  j += ",\"break\":";
+  j += String((int)assistantPomoBreakMin);
+  j += ",\"label\":\"";
+  j += jsonEscape(assistantPomoLabel);
+  j += "\"}";
+  return j;
+}
+void assistantSendTodo() {
+  String j = "{\"ok\":true,\"items\":[";
+  for (uint8_t i = 0; i < assistantTodoCount; i++) {
+    if (i) j += ",";
+    j += "{\"i\":";
+    j += String((int)i);
+    j += ",\"text\":\"";
+    j += jsonEscape(assistantTodoText[i]);
+    j += "\",\"done\":";
+    j += assistantTodoDone[i] ? "true" : "false";
+    j += "}";
+  }
+  j += "]}";
+  assistantWeb.send(200, "application/json; charset=utf-8", j);
+}
+void assistantHandleNotify() {
+  String t = assistantWeb.hasArg("text") ? assistantWeb.arg("text") : "";
+  if (!t.length()) { assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"missing text\"}"); return; }
+  bool beep = assistantWeb.hasArg("beep") && assistantWeb.arg("beep") != "0";
+  long sec = assistantWeb.hasArg("duration") ? assistantWeb.arg("duration").toInt() : 4;
+  if (sec < 1) sec = 1;
+  if (sec > 60) sec = 60;
+  showAssistantNotice(t, beep, (uint32_t)sec * 1000UL);
+  assistantWeb.send(200, "application/json", "{\"ok\":true}");
+}
+void assistantHandleType() {
+  String t = assistantWeb.hasArg("text") ? assistantWeb.arg("text") : "";
+  if (!t.length()) { assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"missing text\"}"); return; }
+  if (hidLocked) { assistantWeb.send(409, "application/json", "{\"ok\":false,\"error\":\"hid locked\"}"); return; }
+  // 只支持 ASCII 可打印字符 + 换行 / Tab（HID 键盘按键映射）
+  String out = "";
+  for (size_t i = 0; i < t.length() && out.length() < 200; i++) {
+    char c = t[i];
+    if (c == '\r') continue;
+    if (c == '\n') c = '\n';
+    if ((uint8_t)c < 0x20 && c != '\n' && c != '\t') continue;
+    if ((uint8_t)c > 0x7E) continue;
+    out += c;
+  }
+  if (!out.length()) { assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"no ascii text\"}"); return; }
+  for (size_t i = 0; i < out.length(); i++) {
+    Keyboard.write((uint8_t)out[i]);
+    delay(8);
+  }
+  Keyboard.releaseAll();
+  String j = "{\"ok\":true,\"typed\":" + String((unsigned long)out.length()) + "}";
+  assistantWeb.send(200, "application/json", j);
+}
+
+const char ASSISTANT_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESP32-S3 MacroPad 助手</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Segoe UI","Microsoft YaHei",sans-serif;background:#0a1020;color:#e8f0ff;padding:14px}
+h1{font-size:17px;margin:4px 0 10px;color:#7dd3fc}.card{background:#121a2f;border:1px solid #263452;border-radius:12px;padding:12px;margin-bottom:12px}
+h2{font-size:14px;margin:0 0 8px;color:#c4b5fd}button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:13px;margin:2px;cursor:pointer}
+button.g{background:#334155}button.r{background:#b91c1c}input,textarea{background:#0b1222;color:#e8f0ff;border:1px solid #334155;border-radius:8px;padding:8px;font-size:13px;width:100%}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.row input{flex:1;min-width:120px;width:auto}.muted{color:#8ea3c8;font-size:12px}.big{font-size:30px;font-weight:700;color:#22d3ee;font-variant-numeric:tabular-nums}
+ul{list-style:none;padding:0;margin:6px 0}li{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid #1f2a44;font-size:13px}li span{flex:1}li.done span{text-decoration:line-through;color:#64748b}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.grid button{width:100%}.snips button{background:#0f766e}.status{font-size:12px;color:#8ea3c8;margin-top:6px}
+</style></head><body><h1>ESP32-S3 MacroPad 桌面助手</h1>
+<div class="card"><h2>通知与页面</h2><div class="row"><input id="nt" placeholder="输入要显示在屏幕上的通知…" maxlength="80"><button onclick="notify()">发送通知</button></div>
+<div class="row" style="margin-top:6px"><label class="muted"><input type="checkbox" id="beep" checked style="width:auto"> 蜂鸣提示</label></div>
+<h2 style="margin-top:12px">切换页面</h2><div class="grid"><button class="g" onclick="setPage('status')">状态</button><button class="g" onclick="setPage('pc')">电脑</button><button class="g" onclick="setPage('weather')">天气</button><button class="g" onclick="setPage('anim')">动画</button><button class="g" onclick="setPage('net')">网络</button><button class="g" onclick="setPage('game')">游戏</button><button class="g" onclick="setPage('music')">音乐</button><button class="g" onclick="setPage('clock')">时钟</button></div>
+<div class="row" style="margin-top:8px"><span class="muted">亮度</span><input type="range" id="br" min="0" max="100" value="80" onchange="setBright(this.value)" style="flex:1"></div></div>
+<div class="card"><h2>番茄钟</h2><div class="big" id="pomo">未开始</div>
+<div class="row" style="margin-top:8px"><label class="muted">专注(分)</label><input type="number" id="pw" value="25" min="1" max="180" style="width:70px"><label class="muted">休息(分)</label><input type="number" id="pb" value="5" min="1" max="60" style="width:70px"></div>
+<div class="row" style="margin-top:6px"><button onclick="pomo('start')">开始</button><button class="g" onclick="pomo('pause')">暂停</button><button class="g" onclick="pomo('resume')">继续</button><button class="r" onclick="pomo('stop')">停止</button></div></div>
+<div class="card"><h2>待办清单</h2><div class="row"><input id="td" placeholder="添加待办…" maxlength="40"><button onclick="addTodo()">添加</button></div><ul id="todos"></ul><button class="g" onclick="showTodos()">在屏幕显示未完成待办</button></div>
+<div class="card"><h2>快捷文本（USB 键盘输入 ASCII）</h2><div class="snips" id="snips"></div><div class="row" style="margin-top:6px"><input id="tx" placeholder="自定义要打出的文本…" maxlength="100"><button onclick="typeText(document.getElementById('tx').value)">输入</button></div><div class="muted" style="margin-top:6px">设备会像键盘一样逐字打出（仅 ASCII）；请先切到目标窗口的输入框。</div></div>
+<div class="status" id="st">连接设备中…</div>
+<script>
+const $=id=>document.getElementById(id);const SNIPS=['Hello from MacroPad!','https://github.com/LittleWhite-TT/ESP32-s3-link','user@example.com','谢谢！','best regards,'];let lastPomo='';
+$('snips').innerHTML=SNIPS.map(s=>'<button onclick="typeText(this.dataset.t)" data-t="'+s.replace(/"/g,'&quot;')+'">'+s+'</button>').join('');
+async function api(u){try{const r=await fetch(u);return await r.json()}catch(e){return null}}
+async function notify(){const t=$('nt').value.trim();if(!t)return;const r=await api('/api/notify?text='+encodeURIComponent(t)+'&beep='+($('beep').checked?1:0));$('nt').value='';toast(r&&r.ok?'已发送':'发送失败')}
+async function setPage(n){const r=await api('/api/page?n='+encodeURIComponent(n));toast(r&&r.ok?'已切换':'切换失败')}
+async function setBright(v){await api('/api/bright?p='+v)}
+async function pomo(a){let u='/api/pomodoro?action='+a;if(a==='start'){u+='&work='+$('pw').value+'&break='+$('pb').value}const r=await api(u);refresh()}
+async function typeText(t){if(!t)return;const r=await api('/api/type?text='+encodeURIComponent(t));toast(r&&r.ok?'已输入':'输入失败（需解锁且仅 ASCII）')}
+async function loadTodos(){const r=await api('/api/todo?action=list');if(!r||!r.items)return;$('todos').innerHTML=r.items.map(it=>'<li class="'+(it.done?'done':'')+'"><input type="checkbox" style="width:auto" '+(it.done?'checked':'')+' onchange="todoAct(\'toggle\','+it.i+')"><span>'+esc(it.text)+'</span><button class="g" onclick="todoAct(\'del\','+it.i+')">删</button></li>').join('')||'<li class="muted">暂无待办</li>'}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function addTodo(){const t=$('td').value.trim();if(!t)return;await api('/api/todo?action=add&text='+encodeURIComponent(t));$('td').value='';loadTodos()}
+async function todoAct(a,i){await api('/api/todo?action='+a+'&idx='+i);loadTodos()}async function showTodos(){await api('/api/todo?action=show');toast('已显示')}
+function toast(m){$('st').textContent=m;clearTimeout(window._tt);window._tt=setTimeout(refresh,2000)}
+async function refresh(){const s=await api('/api/status');if(!s){$('st').textContent='设备离线或正在重连…';return}
+$('br').value=s.bright;const label=s.pomodoro&&s.pomodoro.label?s.pomodoro.label:'专注';if(s.pomodoro&&s.pomodoro.running){const r=s.pomodoro.remain;const mm=String(Math.floor(r/60)).padStart(2,'0'),ss=String(r%60).padStart(2,'0');const ph=s.pomodoro.phase===0?label:'休息';$('pomo').textContent=(s.pomodoro.paused?'已暂停 · ':'')+ph+' '+mm+':'+ss}else{$('pomo').textContent='未开始'}
+$('st').textContent='已连接 · 固件 '+s.fw+' · IP '+s.ip+' · 页面 '+s.page}
+setInterval(refresh,1000);loadTodos();refresh();
+</script></body></html>)rawliteral";
+
+void assistantStart() {
+  if (assistantStarted) return;
+  if (!assistantRoutesRegistered) {
+  assistantWeb.on("/", HTTP_GET, []() { assistantWeb.send_P(200, "text/html; charset=utf-8", ASSISTANT_HTML); });
+  assistantWeb.on("/api/status", HTTP_GET, []() {
+    String j = "{\"fw\":\"" FW_VERSION "\",\"ip\":\"";
+    j += WiFi.localIP().toString();
+    j += "\",\"page\":";
+    j += String((int)disp.page);
+    j += ",\"pageName\":\"";
+    j += (disp.page == DPAGE_PC ? "pc" : disp.page == DPAGE_WEATHER ? "weather" : disp.page == DPAGE_ANIM ? "anim" : disp.page == DPAGE_NET ? "net" : disp.page == DPAGE_GAME ? "game" : disp.page == DPAGE_MUSIC ? "music" : disp.page == DPAGE_CLOCK ? "clock" : "status");
+    j += "\",\"bright\":";
+    j += String((int)disp.brightness);
+    j += ",\"pomodoro\":";
+    j += assistantPomodoroJson();
+    j += ",\"todo\":";
+    j += String((int)assistantTodoCount);
+    j += "}";
+    assistantWeb.send(200, "application/json; charset=utf-8", j);
+  });
+  assistantWeb.on("/api/notify", HTTP_GET, []() { assistantHandleNotify(); });
+  assistantWeb.on("/api/page", HTTP_GET, []() {
+    String v = assistantWeb.hasArg("n") ? assistantWeb.arg("n") : "";
+    int page = -1;
+    if (v == "next" || v == "prev") {
+      int cur = (int)disp.page;
+      for (int k = 1; k <= 8; k++) {
+        int c = (cur + (v == "next" ? k : 8 - k)) % 8;
+        if (c == DPAGE_GAME && currentMode != MODE_GAMEPAD) continue;
+        page = c; break;
+      }
+    } else if (v == "status") page = DPAGE_STATUS;
+    else if (v == "pc") page = DPAGE_PC;
+    else if (v == "weather") page = DPAGE_WEATHER;
+    else if (v == "anim") page = DPAGE_ANIM;
+    else if (v == "net") page = DPAGE_NET;
+    else if (v == "game") page = DPAGE_GAME;
+    else if (v == "music") page = DPAGE_MUSIC;
+    else if (v == "clock") page = DPAGE_CLOCK;
+    else page = v.toInt();
+    if (page < 0 || page > 7 || (page == DPAGE_GAME && currentMode != MODE_GAMEPAD)) {
+      assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"bad page\"}");
+      return;
+    }
+    displaySetPage(page, true, true);
+    assistantWeb.send(200, "application/json", "{\"ok\":true}");
+  });
+  assistantWeb.on("/api/bright", HTTP_GET, []() {
+    int p = assistantWeb.hasArg("p") ? assistantWeb.arg("p").toInt() : -1;
+    if (p < 0 || p > 100) { assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"bad brightness\"}"); return; }
+    disp.brightness = (uint8_t)p;
+    displayApplyBrightness();
+    displaySaveSettings();
+    assistantWeb.send(200, "application/json", "{\"ok\":true}");
+  });
+  assistantWeb.on("/api/pomodoro", HTTP_GET, []() {
+    String action = assistantWeb.hasArg("action") ? assistantWeb.arg("action") : "state";
+    uint32_t now = millis();
+    if (action == "start") {
+      int w = assistantWeb.hasArg("work") ? assistantWeb.arg("work").toInt() : 25;
+      int b = assistantWeb.hasArg("break") ? assistantWeb.arg("break").toInt() : 5;
+      if (w < 1) w = 1; if (w > 180) w = 180;
+      if (b < 1) b = 1; if (b > 60) b = 60;
+      assistantPomoWorkMin = (uint16_t)w;
+      assistantPomoBreakMin = (uint16_t)b;
+      if (assistantWeb.hasArg("label")) {
+        String lb = assistantWeb.arg("label"); lb.trim();
+        if (lb.length()) strlcpy(assistantPomoLabel, lb.c_str(), sizeof(assistantPomoLabel));
+      }
+      assistantPomoRunning = true; assistantPomoPaused = false; assistantPomoPhase = 0;
+      assistantPomoRemainMs = (uint32_t)assistantPomoWorkMin * 60000UL;
+      assistantPomoLastTick = now;
+      String msg = String(assistantPomoLabel) + "开始：" + String(assistantPomoWorkMin) + " 分钟";
+      showAssistantNotice(msg, true, 3000);
+    } else if (action == "pause") {
+      if (assistantPomoRunning) assistantPomoPaused = true;
+    } else if (action == "resume") {
+      if (assistantPomoRunning && assistantPomoPaused) { assistantPomoPaused = false; assistantPomoLastTick = now; }
+    } else if (action == "stop") {
+      assistantPomoRunning = false; assistantPomoPaused = false; assistantPomoRemainMs = 0; assistantPomoPhase = 0;
+    }
+    String j = "{\"ok\":true,\"pomodoro\":" + assistantPomodoroJson() + "}";
+    assistantWeb.send(200, "application/json; charset=utf-8", j);
+  });
+  assistantWeb.on("/api/todo", HTTP_GET, []() {
+    String action = assistantWeb.hasArg("action") ? assistantWeb.arg("action") : "list";
+    if (action == "add") {
+      String t = assistantWeb.hasArg("text") ? assistantWeb.arg("text") : "";
+      t.trim();
+      if (t.length() && assistantTodoCount < ASSISTANT_TODO_MAX) {
+        while (t.length() > 90) {
+          int cut = 90;
+          while (cut > 0 && (((uint8_t)t[cut]) & 0xC0) == 0x80) cut--;
+          t = t.substring(0, cut);
+        }
+        strlcpy(assistantTodoText[assistantTodoCount], t.c_str(), ASSISTANT_TODO_LEN);
+        assistantTodoDone[assistantTodoCount] = false;
+        assistantTodoCount++;
+        assistantTodoSave();
+      }
+    } else if (action == "toggle" || action == "del") {
+      int idx = assistantWeb.hasArg("idx") ? assistantWeb.arg("idx").toInt() : -1;
+      if (idx >= 0 && idx < assistantTodoCount) {
+        if (action == "toggle") {
+          assistantTodoDone[idx] = !assistantTodoDone[idx];
+        } else {
+          for (int i = idx; i < assistantTodoCount - 1; i++) {
+            strlcpy(assistantTodoText[i], assistantTodoText[i + 1], ASSISTANT_TODO_LEN);
+            assistantTodoDone[i] = assistantTodoDone[i + 1];
+          }
+          assistantTodoCount--;
+        }
+        assistantTodoSave();
+      }
+    } else if (action == "clear") {
+      assistantTodoCount = 0;
+      assistantTodoSave();
+    } else if (action == "show") {
+      String s = "";
+      for (uint8_t i = 0; i < assistantTodoCount; i++) {
+        if (assistantTodoDone[i]) continue;
+        if (s.length()) s += " / ";
+        s += assistantTodoText[i];
+        if (s.length() > 130) break;
+      }
+      if (!s.length()) s = "没有未完成的待办";
+      showAssistantNotice(s, true, 5000);
+    }
+    assistantSendTodo();
+  });
+  assistantWeb.on("/api/type", HTTP_GET, []() { assistantHandleType(); });
+  assistantWeb.onNotFound([]() { assistantWeb.send(404, "application/json", "{\"ok\":false,\"error\":\"not found\"}"); });
+  assistantRoutesRegistered = true;
+  }
+  assistantWeb.begin();
+  assistantStarted = true;
+  Serial.printf("[ASSIST] HTTP server started: http://%s/\n", WiFi.localIP().toString().c_str());
+}
+void assistantStop() {
+  if (!assistantStarted) return;
+  assistantWeb.stop();
+  assistantStarted = false;
+}
+void assistantTick(uint32_t now) {
+  // WiFi 连接状态变化时重启 HTTP 服务
+  bool connected = (wifiState == WS_CONNECTED && wifiOn);
+  if (connected && !assistantWifiPrev) {
+    assistantStop();
+    assistantStart();
+  } else if (!connected && assistantWifiPrev) {
+    assistantStop();
+  }
+  assistantWifiPrev = connected;
+  if (connected && assistantStarted) assistantWeb.handleClient();
+  // 番茄钟计时
+  if (assistantPomoRunning && !assistantPomoPaused) {
+    uint32_t delta = now - assistantPomoLastTick;
+    assistantPomoLastTick = now;
+    if (delta > 5000) delta = 5000;
+    if (delta > 0) {
+      if (assistantPomoRemainMs > delta) {
+        assistantPomoRemainMs -= delta;
+      } else {
+        assistantPomoRemainMs = 0;
+        if (assistantPomoPhase == 0) {
+          assistantPomoPhase = 1;
+          assistantPomoRemainMs = (uint32_t)assistantPomoBreakMin * 60000UL;
+          String msg = String(assistantPomoLabel) + "结束，休息 " + String(assistantPomoBreakMin) + " 分钟";
+          showAssistantNotice(msg, true, 6000);
+          tone(BUZZER_PIN, 1568, 180);
+        } else {
+          assistantPomoPhase = 0;
+          assistantPomoRemainMs = (uint32_t)assistantPomoWorkMin * 60000UL;
+          String msg = String("休息结束，继续") + String(assistantPomoLabel);
+          showAssistantNotice(msg, true, 6000);
+          tone(BUZZER_PIN, 2093, 200);
+        }
+      }
+    }
+  }
+}
+void assistantDisplayTick(uint32_t now) {
+  if (!disp.present) return;
+  if (assistantNotice[0] && (int32_t)(assistantNoticeUntil - now) > 0) {
+    if (!assistantNoticeLastDraw || (uint32_t)(now - assistantNoticeLastDraw) >= 120) {
+      assistantNoticeLastDraw = now;
+      assistantOverlayPush(&tft);
+    }
+  } else if (assistantNotice[0]) {
+    assistantNotice[0] = '\0';
+    assistantNoticeLastDraw = 0;
+    disp.dirty = true;
+    disp.lastDraw = 0;
+    menuNeedsRedraw = true;
+    if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+  }
+  static bool otaOverlayShown = false;
+  bool otaShow = (otaState == OTA_DOWNLOADING) ||
+                 (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) ||
+                 (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500);
+  if (otaShow) {
+    otaOverlayShown = true;
+    if (!assistantLastOtaDraw || (uint32_t)(now - assistantLastOtaDraw) >= 150) {
+      assistantLastOtaDraw = now;
+      assistantOverlayPush(&tft);
+    }
+  } else if (otaOverlayShown) {
+    otaOverlayShown = false;
+    disp.dirty = true;
+    disp.lastDraw = 0;
+    menuNeedsRedraw = true;
+  }
+}
+
 // ================= 旋转编码器硬件层 =================
 static const int8_t ENC_QUAD_TABLE[16] = {
    0, -1,  1,  0,
@@ -2231,12 +3105,16 @@ void cmdInfo() {
   j += ",\"bootCount\":"; j += String((unsigned long)bootCount);
   j += ",\"crashStreak\":"; j += String((unsigned long)crashStreak);
   j += ",\"safeMode\":"; j += safeModeBoot ? "true" : "false";
+  j += ",\"fs\":"; j += fsReady ? "true" : "false";
+  j += ",\"fsTotal\":"; j += String((unsigned long)(fsReady ? LittleFS.totalBytes() : 0));
+  j += ",\"fsUsed\":"; j += String((unsigned long)(fsReady ? LittleFS.usedBytes() : 0));
+  j += ",\"assistantPort\":80";
   j += ",\"bootAnim\":true,\"bootStyle\":"; j += String((int)bootStyle);
   j += ",\"bootStyleName\":\""; j += bootStyleNameCn(bootStyle); j += "\"";
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -2687,8 +3565,17 @@ void handleCommand(const String& raw) {
   if (line.startsWith("MUSIC ")) { cmdMusic(line.substring(6)); return; }
   if (line.startsWith("WX ")) { cmdWeatherStyle(line.substring(3)); return; }
   if (line.startsWith("ANIM ")) { cmdAnim(line.substring(5)); return; }
-  if (line == "ANIMSTREAM") { cmdAnimStream(); return; }
+  if (line == "ANIMSTREAM" || line.startsWith("ANIMSTREAM ")) { cmdAnimStream(line.length() > 11 ? line.substring(11) : ""); return; }
   if (line == "ANIMCLEAR") { cmdAnimClear(); return; }
+  if (line == "ANIMSTORE?") { cmdAnimStoreQuery(); return; }
+  if (line == "FS?") { cmdFsQuery(); return; }
+  if (line == "OTA?") { cmdOtaQuery(); return; }
+  if (line == "OTA check") { cmdOtaCheck(); return; }
+  if (line == "OTA update" || line.startsWith("OTA update ")) { cmdOtaUpdate(line.length() > 10 ? line.substring(11) : ""); return; }
+  if (line == "PROFILE?" || line == "PROFILE list") { cmdProfileQuery(); return; }
+  if (line.startsWith("PROFILE ")) { cmdProfile(line.substring(8)); return; }
+  if (line == "SCENE?" || line == "SCENE list") { cmdScene(""); return; }
+  if (line.startsWith("SCENE ")) { cmdScene(line.substring(6)); return; }
   if (line == "BOOTLOADER") {
     // v5.6：无需按 BOOT 键，直接从串口命令重启进 ROM 下载模式（原生 USB 会重新枚举为下载串口）
     txOk();
@@ -3225,6 +4112,7 @@ static void uiPush() {
   const uint32_t t0 = micros();
   canvas.pushSprite(0, 0);
   perfNotePush((uint32_t)(micros() - t0));
+  assistantOverlayPush(&tft);   // v5.9.0：通知 / OTA 进度浮层叠加在所有页面上
 }
 
 // v5.2 主题辅助：RGB565 插值（t=0 -> a，t=255 -> b）
@@ -3623,6 +4511,119 @@ static void drawOverlayToastOn(lgfx::LovyanGFX* g, uint32_t now) {
 
 static void drawOverlayToast(uint32_t now) {
   drawOverlayToastOn(ui, now);
+}
+
+// ================= v5.9.0 助手通知 / OTA 进度浮层（直接画在 tft 上） =================
+static void overlayWrapText(lgfx::LovyanGFX* g, const char* text, int maxW, char lines[][64], int& lineCount, int maxLines) {
+  lineCount = 0;
+  char cur[64] = "";
+  size_t curLen = 0;
+  bool truncated = false;
+  const char* p = text;
+  while (*p && !truncated) {
+    unsigned char c = (unsigned char)*p;
+    int n = (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
+    char cp[5] = {0};
+    for (int i = 0; i < n && p[i]; i++) cp[i] = p[i];
+    char trial[64];
+    if (curLen + (size_t)n < sizeof(trial)) {
+      memcpy(trial, cur, curLen);
+      memcpy(trial + curLen, cp, (size_t)n);
+      trial[curLen + (size_t)n] = '\0';
+    } else {
+      trial[0] = '\0';
+    }
+    if (trial[0] && g->textWidth(trial) <= maxW) {
+      memcpy(cur, trial, curLen + (size_t)n + 1);
+      curLen += (size_t)n;
+      p += n;
+    } else {
+      if (curLen == 0) {
+        memcpy(cur, cp, (size_t)n + 1);
+        curLen = (size_t)n;
+        p += n;
+      }
+      if (lineCount + 1 >= maxLines) { truncated = true; break; }
+      strlcpy(lines[lineCount], cur, 64);
+      lineCount++;
+      cur[0] = '\0';
+      curLen = 0;
+    }
+  }
+  if (curLen > 0) {
+    if (lineCount < maxLines) { strlcpy(lines[lineCount], cur, 64); lineCount++; }
+    else truncated = true;
+  }
+  if (truncated && lineCount > 0) {
+    char last[64];
+    strlcpy(last, lines[lineCount - 1], sizeof(last));
+    size_t l = strlen(last);
+    if (l > 50) l = 50;
+    strlcpy(last + l, "…", sizeof(last) - l);
+    strlcpy(lines[lineCount - 1], last, 64);
+  }
+  if (lineCount == 0) { strlcpy(lines[0], "", 64); lineCount = 1; }
+}
+
+static void assistantOverlayPush(lgfx::LovyanGFX* g) {
+  if (!g) return;
+  const uint32_t now = millis();
+  // OTA 进度 / 结果浮层优先
+  bool otaShow = (otaState == OTA_DOWNLOADING) ||
+                 (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) ||
+                 (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500);
+  if (otaShow) {
+    const uint16_t boxBg = rgb565(10, 16, 34);
+    const int x = 12, y = 34, w = 136, h = 58;
+    g->fillRoundRect(x, y, w, h, 8, boxBg);
+    g->drawRoundRect(x, y, w, h, 8, C_CYAN);
+    g->setFont(cnFont());
+    g->setTextSize(1.0f);
+    g->setTextDatum(lgfx::textdatum_t::top_left);
+    g->setTextColor(C_TEXT, boxBg);
+    if (otaState == OTA_DOWNLOADING) {
+      char lb[48];
+      snprintf(lb, sizeof(lb), "OTA 升级 %s", otaTargetTag[0] ? otaTargetTag : "");
+      g->drawString(lb, x + 8, y + 7);
+      const int bw = w - 16;
+      g->fillRoundRect(x + 8, y + 27, bw, 8, 4, rgb565(32, 44, 78));
+      int fw = (int)((long)bw * (otaProgress < 0 ? 0 : (otaProgress > 100 ? 100 : otaProgress)) / 100);
+      if (fw > 0) g->fillRoundRect(x + 8, y + 27, fw, 8, 4, C_CYAN);
+      char pb[24];
+      snprintf(pb, sizeof(pb), "%d%% 请勿断电", otaProgress);
+      g->drawString(pb, x + 8, y + 40);
+    } else if (otaState == OTA_DONE) {
+      g->drawString("OTA 完成", x + 8, y + 10);
+      g->drawString("正在重启...", x + 8, y + 30);
+    } else {
+      g->setTextColor(rgb565(255, 140, 140), boxBg);
+      g->drawString("OTA 失败", x + 8, y + 7);
+      char eb[64];
+      fitUtf8(eb, sizeof(eb), otaMsg[0] ? otaMsg : "unknown", 18, true);
+      g->setTextColor(C_TEXT, boxBg);
+      g->drawString(eb, x + 8, y + 26);
+      g->drawString("详见 OTA? 或串口日志", x + 8, y + 42);
+    }
+    return;
+  }
+  if (!assistantNotice[0] || (int32_t)(assistantNoticeUntil - now) <= 0) return;
+  const uint16_t boxBg = rgb565(8, 14, 30);
+  const int x = 8, w = 144, maxW = w - 16;
+  char lines[2][64];
+  int nLines = 0;
+  g->setFont(cnFont());
+  g->setTextSize(1.0f);
+  overlayWrapText(g, assistantNotice, maxW, lines, nLines, 2);
+  const int h = 12 + nLines * 16;
+  const int y = (TFT_HEIGHT - h) / 2;
+  g->fillRoundRect(x, y, w, h, 8, boxBg);
+  g->drawRoundRect(x, y, w, h, 8, C_CYAN);
+  g->fillCircle(x + 10, y + 10, 2, C_CYAN);
+  g->setTextDatum(lgfx::textdatum_t::top_left);
+  g->setTextColor(C_TEXT, boxBg);
+  for (int i = 0; i < nLines; i++) {
+    g->drawString(lines[i], x + 8, y + 5 + i * 16);
+  }
 }
 
 // ---------- WiFi 状态描述（页面 / 菜单 / 串口共用） ----------
@@ -5633,6 +6634,7 @@ void displayPushAnimFrame() {
   perfNotePush((uint32_t)(micros() - t0));
   // 自定义帧 / GIF 直接推送到屏幕，模式切换弹窗同样叠加显示在帧上
   drawOverlayToastOn(&tft, millis());
+  assistantOverlayPush(&tft);
 }
 
 void drawAnimPage(uint32_t now) {
@@ -9524,6 +10526,22 @@ void displayTick(uint32_t now) {
       return;
     }
     if (animStreamActive) return;       // 正在收流：先不抢 SPI，等第一帧
+    // v5.9.0：LittleFS 离线动画循环播放（每帧从 flash 读入 animFrameBuf 再推送）
+    if (!animHasFrame && animStoredActive && animFrameBuf && animStoredFrames > 0) {
+      if ((int32_t)(now - animStoreNextAt) >= 0) {
+        if (animStoreLoadFrame(animStorePlayIdx)) {
+          animStorePlayIdx = (uint16_t)((animStorePlayIdx + 1) % animStoredFrames);
+          animStoreNextAt = now + (1000UL / (uint32_t)(animStoredFps ? animStoredFps : 10));
+          disp.lastDraw = now;
+          disp.dirty = false;
+          displayPushAnimFrame();
+          return;
+        } else {
+          animStoredActive = false;
+        }
+      }
+      return;
+    }
     if ((uint32_t)(now - disp.lastDraw) >= (1000UL / DISPLAY_ANIM_FPS)) {
       disp.lastDraw = now;
       disp.dirty = false;
@@ -10546,6 +11564,9 @@ void cmdDispQuery() {
   j += ",\"gameCs2\":";  j += cs2TelemetryFresh(nowMs) ? "true" : "false";
   j += ",\"animPreset\":"; j += String((int)animPreset);
   j += ",\"animName\":\""; j += animPresetNameCn(animPreset); j += "\"";
+  j += ",\"animStored\":"; j += animStoredActive ? "true" : "false";
+  j += ",\"animStoredFrames\":"; j += String(animStoredActive ? (int)animStoredFrames : 0);
+  j += ",\"animStoredFps\":"; j += String(animStoredActive ? (int)animStoredFps : 0);
   j += ",\"music\":"; j += musicFresh ? "true" : "false";
   j += ",\"musicBridge\":"; j += (musicBridgeAt && (uint32_t)(nowMs - musicBridgeAt) <= MUSIC_BRIDGE_TIMEOUT_MS) ? "true" : "false";
   j += ",\"musicTitle\":\""; j += musicFresh ? jsonEscape(musicTelemetry.title) : ""; j += "\"";
@@ -11525,9 +12546,42 @@ void cmdWifiRefresh() {
   txOk();
 }
 
-void cmdAnimStream() {
+void cmdAnimStream(const String& args) {
   if (!disp.present) { txErr("no display"); return; }
   if (!animFrameBuf) { txErr("no anim buffer"); return; }
+
+  bool save = false;
+  int fps = 10;
+  if (args.length()) {
+    KvPair kv[6];
+    int n = parsePairs(args, kv, 6);
+    for (int i = 0; i < n; i++) {
+      if (kv[i].key == "save") save = (kv[i].value == "1" || kv[i].value == "true" || kv[i].value == "on");
+      else if (kv[i].key == "fps") { int v = kv[i].value.toInt(); if (v >= 1 && v <= 30) fps = v; }
+    }
+  }
+  animStoreAbortSave();
+  if (save) {
+    if (!fsReady) { txErr("no fs"); return; }
+    LittleFS.mkdir("/anim");
+    animSaveFile = LittleFS.open(FS_ANIM_TMP, "w");
+    if (!animSaveFile) { txErr("fs open failed"); return; }
+    AnimStoreHeader hdr{};
+    hdr.magic = ANIM_STORE_MAGIC;
+    hdr.fps = (uint16_t)fps;
+    hdr.frames = 0;
+    hdr.frameBytes = ANIM_FRAME_BYTES;
+    hdr.reserved = 0;
+    if (animSaveFile.write((const uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr)) {
+      animSaveFile.close();
+      LittleFS.remove(FS_ANIM_TMP);
+      txErr("fs write failed");
+      return;
+    }
+    animSaveMode = true;
+    animSaveFrames = 0;
+    animSaveFps = (uint16_t)fps;
+  }
 
   // 自动切到动画页并记住，电脑推流时用户直接看到动图
   disp.page = DPAGE_ANIM;
@@ -11547,8 +12601,246 @@ void cmdAnimStream() {
 void cmdAnimClear() {
   animHasFrame = false;
   animFrameDirty = false;
+  animStoreAbortSave();
+  animStoreDelete();
   disp.dirty = true;
   txOk();
+}
+
+void cmdAnimStoreQuery() {
+  AnimStoreHeader hdr{};
+  bool exists = animStoreReadHeader(hdr);
+  String j = "{\"exists\":";
+  j += exists ? "true" : "false";
+  j += ",\"frames\":";
+  j += String(exists ? (int)hdr.frames : 0);
+  j += ",\"fps\":";
+  j += String(exists ? (int)hdr.fps : 0);
+  j += ",\"active\":";
+  j += animStoredActive ? "true" : "false";
+  j += ",\"frameBytes\":";
+  j += String((unsigned long)ANIM_FRAME_BYTES);
+  j += "}";
+  txJson(j);
+}
+
+void cmdFsQuery() {
+  String j;
+  j.reserve(220);
+  j = "{\"ready\":";
+  j += fsReady ? "true" : "false";
+  j += ",\"total\":"; j += String((unsigned long)(fsReady ? LittleFS.totalBytes() : 0));
+  j += ",\"used\":"; j += String((unsigned long)(fsReady ? LittleFS.usedBytes() : 0));
+  AnimStoreHeader hdr{};
+  bool exists = animStoreReadHeader(hdr);
+  j += ",\"animExists\":"; j += exists ? "true" : "false";
+  j += ",\"animFrames\":"; j += String(exists ? (int)hdr.frames : 0);
+  j += ",\"animFps\":"; j += String(exists ? (int)hdr.fps : 0);
+  j += ",\"animActive\":"; j += animStoredActive ? "true" : "false";
+  j += "}";
+  txJson(j);
+}
+
+// ---------- OTA 命令 ----------
+void cmdOtaQuery() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  String j;
+  j.reserve(260);
+  j = "{\"state\":\""; j += otaStateKey(); j += "\",\"progress\":"; j += String(otaProgress);
+  j += ",\"tag\":\""; j += jsonEscape(otaTargetTag);
+  j += "\",\"message\":\""; j += jsonEscape(otaMsg);
+  j += "\",\"pending\":\""; j += jsonEscape(prefs.getString("otaPending", "").c_str());
+  j += "\",\"partition\":\""; j += (running ? running->label : "unknown");
+  j += "\",\"current\":\"" FW_VERSION "\"}";
+  txJson(j);
+}
+void cmdOtaCheck() {
+  if (wifiState != WS_CONNECTED || !wifiOn) { txErr("wifi not connected"); return; }
+  String tag, err;
+  if (!otaFetchLatestTag(tag, err)) { txErr(err.c_str()); return; }
+  String cur = String("v") + FW_VERSION;
+  String j = "{\"current\":\"" FW_VERSION "\",\"latest\":\"";
+  j += jsonEscape(tag.c_str());
+  j += "\",\"update\":";
+  j += (tag != cur ? "true" : "false");
+  j += "}";
+  txJson(j);
+}
+void cmdOtaUpdate(const String& args) {
+  if (otaTaskHandle || otaState == OTA_DOWNLOADING) { txErr("ota busy"); return; }
+  if (wifiState != WS_CONNECTED || !wifiOn) { txErr("wifi not connected"); return; }
+  String tag = "";
+  if (args.length()) {
+    KvPair kv[4];
+    int n = parsePairs(args, kv, 4);
+    for (int i = 0; i < n; i++) {
+      if (kv[i].key == "tag") tag = kv[i].value;
+    }
+  }
+  if (!tag.length()) {
+    String err;
+    if (!otaFetchLatestTag(tag, err)) { txErr(err.c_str()); return; }
+  }
+  if (tag.length() < 2 || tag.length() >= sizeof(otaTargetTag) ||
+      tag.indexOf("..") >= 0 || tag.indexOf('/') >= 0 || tag.indexOf('\\') >= 0) {
+    txErr("bad tag");
+    return;
+  }
+  strlcpy(otaTargetTag, tag.c_str(), sizeof(otaTargetTag));
+  otaMsg[0] = '\0';
+  otaProgress = 0;
+  otaErrorAt = 0;
+  otaState = OTA_DOWNLOADING;
+  assistantLastOtaDraw = 0;
+  BaseType_t ok = xTaskCreatePinnedToCore(otaTaskMain, "otaTask", 12288, nullptr, 1, &otaTaskHandle, 0);
+  if (ok != pdPASS) {
+    otaTaskHandle = nullptr;
+    otaState = OTA_ERROR;
+    otaErrorAt = millis();
+    snprintf(otaMsg, sizeof(otaMsg), "task create failed");
+    txErr("task failed");
+    return;
+  }
+  txOk();
+}
+
+// ---------- 情景配置 Profiles / Scenes 命令 ----------
+void cmdProfileQuery() {
+  String j = "{\"ready\":";
+  j += fsReady ? "true" : "false";
+  j += ",\"profiles\":[";
+  if (fsReady) {
+    File dir = LittleFS.open(FS_PROFILE_DIR);
+    if (dir && dir.isDirectory()) {
+      File f = dir.openNextFile();
+      bool first = true;
+      while (f) {
+        String name = String(f.name());
+        int sl = name.lastIndexOf('/');
+        if (sl >= 0) name = name.substring(sl + 1);
+        if (!f.isDirectory() && name.endsWith(".bin")) {
+          name = name.substring(0, name.length() - 4);
+          if (validProfileName(name)) {
+            if (!first) j += ",";
+            j += "\"";
+            j += jsonEscape(name.c_str());
+            j += "\"";
+            first = false;
+          }
+        }
+        f.close();
+        f = dir.openNextFile();
+      }
+      dir.close();
+    }
+  }
+  j += "],\"active\":\"";
+  j += jsonEscape(activeProfile);
+  j += "\",\"current\":\"";
+  j += jsonEscape(sceneCurrent);
+  j += "\"}";
+  txJson(j);
+}
+void cmdProfile(const String& args) {
+  if (!args.length() || args == "list") { cmdProfileQuery(); return; }
+  KvPair kv[4];
+  int n = parsePairs(args, kv, 4);
+  String action = "", name = "";
+  for (int i = 0; i < n; i++) {
+    if (kv[i].key == "save" || kv[i].key == "load" || kv[i].key == "del") { action = kv[i].key; name = kv[i].value; }
+    else if (kv[i].key == "action") action = kv[i].value;
+    else if (kv[i].key == "name") name = kv[i].value;
+  }
+  if (!validProfileName(name)) { txErr("bad name"); return; }
+  if (action == "save") {
+    if (!profileSave(name)) txErr("fs error"); else txOk();
+  } else if (action == "load") {
+    if (!profileLoad(name)) txErr("load failed"); else txOk();
+  } else if (action == "del") {
+    if (!profileDelete(name)) txErr("not found"); else txOk();
+  } else {
+    txErr("bad profile action");
+  }
+}
+void cmdScene(const String& args) {
+  if (!args.length() || args == "list") {
+    String j = "{\"enabled\":";
+    j += sceneEnabled ? "true" : "false";
+    j += ",\"rules\":[";
+    for (uint8_t i = 0; i < sceneRuleCount; i++) {
+      if (i) j += ",";
+      j += "{\"match\":\"";
+      j += jsonEscape(sceneRules[i].match);
+      j += "\",\"profile\":\"";
+      j += jsonEscape(sceneRules[i].profile);
+      j += "\"}";
+    }
+    j += "],\"current\":\"";
+    j += jsonEscape(sceneCurrent);
+    j += "\",\"active\":\"";
+    j += jsonEscape(activeProfile);
+    j += "\"}";
+    txJson(j);
+    return;
+  }
+  if (args.indexOf('=') < 0) {
+    // 运行时：pc-agent 上报前台程序名 → 匹配规则并加载对应 scheme
+    if (!sceneBaseNameLower(args).length()) { txErr("bad exe"); return; }
+    sceneApplyForExe(args);
+    txOk();
+    return;
+  }
+  KvPair kv[6];
+  int n = parsePairs(args, kv, 6);
+  for (int i = 0; i < n; i++) {
+    if (kv[i].key == "on") {
+      bool bv = false;
+      if (!parseOnOff(kv[i].value, bv)) { txErr("bad on"); return; }
+      sceneEnabled = bv;
+      prefs.putBool("sceneOn", sceneEnabled);
+      txOk();
+      return;
+    } else if (kv[i].key == "clear") {
+      sceneRuleCount = 0;
+      if (!sceneSaveRules()) { txErr("fs error"); return; }
+      txOk();
+      return;
+    } else if (kv[i].key == "del") {
+      String m = kv[i].value; m.trim(); m.toLowerCase();
+      int found = -1;
+      for (uint8_t r = 0; r < sceneRuleCount; r++) {
+        if (m == sceneRules[r].match) { found = r; break; }
+      }
+      if (found < 0) { txErr("not found"); return; }
+      for (uint8_t r = found; r + 1 < sceneRuleCount; r++) sceneRules[r] = sceneRules[r + 1];
+      sceneRuleCount--;
+      if (!sceneSaveRules()) { txErr("fs error"); return; }
+      txOk();
+      return;
+    } else if (kv[i].key == "add") {
+      String m = kv[i].value; m.trim(); m.toLowerCase();
+      String p = "";
+      for (int k = 0; k < n; k++) if (kv[k].key == "profile") p = kv[k].value;
+      if (!m.length() || m.length() > 31 || m.indexOf(' ') >= 0) { txErr("bad match"); return; }
+      if (!validProfileName(p)) { txErr("bad profile"); return; }
+      int existing = -1;
+      for (uint8_t r = 0; r < sceneRuleCount; r++) {
+        if (m == sceneRules[r].match) { existing = r; break; }
+      }
+      if (existing >= 0) {
+        strlcpy(sceneRules[existing].profile, p.c_str(), sizeof(sceneRules[existing].profile));
+      } else {
+        if (sceneRuleCount >= SCENE_MAX) { txErr("rules full"); return; }
+        strlcpy(sceneRules[sceneRuleCount].match, m.c_str(), sizeof(sceneRules[sceneRuleCount].match));
+        strlcpy(sceneRules[sceneRuleCount].profile, p.c_str(), sizeof(sceneRules[sceneRuleCount].profile));
+        sceneRuleCount++;
+      }
+      if (!sceneSaveRules()) { txErr("fs error"); return; }
+      txOk();
+      return;
+    }
+  }
+  txErr("bad scene");
 }
 
 // 二进制推帧解析：v5.4 单次预算提高到 32KB + 768B 块，整帧（40960B）1~2 轮主循环搬完，避免 GIF 开始卡顿
@@ -11559,6 +12851,7 @@ void handleAnimStream(uint32_t now) {
     animStreamActive = false;
     animParseState = ANIM_WAIT_SYNC0;
     animPayloadRead = 0;
+    if (animSaveMode) animStoreAbortSave();
     txErr("anim timeout");
     return;
   }
@@ -11591,6 +12884,10 @@ void handleAnimStream(uint32_t now) {
         animHasFrame = true;
         animFrameDirty = true;
         animFramesReceived++;
+        if (animSaveMode && animSaveFile && animSaveFrames < ANIM_STORE_MAX_FRAMES) {
+          if (animSaveFile.write(animFrameBuf, ANIM_FRAME_BYTES) == ANIM_FRAME_BYTES) animSaveFrames++;
+          else { animStoreAbortSave(); }
+        }
       }
       continue;
     }
@@ -11616,6 +12913,43 @@ void handleAnimStream(uint32_t now) {
         animStreamActive = false;
         animParseState = ANIM_WAIT_SYNC0;
         animPayloadRead = 0;
+        if (animSaveMode) {
+          animSaveMode = false;
+          bool committed = false;
+          if (animSaveFile) {
+            if (animSaveFrames > 0) {
+              AnimStoreHeader hdr{};
+              hdr.magic = ANIM_STORE_MAGIC;
+              hdr.fps = animSaveFps;
+              hdr.frames = animSaveFrames;
+              hdr.frameBytes = ANIM_FRAME_BYTES;
+              hdr.reserved = 0;
+              animSaveFile.seek(0, SeekSet);
+              bool okHdr = (animSaveFile.write((const uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr));
+              animSaveFile.close();
+              if (okHdr && fsReady) {
+                LittleFS.remove(FS_ANIM_PATH);
+                if (LittleFS.rename(FS_ANIM_TMP, FS_ANIM_PATH)) {
+                  animStoredFrames = animSaveFrames;
+                  animStoredFps = animSaveFps;
+                  animStoredMetaValid = true;
+                  animStoredActive = true;
+                  animStorePlayIdx = 0;
+                  animStoreNextAt = 0;
+                  animHasFrame = false;
+                  animFrameDirty = false;
+                  disp.dirty = true;
+                  committed = true;
+                  Serial.printf("[ANIM] stored %u frames @ %u fps\n", (unsigned)animStoredFrames, (unsigned)animStoredFps);
+                }
+              }
+            } else {
+              animSaveFile.close();
+            }
+          }
+          if (!committed && fsReady) LittleFS.remove(FS_ANIM_TMP);
+          animSaveFrames = 0;
+        }
         txOk();
         return;   // 结束包之后的字节留给文本协议
       } else {
@@ -12077,12 +13411,21 @@ void setup() {
 
   prefs.begin("macropad", false);
   resetDiagInit();        // v5.8.2：重启原因 / 启动计数 / 连续异常 → 必要时安全启动
+  otaRollbackCheck();     // v5.9.0：OTA 后连续异常重启 → 回滚到另一 OTA 分区
+  storageInit();          // v5.9.0：LittleFS（离线动画 / 情景配置 / 待办）
+  sceneLoadRules();
+  {
+    String ap = prefs.getString("activeProfile", "");
+    strlcpy(activeProfile, ap.c_str(), sizeof(activeProfile));
+  }
+  assistantTodoLoad();
   loadConfig();
   loadSystemSettings();   // v5.0：WiFi / 在线天气 / 时区 / 开关（NVS）
 
   // 屏幕：初始化并显示启动画面，再执行与 LED / 蜂鸣器同步的开机动画
   displayInit();
   displayLoadSettings();
+  animStoreLoadMeta();    // v5.9.0：LittleFS 离线动画元数据（断电后自动循环播放）
   drawSplashFrame();
   displaySplashProgress(0, "正在启动...");
 
@@ -12139,6 +13482,20 @@ void loop() {
     bootStableMarked = true;
     crashStreak = 0;
     prefs.putUInt("crashStreak", 0);
+    // v5.9.0：OTA 后稳定运行 60 秒 → 确认新固件有效（清除回滚标记）
+    {
+      String op = prefs.getString("otaPending", "");
+      if (op.length()) {
+        prefs.remove("otaPending");
+        esp_ota_mark_app_valid_cancel_rollback();
+        Serial.printf("[OTA] firmware %s confirmed after 60s stable\n", op.c_str());
+      }
+    }
+  }
+  if (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) >= 1800) {
+    Serial.println("[OTA] rebooting into new firmware...");
+    delay(60);
+    ESP.restart();
   }
 
   serialPump();
@@ -12225,9 +13582,11 @@ void loop() {
   clockToolsTick(now);   // v5.4：秒表 / 倒计时计时与蜂鸣
   // v5.8.2：天气协调器只投递请求 / 应用结果，HTTP 在独立任务中执行，不阻塞主循环
   weatherTick(now);
+  assistantTick(now);    // v5.9.0：桌面助手 HTTP 服务 + 番茄钟计时
   const uint32_t perfDispT0 = micros();
   perfTickDrew = false;
   displayTick(now);
+  assistantDisplayTick(now);   // v5.9.0：通知 / OTA 浮层保活与到期清除
   const uint32_t perfDispUs = (uint32_t)(micros() - perfDispT0);
   if (perfTickDrew) {
     perfFrames++;

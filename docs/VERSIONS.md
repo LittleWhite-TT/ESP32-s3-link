@@ -4,13 +4,15 @@
 
 | 保留方式 | 位置 | 用途 |
 | --- | --- | --- |
-| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0` / `v5.3.0` / `v5.3.1` / `v5.4.0` / `v5.5.0` / `v5.6.0` / `v5.6.1` / `v5.6.2` / `v5.7.0` / `v5.8.0` / `v5.8.1` / `v5.8.2`） | 完整可回溯，随时 `git checkout v5.1.0` |
+| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0` / `v5.3.0` / `v5.3.1` / `v5.4.0` / `v5.5.0` / `v5.6.0` / `v5.6.1` / `v5.6.2` / `v5.7.0` / `v5.8.0` / `v5.8.1` / `v5.8.2` / `v5.9.0`） | 完整可回溯，随时 `git checkout v5.1.0` |
 | 文件归档 | `firmware/archive/<版本>/`、`pc-tool/archive/<版本>/` | 不装 git 也能直接拿到旧固件/旧网页 |
 | 发布页 | GitHub Releases（v5.8.2 起由 GitHub Actions 在 `v*` 标签自动构建） | 提供 `.bin` 应用固件、`-merged.bin` 全量镜像与 `SHA256SUMS.txt`；可用网页烧录器 `pc-tool/flasher.html` 一键烧录 |
 | 变更记录 | `CHANGELOG.md` | 每个大版本改了什么、有没有破坏性变更 |
 
 当前版本：**v5.8.2**（异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 + WiFi 十六进制凭据 + USB 身份 + CI 自动构建发布 + 网页烧录器；天气请求移入独立 FreeRTOS 任务不再阻塞主循环；开机动画固定播放、不可关闭，4 种风格配独立 LED 节奏与蜂鸣器旋律；15 秒 TWDT + 重启原因 / 启动次数 / 连续异常重启记录，连续 3 次异常重启进入安全模式、60 秒稳定运行自动清零；`WIFI` 新增 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex` 十六进制字段；TinyUSB 写入厂商 / 产品名 / 序列号 / 固件版本；串口 **protocol 11** 向后兼容，新增 NVS `bootStyle` / `bootCount` / `crashStreak`，移除 `bootAnim`）。
-保留的旧版本：**v5.8.1** / **v5.2.0** / **v5.1.0** / **v5.0.0**（git tag 可检出）、**v4.0.0**（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线，已归档）、**v3.0.0**（无屏幕，已归档）、**v2.0-usb**（原始基线，已归档）。
+保留的旧版本：**v5.8.2** / **v5.8.1** / **v5.2.0** / **v5.1.0** / **v5.0.0**（git tag 可检出）、**v4.0.0**（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线，已归档）、**v3.0.0**（无屏幕，已归档）、**v2.0-usb**（原始基线，已归档）。
+
+> 当前版本 **v5.9.0**（补短板 + 桌面小助手）：自定义 8MB 分区（双 OTA 槽 + 2.625MB LittleFS）支持 OTA 无线升级 / 回滚、离线动画断电播放、情景配置 Profiles / Scenes（pc-agent 上报前台程序自动切换）、设备内置 HTTP 桌面助手（通知 / 转向 / 亮度 / 番茄钟 / 待办 / 快捷文本）与完整配置备份导入；需要 8MB / 16MB Flash 模组，从 v5.8.2 升级需整包烧录一次（分区表变更）。
 
 ## 目录约定
 
@@ -62,7 +64,8 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
 
 | 界面版本 | 对应固件 | 实现方式 |
 | --- | --- | --- |
-| `v5.8.2`（默认） | 5.x（当前 `v5.8.2`：异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 / 安全模式 + WiFi 十六进制凭据 + USB 身份；包含 v5.8.1 倒计时分秒 / 4 动画 / 6 报警音 / 日历 5 样式、v5.8.0 天气 4 样式 / 音乐 6 样式 / 时钟 7 表盘、v5.7 15 个动态屏保等全部 5.x 功能） | 直接使用 `pc-tool/config-tool.html`（当前界面） |
+| `v5.9.0`（默认） | 5.x（当前 `v5.9.0`：OTA 无线升级 / 回滚 + LittleFS 离线动画 + 情景配置 Profiles / Scenes + HTTP 桌面助手 + 完整配置备份；包含全部 5.x 功能） | 直接使用 `pc-tool/config-tool.html`（当前界面） |
+| `v5.8.2` | 5.x（`v5.8.2`：异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 / 安全模式 + WiFi 十六进制凭据 + USB 身份） | 同一页面加 `?ui=v5.8.2`，用 iframe 载入冻结的 `pc-tool/archive/v5.8.2/config-tool.html` |
 | `v4.0.0` | 4.x（`v4.0.0`：带屏幕、无 WiFi、4 页） | 同一页面加 `?ui=v4.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v4.0.0/config-tool.html` |
 | `v3.0.0` | 3.x（`v3.0.0`，无屏幕） | 同一页面加 `?ui=v3.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html` |
 | `v2.0-usb` | 2.x（原始 `v2.0-usb`） | 同一页面加 `?ui=v2.0-usb`，用 iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html` |

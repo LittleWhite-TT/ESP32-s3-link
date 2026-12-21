@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.8.2 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.9.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -84,7 +84,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.8.2"
+AGENT_VERSION = "5.9.0"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -2590,6 +2590,35 @@ def start_game_bridge(args):
 # ---------------------------------------------------------------------------
 # 推送会话
 # ---------------------------------------------------------------------------
+def foreground_process_name():
+    """v5.9.0：返回当前前台窗口的进程文件名（小写，如 code.exe），用于情景配置自动切换。仅 Windows 实现。"""
+    if sys.platform != "win32":
+        return ""
+    try:
+        user32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        pid = ctypes.wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        h = k32.OpenProcess(0x1000, False, int(pid.value))   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            size = ctypes.wintypes.DWORD(len(buf))
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return os.path.basename(buf.value).strip().lower()[:47]
+            return ""
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
 class Agent:
     def __init__(self, args, frames):
         self.args = args
@@ -2602,6 +2631,38 @@ class Agent:
         self.streaming = False
         self.frames_sent = 0
         self.logged_stream = False
+        self.last_scene = ""
+        self.last_scene_poll = 0.0
+
+    # ---- v5.9.0 情景感知：前台程序 → SCENE <exe> ----
+    def poll_scene(self):
+        if getattr(self.args, "no_scene_watch", False):
+            return None
+        now = time.monotonic()
+        if now - self.last_scene_poll < getattr(self.args, "scene_interval", 0.6):
+            return None
+        self.last_scene_poll = now
+        name = foreground_process_name()
+        if not name or name == self.last_scene:
+            return None
+        self.last_scene = name
+        return name
+
+    def scene_supported(self, link):
+        info = getattr(link, "info", None) or {}
+        caps = info.get("caps") if isinstance(info.get("caps"), list) else []
+        return "profiles" in caps
+
+    def send_scene(self, link, exe_name):
+        if not exe_name or not self.scene_supported(link):
+            return False
+        try:
+            resp = link.command("SCENE " + exe_name, timeout=1.5)
+            log(f"情景程序: {exe_name}（{resp}）")
+            return True
+        except Exception as exc:
+            warn(f"发送情景程序失败: {exc}")
+            return False
 
     # ---- 文本命令 ----
     def send_stats(self, link):
@@ -2720,6 +2781,10 @@ class Agent:
                 did = True
             if next_weather is not None and time.monotonic() >= next_weather:
                 next_weather = self.send_weather(link, time.monotonic())
+                did = True
+            sc = self.poll_scene()
+            if sc:
+                self.send_scene(link, sc)
                 did = True
             if did:
                 continue
@@ -2882,6 +2947,10 @@ def parse_args(argv=None):
                    help="设备当前 WiFi IP（默认从串口 WIFI? 自动获取；也可用环境变量 MACROPAD_IP）")
     p.add_argument("--cs2-gsi-port", type=int, default=CS2_GSI_DEFAULT_PORT,
                    help=f"CS2 GSI 本机 HTTP 监听端口（默认 {CS2_GSI_DEFAULT_PORT}；SimHub 使用 3051）")
+    p.add_argument("--no-scene-watch", action="store_true",
+                   help="不监听前台程序（v5.9.0 默认监听前台窗口并发送 SCENE <exe>，按设备上的情景规则自动切换 Profile）")
+    p.add_argument("--scene-interval", type=float, default=0.6,
+                   help="前台程序检测间隔秒数（默认 0.6）")
     p.add_argument("--version", action="version", version=f"%(prog)s {AGENT_VERSION}")
 
     args = p.parse_args(argv)
@@ -2907,6 +2976,7 @@ def parse_args(argv=None):
     args.interval = max(0.2, args.interval)
     args.telemetry_every = max(0.5, args.telemetry_every)
     args.weather_interval = max(30.0, args.weather_interval)
+    args.scene_interval = max(0.2, float(getattr(args, "scene_interval", 0.6) or 0.6))
     return args
 
 
@@ -2939,14 +3009,23 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
     first_logged = False
     last_port = None
     wait_logged_at = 0.0
+    pending_scene = None
 
     while True:
-        # 1) 等到有数据到点（首次立即到期）
+        # 1) 等到有数据到点（首次立即到期）；顺带检测前台程序变化（情景配置）
         while True:
             now = time.monotonic()
+            try:
+                sc = agent.poll_scene()
+                if sc:
+                    pending_scene = sc
+            except Exception:
+                pass
             dues = [t for t in (next_stats, next_weather) if t is not None]
+            if pending_scene:
+                dues.append(now)
             if not dues:
-                time.sleep(0.5)
+                time.sleep(0.3)
                 continue
             nxt = min(dues)
             if now >= nxt:
@@ -3001,6 +3080,9 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
                 next_stats = time.monotonic() + agent.stats_interval
             if next_weather is not None and time.monotonic() >= next_weather:
                 next_weather = agent.send_weather(link, time.monotonic())
+            if pending_scene:
+                agent.send_scene(link, pending_scene)
+                pending_scene = None
         except (DeviceError, serial.SerialException, OSError) as exc:
             warn(f"通信中断: {exc}（{retry_delay:.0f}s 后重试）")
             time.sleep(retry_delay)

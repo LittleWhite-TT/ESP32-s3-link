@@ -1,0 +1,9 @@
+# ESP32-S3 MacroPad v5.9.0 自定义分区表（8MB Flash 兼容：双 OTA 槽 + LittleFS 2.625MB + coredump）
+# 16MB Flash 模组（N16R8）同样使用本布局（占用前 8MB，剩余空间暂未使用）
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x5000,
+otadata,    data, ota,     0xe000,   0x2000,
+app0,       app,  ota_0,   0x10000,  0x2A0000,
+app1,       app,  ota_1,   0x2B0000, 0x2A0000,
+spiffs,     data, spiffs,  0x550000, 0x2A0000,
+coredump,   data, coredump,0x7F0000, 0x10000,

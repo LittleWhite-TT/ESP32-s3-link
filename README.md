@@ -4,7 +4,15 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
-**v5.8.2 更新（异步天气 / 4 种开机动画风格 / 看门狗与重启诊断 + WiFi 十六进制凭据 + USB 身份 + CI 自动构建与网页烧录）**：
+**v5.9.0 更新（补短板 + 桌面小助手）**：
+① **8MB 分区重划 + OTA 无线升级 + 回滚**：自定义 `partitions.csv`（双 OTA 槽 `app0` / `app1` 各 2.625MB + LittleFS `spiffs` 2.625MB + coredump，适配 8MB / 16MB Flash 模组）；`OTA?` / `OTA check` / `OTA update [tag=vX.Y.Z]` 由独立任务从 Pages / raw 镜像清单下载应用固件写入备用分区，屏幕实时显示进度并自动重启；`otaPending` 待验证，连续异常重启自动回滚到另一分区，稳定运行 60 秒后确认有效；配置工具新增 OTA 卡片（检查更新 / 指定版本 / 进度）。
+② **LittleFS 离线资源（自定义动画断电不丢）**：`ANIMSTREAM save=1;fps=N` 按帧写入 `/anim/custom.anim`；动画页重启 / 断电后自动从 Flash 逐帧循环播放；`FS?` / `ANIMSTORE?` / `ANIMCLEAR` 查询 / 清除；配置工具 GIF 推流卡片新增“保存到设备”开关与离线动画状态 / 清除按钮。
+③ **情景配置 Profiles / Scenes**：`PROFILE save/load/del` 把当前宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发 / 编码器 / 声音快照到 `/profiles/*.bin`（最多 12 个）；`SCENE add=<包含程序名>;profile=<方案>` 规则（最多 16 条，`default` 为无匹配回退）；`pc-agent.py` v5.9.0 默认监听前台窗口并发送 `SCENE <exe>`（`--no-scene-watch` 关闭），设备自动切到对应方案；配置工具新增 Profiles / Scenes 卡片。
+④ **桌面小助手（设备内置 HTTP 服务，端口 80）**：连上 WiFi 后浏览器打开 `http://设备IP/` 即可：发送中文通知（屏幕浮层弹窗 + 可选蜂鸣）、切换页面 / 亮度、番茄钟（工作 / 休息自动切换，结束通知 + 蜂鸣）、待办清单（LittleFS 持久化、可在屏幕显示未完成项）、快捷文本（`/api/type` 让设备以 USB HID 键盘输入 ASCII）；提供 `/api/status` / `/api/notify` / `/api/page` / `/api/bright` / `/api/pomodoro` / `/api/todo` / `/api/type` 接口。
+⑤ **配置备份升级**：导出 / 导入 JSON 现在除按键配置外还包含开机动画风格、屏幕自动轮播 / 亮度 / 天气 / 音乐 / 时钟 / 动态屏保样式、WiFi 开关 / SSID / 城市 / 经纬度 / 刷新间隔 / 时区（出于安全不含 WiFi 密码），导入后自动应用。
+⑥ **版本 / 协议**：固件 / 配置工具 / `pc-agent.py` 升级到 **v5.9.0**；串口 **protocol 12** 向后兼容，`CONFIG_VERSION` 保持 5；`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort` 与 caps `ota / littlefs / anim-store / profiles / assistant`；新增显式函数前向声明（WebServer lambda 导致 Arduino 自动原型生成被跳过）。
+
+**v5.8.2 更新（历史 · 异步天气 / 4 种开机动画风格 / 看门狗与重启诊断 + WiFi 十六进制凭据 + USB 身份 + CI 自动构建与网页烧录）**：
 ① **天气请求移出主循环**：新增独立 FreeRTOS 任务（核心 0，9KB 栈），HTTP、DNS、JSON 解析不再阻塞按键扫描 / 编码器 / 动画；`weatherTick()` 只负责投递和回收结果，按配置代次丢弃过期结果（`WIFI?` 的 `wxFetching` 表示后台正在获取）；`INFO?` caps 新增 `async-weather`。
 ② **开机动画固定播放 + 4 种风格**：移除关闭开关（旧 `bootAnim` 失效），每次启动必定播放；NVS `bootStyle` / 菜单「开机动画」/ 配置工具下拉 / `BOOT style=0..3|next|prev` 切换（下次启动生效）：`0` 经典霓虹（约 5s 星点 + 霓虹环 + 进度条，30fps）、`1` 极简脉冲（约 3.2s 呼吸光环 + 细进度线）、`2` 终端启动（约 3.6s BIOS 启动日志逐行输出）、`3` 像素方块（约 3.2s 像素 S3 + 跳动方块 + 分段进度条）；`BOOT?` 查询当前样式，caps 新增 `boot-styles`。
 ③ **任务看门狗 + 重启原因诊断**：开机动画结束后初始化 15 秒 TWDT（panic 复位），`loop()` 每轮喂狗；`STATUS?` / `INFO?` 新增 `resetReason` / `bootCount` / `crashStreak` / `safeMode`（`poweron/sw/ext/panic/int_wdt/task_wdt/wdt/brownout/...`），启动时串口同步打印诊断横幅；连续 3 次异常重启自动进入**安全模式**（跳过 WiFi 保持 HID 可用，在菜单打开 WiFi、`WIFI connect` 或配置工具保存 WiFi 后解除），稳定运行 60 秒后清零 `crashStreak`。caps 新增 `reset-diag`。
@@ -75,18 +83,19 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.8.2-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.9.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.8.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.9.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.8.2-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 连接 USB 即可一键烧录（基于 Web Serial + esptool-js，无需安装任何软件）；也可下载 `ESP32-S3-MacroPad-v5.8.2.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.0-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.0.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
-> v5 固件需要先安装 **LovyanGFX** 库，在 Arduino IDE 里选择 **PSRAM = OPI PSRAM**（N16R8 / N8R8 模组）
-> 和 **Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)**（固件约 1.39MB，默认 1.25MB 分区放不下）。
+> v5 固件需要先安装 **LovyanGFX** 库，在 Arduino IDE 里选择 **PSRAM = OPI PSRAM**（N16R8 / N8R8 模组）、
+> **Flash Size = 8MB**（16MB 模组也选 8MB，分区布局使用前 8MB）和 **Partition Scheme = Custom**（使用 `firmware/ESP32-S3-MacroPad/partitions.csv`：双 OTA 槽 + 2.625MB LittleFS；v5.9.0 固件约 1.68MB，4MB Flash 模组无法容纳双 OTA）。
+> 命令行 FQBN：`esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`。
 > 详见下方“环境准备”和“烧录固件”。
 
 > 这是“增高架按键项目”的 USB 配置版本：
@@ -102,7 +111,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.8.2 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.9.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -169,16 +178,17 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   - **页内双击编码器**在 DiRT → 欧卡2 → CS2 间切换游戏（NVS `gameSel`，上报 `GAME:SEL=n`）；**页内长按编码器**退出游戏页并回到最近一次普通页（上报 `DISP:PAGE=n`）。普通页上的双击切页 / 长按菜单保持不变。
 - **开机动画固定播放（v5.8.2：4 种风格可选）**：每次启动必定播放、不可关闭（旧 `bootAnim` 失效）；`0` 经典霓虹（约 5s：星点粒子 + 旋转霓虹环 + ESP32 S3 徽标 + MacroPad 标题 + 阶段文字 + 流光进度条，18 音旋律）、`1` 极简脉冲（约 3.2s：呼吸光环 + 细进度线）、`2` 终端启动（约 3.6s：BIOS 启动日志逐行输出 + 光标 + 进度条）、`3` 像素方块（约 3.2s：像素 S3 + 跳动方块 + 分段进度条）；各风格配独立 LED 节奏与蜂鸣器旋律，用菜单「开机动画」/ 配置工具 / `BOOT style=0..3|next|prev` 切换（NVS `bootStyle`）。
 - **可靠性与诊断（v5.8.2）**：15 秒任务看门狗（TWDT，panic 复位）+ 启动原因 / 启动次数 / 连续异常重启记录；连续 3 次异常重启自动进入安全模式（跳过 WiFi 保 HID 可用），稳定运行 60 秒自动清零；`STATUS?` / `INFO?` 可查 `resetReason / bootCount / crashStreak / safeMode`。
+- **OTA 无线升级 + 离线资源 + 情景配置 + 桌面助手（v5.9.0）**：自定义 8MB 分区（双 OTA 槽 + 2.625MB LittleFS）支持 `OTA check` / `OTA update` 从镜像清单升级并自动回滚；自定义动画可保存到 LittleFS 断电循环播放；`PROFILE` / `SCENE` 按前台程序自动切换按键方案（pc-agent 上报）；设备内置 HTTP 助手页面（通知 / 页面 / 亮度 / 番茄钟 / 待办 / 快捷文本），配置工具新增 OTA、Profiles / Scenes、离线动画卡片与完整备份导入导出。
 - **当前模式快捷设置 + 完整系统菜单（v5.5.0）**：普通页面长按编码器约 0.65 秒直接进入**当前模式的专属设置**（动态屏保 → 动画选择器；时钟中心 → 表盘 / 倒计时 / 秒表 / 时长 / 蜂鸣；音乐中心 → 播放器样式；天气 / 网络 / 主机 / 设备 → 对应设置），第一项即可操作，末项“全部设置”进入完整菜单；旋转选择 / 调值、短按确认、长按返回；
   完整菜单含 26 项：显示页面（8 页，手柄模式含游戏中心）、自动轮播、背光亮度、WiFi 开关、在线天气、天气样式、立即刷新天气、开机动画（4 种风格循环切换）、按键声音、LED、动态屏保、表盘样式、计时蜂鸣、秒表、秒表归零、倒计时、倒计时时长、清空倒计时、倒计时动画、报警音效、结束报警、日历样式、播放器样式、清除自定义动画、恢复出厂设置、退出。菜单打开时暂停自动轮播、编码器不输出 HID。
 - **编码器日常操作（v5.1.0；v5.5 时钟工具界面扩展）**：**双击**切换下一个可用显示页面（写入 NVS 并上报 `DISP:PAGE`）；**长按 0.65 秒**打开当前模式快捷设置（游戏页仍退出）；**短按**执行原配置动作（延后约 0.3 秒等待双击判定）。时钟秒表 / 倒计时全屏界面内：**单击暂停 / 继续，长按退回时钟表盘**。
   **短按**执行原配置动作（会延后约 0.3 秒等待双击判定）。8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
-- **电脑端伴侣 `pc-agent.py`（v5.8.2）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（1–15 fps，最多 10 帧）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
+- **电脑端伴侣 `pc-agent.py`（v5.9.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（1–15 fps，最多 10 帧）；v5.9.0 默认监听前台窗口并发送 `SCENE <exe>` 驱动设备情景配置自动切换（`--no-scene-watch` 关闭、`--scene-interval` 调整间隔）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
   后台游戏 / 音乐桥（默认开启，`--no-game-bridge` 关闭）：ETS2 共享内存 + CS2 GSI HTTP（自动写入 `gamestate_integration_macropad.cfg`，端口 3052）→ 设备 UDP `20779`；SMTC 音乐信息 + 网易云 LRC 同步歌词 → UDP `20780`（酷狗 20.1.x 的 SMTC 时间轴恒为 0，v5.5 起额外通过只读内存时间轴读取播放位置 / 总时长，歌词随进度滚动）。v5.5 起 pc-agent 从串口 `WIFI?` 自动读取设备当前 IP 并用于 UDP 发送，同时在 IP 变化时自动更新 DiRT Rally 2.0 `hardware_settings_config.xml` 的 `<udp ... port="20778">` 目标地址（每 20 秒复核，设备换 IP 不再需要手动改游戏配置）。
   附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行）。
   游戏遥测桥是独立线程，配置工具占用串口时仍能通过 WiFi 更新游戏页；不运行 pc-agent 时 DiRT 直连、设备端 WiFi 天气与内置动画照常工作。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空；WiFi / 在线天气 / 屏幕 / 系统开关也保存在 NVS。
-- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5.8.2 起支持开机动画样式切换、重启诊断与安全模式显示、WiFi 十六进制凭据、USB 身份显示、异步天气状态；另有独立的网页烧录工具 `pc-tool/flasher.html`。
+- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5.9.0 起新增 OTA 升级、情景配置 Profiles / Scenes、离线动画保存与清除、桌面助手入口与完整配置备份导入，并保留 v5.8.2 的开机动画样式、重启诊断、WiFi 十六进制凭据、USB 身份与异步天气状态；另有独立的网页烧录工具 `pc-tool/flasher.html`（支持选择任意已发布版本）。
 - **开源**：MIT 许可证，欢迎修改和二次开发。
 
 ---
@@ -347,7 +357,7 @@ v4.0.0 起的 ST7735S 屏幕驱动与 v5.x 的中文字库（`efontCN_12`）都�
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
 - [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 Disabled）
-- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.8.2 固件约 1.48MB，默认 1.25MB 分区会溢出）
+- [ ] `Flash Size = 8MB`（16MB 模组也选 8MB，分区只用前 8MB）与 `Partition Scheme = Custom`（`partitions.csv`：双 OTA 槽 + 2.625MB LittleFS，v5.9.0 固件约 1.68MB）
 - [ ] 上传成功
 - [ ] 串口监视器发 `PING` 能返回 `PONG`
 
@@ -389,7 +399,8 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | **USB Mode** | **USB-OTG (TinyUSB)** |
 | **USB CDC On Boot** | **Enabled** |
 | **PSRAM** | **OPI PSRAM**（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 Disabled） |
-| **Partition Scheme** | **Huge APP (3MB No OTA/1MB SPIFFS)**（命令行 `PartitionScheme=huge_app`；v5 固件必需） |
+| **Flash Size** | **8MB**（16MB 模组也选 8MB，分区布局使用前 8MB） |
+| **Partition Scheme** | **Custom**（命令行 `PartitionScheme=custom`；v5.9.0 必需，使用 `firmware/ESP32-S3-MacroPad/partitions.csv`：app0 / app1 各 2.625MB + LittleFS 2.625MB + coredump） |
 
 > **这是最容易踩的坑。**
 >
@@ -405,26 +416,23 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 > 选错通常表现为不断重启或屏幕不亮。没有 PSRAM 的模组保持 `Disabled` 也能运行
 > （自动回退内部 RAM 或直接绘制到屏幕）。
 >
-> **分区选项（v5 必需）**：v5.8.2 固件含 LovyanGFX、12px 中文字库（`efontCN_12` 约 213KB）、
-> WiFi / HTTP / NTP、后台天气任务与 UDP 游戏遥测代码，编译后 **1,482,271 字节（47%）**。默认分区程序区上限只有 1,310,720 字节（会报
-> `Sketch too big` 或约 113% 溢出）；必须把 `Partition Scheme` 设为 **Huge APP (3MB No OTA/1MB SPIFFS)**，
-> 此时全局变量 95,660 字节（29%）。v4 固件约 502KB，也兼容该分区设置。
->
+> **分区选项（v5.9.0 必需）**：自定义分区表 `firmware/ESP32-S3-MacroPad/partitions.csv`（8MB Flash 布局：`app0` / `app1` 各 2.625MB 用于 OTA 双分区、`spiffs`（LittleFS）2.625MB 存放离线动画 / Profiles / 待办、`coredump` 64KB）；
+> v5.9.0 固件编译后 **1,677,391 字节（约 64% 应用槽）**，全局变量 100,308 字节（30%）；16MB Flash 模组（N16R8）也选 8MB，剩余 8MB 暂未使用；4MB Flash 模组无法容纳双 OTA。
 > 从命令行编译等价于：
-> `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" firmware/ESP32-S3-MacroPad`
+> `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M" firmware/ESP32-S3-MacroPad`
 
-#### 方式 A：直接烧录发布固件（v5.8.2 新增，免装 Arduino IDE / 免编译）
+#### 方式 A：直接烧录发布固件（v5.8.2 新增 / v5.9.0 支持多版本选择，免装 Arduino IDE / 免编译）
 
 每次推送 `v*` 标签，GitHub Actions 会用相同选项自动编译并发布：
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.8.2.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.8.2-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.9.0.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.9.0-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.8.2-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.0-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录

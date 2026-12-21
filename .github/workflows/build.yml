@@ -12,7 +12,7 @@ permissions:
 
 env:
   SKETCH: firmware/ESP32-S3-MacroPad
-  FQBN: esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app
+  FQBN: esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M
   CORE_VERSION: 3.3.11
   LOVYANGFX_VERSION: 1.2.28
 
@@ -55,7 +55,7 @@ jobs:
           cp "$APP" "dist/ESP32-S3-MacroPad-${FW_TAG}.bin"
           python3 -m esptool --chip esp32s3 merge_bin \
             -o "dist/ESP32-S3-MacroPad-${FW_TAG}-merged.bin" \
-            --flash_mode dio --flash_freq 80m --flash_size 4MB \
+            --flash_mode dio --flash_freq 80m --flash_size 8MB \
             0x0 "$BOOT" 0x8000 "$PART" 0x10000 "$APP"
           (cd dist && sha256sum *.bin > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -lh dist

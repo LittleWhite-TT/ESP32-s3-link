@@ -837,16 +837,22 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           <input type="number" id="gifFps" min="1" max="15" step="1" value="10" style="width:100%">
         </div>
       </div>
+      <label class="switch" style="margin-top:10px">
+        <input type="checkbox" id="gifSave">
+        保存到设备（v5.9.0：写入 LittleFS，断电后按设定帧率自动循环播放，最多 60 帧 / 约 2.4MB）
+      </label>
+      <div class="note" id="animStoreStatus">离线动画：尚未读取（v5.9.0 固件支持）。</div>
       <div class="note" id="gifStatus">尚未选择文件。单张静态图片只发送 1 帧并一直显示（不再循环推流）；GIF 循环播放。选择文件后由浏览器解析并等比缩放居中到 160×128（黑边填充），通过 ANIMSTREAM 协议发送到设备动态屏保页。</div>
       <div class="btnrow">
         <button class="btn-primary" id="btnGifStart" disabled>显示图片 / 推流到动态屏保页</button>
         <button class="btn-ghost" id="btnGifStop" disabled>停止推流</button>
+        <button class="btn-ghost" id="btnAnimStoreClear" disabled>清除离线动画</button>
       </div>
       <div class="note">
         <b>文件限制（v5.3 防卡死）：</b>静态图片最大 <b>1 MB</b>、最大 <b>1000×1000 像素</b>（总面积 ≤ 1,000,000）；GIF 最大 4 MB、1000×1000 像素、最多 <b>10 帧</b>（v5.4 起降低上限以保证流畅不卡顿），超过会直接提示并拒绝解析。
         推流期间串口由本页占用：配置工具的其他轮询 / 命令会暂停，设备只接收二进制动画帧；点“停止推流”或“断开设备”即结束并保持最后一帧。
         若启用了共享串口开机自启的 <code>pc-agent.py</code>，无需停止脚本（它会自动等待）；推流期间请保持本标签页在前台。
-        自定义动画只保存在设备内存，重启后回到所选内置动画；可在设备动态屏保页长按选择内置动画，或在「全部设置 → 清除自定义动画」恢复。
+        勾选“保存到设备”时会把帧写入设备 LittleFS（<code>/anim/custom.anim</code>），上传完成后由设备本地循环播放，重启 / 断电不丢失；未勾选时自定义帧只在内存，重启后回到所选内置动画。可在动态屏保页长按选择内置动画，或用「清除离线动画」/「全部设置 → 清除自定义动画」恢复。
       </div>
     </div>
 
@@ -924,10 +930,85 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
     </div>
 
+    <div class="card" id="otaCard">
+      <div class="card-head">
+        <h2>OTA 无线升级（v5.9.0）</h2>
+        <span class="hint">设备通过 WiFi 下载镜像写入备用 OTA 分区，失败自动回滚</span>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="otaTag">目标版本（留空 = 最新版本，也可指定 vX.Y.Z）</label>
+          <input type="text" id="otaTag" maxlength="23" placeholder="例如 v5.9.0（留空自动读取 latest.json）" spellcheck="false" style="width:100%">
+        </div>
+      </div>
+      <div class="note" id="otaStatus">尚未检查（需要设备 WiFi 已连接；要求 8MB / 16MB Flash 模组与 v5.9.0 固件）。</div>
+      <div class="btnrow">
+        <button class="btn-ghost" id="btnOtaCheck">检查更新</button>
+        <button class="btn-primary" id="btnOtaUpdate">开始 OTA 升级</button>
+        <button class="btn-ghost" id="btnOtaPoll">刷新进度</button>
+      </div>
+    </div>
+
+    <div class="card" id="profileCard">
+      <div class="card-head">
+        <h2>情景配置 Profiles / Scenes（v5.9.0）</h2>
+        <button class="btn-ghost btn-sm" id="btnProfileRefresh">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:180px">
+          <label class="field" for="profileName">方案名称（1–20 位字母 / 数字 / _ / -）</label>
+          <input type="text" id="profileName" maxlength="20" placeholder="例如 vs / browser / default" spellcheck="false" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:180px;display:flex;align-items:flex-end">
+          <button class="btn-primary" id="btnProfileSave" style="width:100%">保存当前按键配置为该方案</button>
+        </div>
+      </div>
+      <div class="note" id="profileStatus">尚未读取方案列表。</div>
+      <div class="row">
+        <div class="grow" style="min-width:140px">
+          <label class="field" for="sceneMatch">前台程序名包含（小写，如 code / chrome / cs2）</label>
+          <input type="text" id="sceneMatch" maxlength="31" placeholder="code" spellcheck="false" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:140px">
+          <label class="field" for="sceneProfile">切换到方案</label>
+          <select id="sceneProfile" style="width:100%"></select>
+        </div>
+        <div class="grow" style="min-width:110px;display:flex;align-items:flex-end">
+          <button class="btn-ghost" id="btnSceneAdd" style="width:100%">添加规则</button>
+        </div>
+      </div>
+      <label class="switch" style="margin-top:10px">
+        <input type="checkbox" id="sceneEnabled" checked>
+        启用情景自动切换（pc-agent 上报前台程序名，设备自动加载匹配方案；无匹配时回退到 <code>default</code> 方案）
+      </label>
+      <div class="note" id="sceneRules">尚无情景规则。</div>
+      <div class="btnrow">
+        <button class="btn-ghost" id="btnSceneClear">清除全部规则</button>
+      </div>
+      <div class="note">
+        方案保存的是当前设备的按键行为：宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发（双击、长按）/ 编码器动作 / 按键声音；不包含 WiFi、屏幕样式等系统设置。
+        保存或加载方案不会清空其他方案；设备最多 12 个方案、16 条情景规则（LittleFS <code>/profiles/</code>）。
+        pc-agent 运行时（v5.9.0+，默认开启监听，<code>--no-scene-watch</code> 关闭）会在切换窗口时发送 <code>SCENE &lt;exe&gt;</code>，设备据此加载对应方案。
+      </div>
+    </div>
+
+    <div class="card" id="assistantCard">
+      <div class="card-head">
+        <h2>桌面助手（v5.9.0，局域网）</h2>
+      </div>
+      <div class="note" id="assistInfo">连接设备并连上 WiFi 后显示访问地址。</div>
+      <div class="btnrow">
+        <a class="btn-ghost" id="assistLink" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">打开手机 / 电脑助手页面</a>
+      </div>
+      <div class="note">
+        在手机或电脑浏览器打开 <code>http://设备IP/</code>：发送屏幕通知（中文弹窗 + 蜂鸣）、切换页面 / 亮度、番茄钟、待办清单（保存在设备 Flash）、快捷文本（设备以 USB 键盘输入 ASCII）。HTTP 服务由设备直接提供，不需要安装 App 或电脑端程序。
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head">
         <h2>备份与恢复</h2>
-        <span class="hint">JSON 文件包含全部按键、映射、自定义功能、高级触发与声音设置</span>
+        <span class="hint">JSON 文件包含按键、映射、自定义功能、高级触发、声音与屏幕 / 网络 / 样式设置（不含 WiFi 密码）</span>
       </div>
       <div class="row">
         <button class="btn-ghost grow" id="btnExport">导出配置到文件</button>
@@ -1170,9 +1251,10 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.8.2';
+const TOOL_VERSION = '5.9.0';
 const UI_VERSIONS = [
-  { id: 'v5.8.2', label: 'v5.8.2 · 最新固件（异步天气/4 种开机动画样式/看门狗诊断 + WiFi 十六进制凭据 + USB 身份），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.9.0', label: 'v5.9.0 · 最新固件（OTA 升级 / 离线动画 / 情景配置 Profiles / 桌面助手 + v5.8.2 异步天气等全部功能），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.8.2', label: 'v5.8.2 · 历史固件（异步天气 / 4 种开机动画 / 看门狗诊断 / WiFi 十六进制凭据）', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1869,6 +1951,13 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.0', latest: '' };
+  demo.profiles = ['default', 'vs'];
+  demo.activeProfile = 'default';
+  demo.sceneEnabled = true;
+  demo.sceneRules = [{ match: 'code', profile: 'vs' }];
+  demo.animStore = { exists: true, frames: 6, fps: 10, active: true };
+  demo.fs = { ready: true, total: 2752512, used: 40976 * 6 + 8192 };
 }
 
 function demoModeKey() {
@@ -1881,20 +1970,22 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.8.2-demo', build: 'demo', protocol: 11,
+      version: '5.9.0-demo', build: 'demo', protocol: 12,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
       resetReason: 'poweron', bootCount: state.bootCount || 3, crashStreak: state.crashStreak || 0,
       safeMode: !!state.safeMode, bootAnim: true, bootStyle: state.bootStyle | 0,
       bootStyleName: state.bootStyleName || '经典霓虹',
+      fs: true, fsTotal: demo.fs.total, fsUsed: demo.fs.used, assistantPort: 80,
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 8 },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
              'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
              'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools',
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
-             'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather'],
+             'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
+             'ota', 'littlefs', 'anim-store', 'profiles', 'assistant'],
       bootStyles: BOOT_STYLE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       games: [
         { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
@@ -1914,7 +2005,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.8.2-demo',
+      version: '5.9.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2424,9 +2515,80 @@ async function demoCommand(cmd) {
     return 'OK';
   }
 
+  if (cmd === 'FS?') {
+    const a = demo.animStore || { exists: false, frames: 0, fps: 0, active: false };
+    const used = (demo.fs ? demo.fs.used : 0);
+    return {
+      ready: true, total: demo.fs ? demo.fs.total : 2752512, used,
+      animExists: !!a.exists, animFrames: a.frames || 0, animFps: a.fps || 0, animActive: !!a.active
+    };
+  }
+  if (cmd === 'ANIMSTORE?') {
+    const a = demo.animStore || {};
+    return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
+  }
+  if (cmd === 'OTA?') {
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.0' });
+    if (o.state === 'downloading' && o._t) {
+      const elapsed = Date.now() - o._t;
+      o.progress = Math.min(100, Math.round(elapsed / 40));
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.9.0'); o.pending = o.tag || 'v5.9.0'; }
+    }
+    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.9.0' };
+  }
+  if (cmd === 'OTA check') {
+    return { current: '5.9.0', latest: 'v5.9.0', update: false };
+  }
+  if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
+    const k = kvParse(cmd.slice(11));
+    const o = demo.ota;
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.9.0'; o.message = ''; o._t = Date.now();
+    return 'OK';
+  }
+  if (cmd === 'PROFILE?') {
+    return { ready: true, profiles: (demo.profiles || []).slice(), active: demo.activeProfile || '', current: '' };
+  }
+  if (cmd.startsWith('PROFILE ')) {
+    const rest = cmd.slice(8).trim();
+    if (rest === 'list') return { ready: true, profiles: demo.profiles.slice(), active: demo.activeProfile || '', current: '' };
+    const k = kvParse(rest);
+    let action = '', name = '';
+    Object.keys(k).forEach(key => {
+      if (['save', 'load', 'del'].includes(key)) { action = key; name = k[key]; }
+      else if (key === 'action') action = k[key];
+      else if (key === 'name') name = k[name] || k[key];
+    });
+    if (!/^[A-Za-z0-9_-]{1,20}$/.test(name || '')) throw new Error('bad name');
+    if (action === 'save') { if (!demo.profiles.includes(name)) demo.profiles.push(name); demo.activeProfile = name; return 'OK'; }
+    if (action === 'load') { if (!demo.profiles.includes(name)) throw new Error('load failed'); demo.activeProfile = name; return 'OK'; }
+    if (action === 'del') { if (!demo.profiles.includes(name)) throw new Error('not found'); demo.profiles = demo.profiles.filter(p => p !== name); if (demo.activeProfile === name) demo.activeProfile = ''; return 'OK'; }
+    return 'OK';
+  }
+  if (cmd === 'SCENE?' || cmd === 'SCENE list') {
+    return { enabled: demo.sceneEnabled !== false, rules: (demo.sceneRules || []).map(r => Object.assign({}, r)), current: '', active: demo.activeProfile || '' };
+  }
+  if (cmd.startsWith('SCENE ')) {
+    const rest = cmd.slice(6).trim();
+    if (!rest.includes('=')) return 'OK';
+    const k = kvParse(rest);
+    if (k.on !== undefined) { demo.sceneEnabled = k.on === '1' || k.on === 'true'; return 'OK'; }
+    if (k.clear !== undefined) { demo.sceneRules = []; return 'OK'; }
+    if (k.del !== undefined) { demo.sceneRules = demo.sceneRules.filter(r => r.match !== String(k.del).toLowerCase()); return 'OK'; }
+    if (k.add !== undefined) {
+      const m = String(k.add).trim().toLowerCase();
+      const p = String(k.profile || '').trim();
+      if (!m || !/^[A-Za-z0-9_-]{1,20}$/.test(p)) throw new Error('bad scene');
+      const ex = demo.sceneRules.find(r => r.match === m);
+      if (ex) ex.profile = p; else demo.sceneRules.push({ match: m, profile: p });
+      return 'OK';
+    }
+    return 'OK';
+  }
+
   return 'OK';
 }
 
+// ---------- 演示模式连接 / 断开 ----------
 async function demoConnect() {
   if (demo.active) return;
   demo.active = true;
@@ -2439,8 +2601,9 @@ async function demoConnect() {
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
-                'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather'];
-  state.version = '5.8.2-demo';
+                'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
+                'ota', 'littlefs', 'anim-store', 'profiles', 'assistant'];
+  state.version = '5.9.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3088,6 +3251,12 @@ async function refreshDisplay() {
         clockStyleName: r.clockStyleName || state.display.clockStyleName || '流光极简',
         musicStyle: Number.isFinite(Number(r.musicStyle)) ? Number(r.musicStyle) : (state.display.musicStyle | 0),
         musicStyleName: r.musicStyleName || state.display.musicStyleName || '流光唱片',
+        animStored: !!r.animStored,
+        animStoredFrames: Number(r.animStoredFrames) || 0,
+        animStoredFps: Number(r.animStoredFps) || 0,
+        wxStyle: Number.isFinite(Number(r.wxStyle)) ? Number(r.wxStyle) : (state.display.wxStyle | 0),
+        wxStyleName: r.wxStyleName || state.display.wxStyleName || '晴空卡片',
+        cdStyle: Number.isFinite(Number(r.cdStyle)) ? Number(r.cdStyle) : (state.display.cdStyle | 0),
         clockTool: r.clockTool || 'none',
         clockBeep: r.clockBeep !== undefined ? !!r.clockBeep : state.display.clockBeep,
         swRunning: r.swRunning !== undefined ? !!r.swRunning : !!state.display.swRunning,
@@ -3321,8 +3490,19 @@ async function startGifStream() {
   $('gifFps').value = String(fps);
   const frames = gif.decoded.frames;
   const single = !!gif.decoded.single || frames.length === 1;
+  const wantSave = !!($('gifSave') && $('gifSave').checked);
+  const save = wantSave && (demo.active || state.caps.includes('anim-store'));
 
   if (demo.active) {
+    if (save) {
+      demo.animStore = { exists: true, frames: frames.length, fps, active: true };
+      demo.fs.used = 40976 * frames.length + 8192;
+      setGifStatus('演示模式：已保存离线动画 ' + frames.length + ' 帧 @ ' + fps + ' fps（模拟，断电后自动循环播放）');
+      toast('演示模式：已保存到设备（模拟）');
+      await refreshFs();
+      renderGifCard();
+      return;
+    }
     if (single) {
       gif.framesSent = 1;
       setGifStatus('演示模式：静态图片已显示（模拟，仅发送 1 帧并保持显示）');
@@ -3349,7 +3529,7 @@ async function startGifStream() {
     try { await serial.chain; } catch (e) {}
     if (!serial.port || !serial.writer || !serial.keepReading) throw new Error('设备未连接');
     // 进入二进制推帧模式：设备回复 OK 后不再解析文本命令
-    const resp = await send('ANIMSTREAM', 3000);
+    const resp = await send('ANIMSTREAM' + (save ? ' save=1;fps=' + fps : ''), 3000);
     if (resp !== 'OK') throw new Error('设备返回 ' + resp);
   } catch (e) {
     renderGifCard();
@@ -3362,6 +3542,39 @@ async function startGifStream() {
   gif.framesSent = 0;
   const runId = (gif.runId = (gif.runId || 0) + 1);
   renderGifCard();
+
+  if (save) {
+    // v5.9.0：逐帧写入设备 LittleFS（上传完成后设备本地循环播放，不依赖电脑持续推流）
+    const writer = serial.writer;
+    let errText = '';
+    try {
+      for (let i = 0; i < frames.length; i++) {
+        await writer.write(frames[i]);
+        gif.framesSent++;
+        setGifStatus('正在保存到设备：' + gif.fileName + ' · 第 ' + (i + 1) + '/' + frames.length + ' 帧…');
+        await delay(90);
+      }
+      const okp = waitDeviceOk(4000);
+      await writer.write(ANIM_END_BYTES);
+      await okp;
+    } catch (e) {
+      errText = e && e.message ? e.message : String(e);
+    } finally {
+      gif.playing = false;
+      gif.loopPromise = null;
+      gif.runId++;
+      renderGifCard();
+    }
+    if (!errText) {
+      setGifStatus('已保存离线动画到设备：' + gif.fileName + '（' + frames.length + ' 帧 @ ' + fps + ' fps，断电 / 重启后自动循环播放）');
+      toast('离线动画已保存到设备');
+      if (serial.port) { try { await refreshFs(); await refreshDisplay(); } catch (e) {} }
+    } else {
+      setGifStatus('保存离线动画失败：' + errText);
+      toast('保存离线动画失败：' + errText, true);
+    }
+    return;
+  }
 
   if (single) {
     // v5.3：单张静态图片只发送 1 帧，然后结束二进制流；设备保持显示这张图，不再循环重复推帧
@@ -3625,6 +3838,7 @@ async function refreshWifi() {
     }
     renderWifi();
     renderBootStyle();
+    renderAssistantLink();
   } catch (e) { /* 静默：不打断当前页 */ }
 }
 
@@ -3879,6 +4093,7 @@ function renderAll() {
   renderWifi();
   renderBootStyle();
   renderLayout();
+  renderAssistantLink();
 }
 
 function layoutKeyLabel(mode, i) {
@@ -4038,6 +4253,10 @@ async function refreshAll() {
     else renderDisplay();
     if (state.caps.includes('wifi')) await refreshWifi();
     else renderWifi();
+    await refreshFs();
+    await refreshProfiles();
+    await pollOta(true);
+    renderAssistantLink();
 
     renderAll();
     clearDirty();
@@ -4045,6 +4264,226 @@ async function refreshAll() {
     toast('读取配置失败：' + e.message, true);
   }
 }
+
+// ===================== v5.9.0 OTA / 离线存储 / 情景配置 / 桌面助手 =====================
+const otaUi = { polling: null };
+
+function renderOta(d) {
+  const el = $('otaStatus');
+  if (!el || !d) return;
+  if (d.state === 'downloading') {
+    el.innerHTML = '正在升级 <b>' + escHtml(d.tag || '') + '</b>：<b>' + (d.progress | 0) + '%</b>（屏幕同步显示进度，请保持供电与 WiFi，勿断电…）';
+  } else if (d.state === 'done') {
+    el.innerHTML = '升级完成（' + escHtml(d.tag || '') + '），设备即将重启…';
+  } else if (d.state === 'error') {
+    el.innerHTML = '升级失败：' + escHtml(d.message || '未知错误') + '（当前运行分区 <code>' + escHtml(d.partition || '?') + '</code>）';
+  } else {
+    el.innerHTML = '当前状态：空闲 · 运行分区 <code>' + escHtml(d.partition || '?') + '</code>' +
+      (d.pending ? ' · 待验证固件 <code>' + escHtml(d.pending) + '</code>（稳定运行 60 秒后确认；异常重启会自动回滚）' : '');
+  }
+}
+function stopOtaPolling() {
+  if (otaUi.polling) { clearInterval(otaUi.polling); otaUi.polling = null; }
+}
+function startOtaPolling() {
+  if (otaUi.polling) return;
+  otaUi.polling = setInterval(() => { pollOta(true); }, 500);
+}
+async function pollOta(quiet) {
+  if (!serial.port && !demo.active) return;
+  if (state.caps.length && !state.caps.includes('ota')) {
+    if (!quiet) $('otaStatus').textContent = '当前固件不支持 OTA 无线升级（需要 v5.9.0 及以上固件）。';
+    return;
+  }
+  try {
+    const d = await send('OTA?');
+    renderOta(d);
+    if (d.state === 'downloading') startOtaPolling();
+    else {
+      stopOtaPolling();
+      if (d.state === 'done') setTimeout(() => { refreshAll().catch(() => {}); }, 4500);
+    }
+  } catch (e) {
+    if (!quiet) { $('otaStatus').textContent = '读取 OTA 状态失败：' + e.message; }
+  }
+}
+async function checkOta() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length && !state.caps.includes('ota')) { toast('当前固件不支持 OTA（需要 v5.9.0+）', true); return; }
+  $('otaStatus').textContent = '正在检查最新版本（需要设备 WiFi 已连接）…';
+  try {
+    const r = await send('OTA check');
+    $('otaStatus').innerHTML = '当前固件 v' + escHtml(r.current || '?') + ' · 最新版本 <code>' + escHtml(r.latest || '?') + '</code> · ' +
+      (r.update ? '<b style="color:#fbbf24">有可用更新</b>（点击“开始 OTA 升级”，目标版本留空即升级到最新）' : '已是最新版本');
+  } catch (e) {
+    $('otaStatus').textContent = '检查更新失败：' + e.message + '（确认设备 WiFi 已连接）';
+    toast('检查更新失败：' + e.message, true);
+  }
+}
+async function startOta() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length && !state.caps.includes('ota')) { toast('当前固件不支持 OTA（需要 v5.9.0+）', true); return; }
+  const tag = $('otaTag').value.trim();
+  if (tag && !/^v?[0-9A-Za-z._-]+$/.test(tag)) { toast('目标版本格式不正确（例如 v5.9.0）', true); return; }
+  if (!confirm('开始 OTA 升级' + (tag ? '到 ' + tag : '到最新版本') + '？\n\n升级期间设备屏幕会显示进度，完成后自动重启；请保持供电，不要拔线或断电。')) return;
+  const cmd = 'OTA update' + (tag ? ' tag=' + tag : '');
+  if (await runCmd(cmd, 'OTA 升级已开始，正在后台下载…')) {
+    $('otaTag').value = '';
+    startOtaPolling();
+    pollOta(true);
+  }
+}
+
+async function refreshFs() {
+  const st = $('animStoreStatus'), btn = $('btnAnimStoreClear');
+  if (!st) return;
+  if (!serial.port && !demo.active) { st.textContent = '离线动画：尚未连接设备。'; if (btn) btn.disabled = true; return; }
+  if (state.caps.length && !state.caps.includes('anim-store')) { st.textContent = '离线动画存储需要 v5.9.0 及以上固件（旧固件自定义动画只保存在内存）。'; if (btn) btn.disabled = true; return; }
+  try {
+    const f = await send('FS?');
+    state.fs = f;
+    const usedKb = Math.round((Number(f.used) || 0) / 1024), totalKb = Math.round((Number(f.total) || 0) / 1024);
+    if (f.animExists) {
+      st.textContent = '离线动画已保存：' + f.animFrames + ' 帧 @ ' + f.animFps + ' fps（' + (f.animActive ? '设备正在本地循环播放' : '待播放') + '）；存储已用 ' + usedKb + ' KB / ' + totalKb + ' KB';
+    } else {
+      st.textContent = '离线动画：未保存（自定义帧只在内存）；存储已用 ' + usedKb + ' KB / ' + totalKb + ' KB';
+    }
+    if (btn) btn.disabled = !f.animExists;
+  } catch (e) {
+    st.textContent = '读取存储状态失败：' + e.message;
+  }
+}
+async function clearAnimStore() {
+  if (!(serial.port || demo.active)) { toast('请先连接设备', true); return; }
+  if (!confirm('清除设备内保存的离线动画（不影响内置动画）？')) return;
+  if (demo.active) {
+    demo.animStore = { exists: false, frames: 0, fps: 0, active: false };
+    setGifStatus('演示模式：已清除离线动画');
+    await refreshFs();
+    return;
+  }
+  if (await runCmd('ANIMCLEAR', '已清除自定义 / 离线动画')) {
+    await refreshFs();
+    await refreshDisplay();
+  }
+}
+
+const profilesUi = { profiles: [], active: '', rules: [], enabled: true, current: '' };
+async function refreshProfiles() {
+  const st = $('profileStatus');
+  if (!st) return;
+  if (!serial.port && !demo.active) { st.textContent = '尚未连接设备。'; return; }
+  if (state.caps.length && !state.caps.includes('profiles')) { st.textContent = '情景配置需要 v5.9.0 及以上固件。'; return; }
+  try {
+    const p = await send('PROFILE?');
+    const s = await send('SCENE?');
+    profilesUi.profiles = Array.isArray(p.profiles) ? p.profiles : [];
+    profilesUi.active = p.active || '';
+    profilesUi.current = p.current || s.current || '';
+    profilesUi.rules = Array.isArray(s.rules) ? s.rules : [];
+    profilesUi.enabled = s.enabled !== false;
+    renderProfiles();
+  } catch (e) {
+    st.textContent = '读取情景配置失败：' + e.message;
+  }
+}
+function renderProfiles() {
+  const st = $('profileStatus'), rulesEl = $('sceneRules'), sel = $('sceneProfile');
+  if (!st || !rulesEl || !sel) return;
+  st.innerHTML = '当前加载方案：<b>' + escHtml(profilesUi.active || '（未保存 / 默认配置）') + '</b>' +
+    (profilesUi.current ? ' · 最近前台程序：<code>' + escHtml(profilesUi.current) + '</code>' : '') + '<br>' +
+    (profilesUi.profiles.length
+      ? profilesUi.profiles.map(n =>
+          '<span style="display:inline-flex;gap:4px;align-items:center;margin:3px 8px 3px 0"><code>' + escHtml(n) + '</code>' +
+          (n === profilesUi.active ? ' <span style="color:#34d399">当前</span>' : '') +
+          ' <button class="btn-ghost btn-sm" onclick="loadProfile(\'' + escHtml(n) + '\')">加载</button>' +
+          ' <button class="btn-ghost btn-sm" onclick="delProfile(\'' + escHtml(n) + '\')">删除</button></span>').join('')
+      : '尚无已保存方案（在上方输入名称并保存当前按键配置）');
+  const prev = sel.value;
+  const names = profilesUi.profiles.length ? profilesUi.profiles : [];
+  sel.innerHTML = names.length ? names.map(n => '<option value="' + escHtml(n) + '">' + escHtml(n) + '</option>').join('') : '<option value="">（请先保存方案）</option>';
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+  if (!sel.value && names.includes('default')) sel.value = 'default';
+  $('sceneEnabled').checked = !!profilesUi.enabled;
+  rulesEl.innerHTML = profilesUi.rules.length
+    ? profilesUi.rules.map(r => '<div style="display:flex;gap:6px;align-items:center;margin:4px 0"><code>' + escHtml(r.match) + '</code> → <code>' + escHtml(r.profile) + '</code> <button class="btn-ghost btn-sm" onclick="delSceneRule(\'' + escHtml(r.match) + '\')">删除</button></div>').join('')
+    : '尚无情景规则。';
+}
+async function saveProfile() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  const name = $('profileName').value.trim();
+  if (!/^[A-Za-z0-9_-]{1,20}$/.test(name)) { toast('方案名称需为 1–20 位字母 / 数字 / _ / -', true); return; }
+  if (await runCmd('PROFILE save=' + name, '已保存方案 ' + name + '（当前按键配置）')) {
+    $('profileName').value = '';
+    await refreshProfiles();
+  }
+}
+async function loadProfile(n) {
+  if (await runCmd('PROFILE load=' + n, '已加载方案 ' + n)) {
+    await refreshAll();
+    await refreshProfiles();
+  }
+}
+async function delProfile(n) {
+  if (!confirm('删除方案 ' + n + '？（不会影响当前正在使用的按键配置）')) return;
+  if (await runCmd('PROFILE del=' + n, '已删除方案 ' + n)) await refreshProfiles();
+}
+async function addSceneRule() {
+  const m = $('sceneMatch').value.trim().toLowerCase();
+  const p = $('sceneProfile').value;
+  if (!m) { toast('请输入前台程序名关键字，如 code / chrome / cs2', true); return; }
+  if (/[=;\s]/.test(m)) { toast('关键字不能包含空格、分号或等号', true); return; }
+  if (!p) { toast('请先保存至少一个方案', true); return; }
+  if (await runCmd('SCENE add=' + m + ';profile=' + p, '已添加情景规则：' + m + ' → ' + p)) {
+    $('sceneMatch').value = '';
+    await refreshProfiles();
+  }
+}
+async function delSceneRule(m) {
+  if (await runCmd('SCENE del=' + m, '已删除情景规则 ' + m)) await refreshProfiles();
+}
+async function toggleScene() {
+  const on = $('sceneEnabled').checked ? 1 : 0;
+  if (await runCmd('SCENE on=' + on, on ? '情景自动切换已开启' : '情景自动切换已关闭')) await refreshProfiles();
+}
+async function clearSceneRules() {
+  if (!confirm('清除全部情景规则？')) return;
+  if (await runCmd('SCENE clear', '已清除全部情景规则')) await refreshProfiles();
+}
+function renderAssistantLink() {
+  const info = $('assistInfo'), link = $('assistLink');
+  if (!info || !link) return;
+  const ip = state.wifi && state.wifi.state === 'connected' ? state.wifi.ip : '';
+  if (demo.active) {
+    info.innerHTML = '演示模式：实际设备连上 WiFi 后访问 <code>http://设备IP/</code>（演示中不提供真实 HTTP 服务）。';
+    link.href = '#'; link.style.opacity = '.5';
+    return;
+  }
+  if (state.caps.length && !state.caps.includes('assistant')) {
+    info.textContent = '桌面助手需要 v5.9.0 及以上固件。';
+    link.href = '#'; link.style.opacity = '.5';
+    return;
+  }
+  if (!ip) {
+    info.textContent = '设备 WiFi 尚未连接：请先在“WiFi 与在线数据”里配置并连接 WiFi，然后访问 http://设备IP/。';
+    link.href = '#'; link.style.opacity = '.5';
+    return;
+  }
+  const url = 'http://' + ip + '/';
+  info.innerHTML = '助手地址：<code>' + escHtml(url) + '</code>（手机 / 电脑与 MacroPad 需在同一局域网）';
+  link.href = url; link.style.opacity = '1';
+}
+$('otaTag') && ($('otaTag').addEventListener('keydown', (e) => { if (e.key === 'Enter') startOta(); }));
+$('btnOtaCheck').onclick = checkOta;
+$('btnOtaUpdate').onclick = startOta;
+$('btnOtaPoll').onclick = () => pollOta(false);
+$('btnAnimStoreClear').onclick = clearAnimStore;
+$('btnProfileRefresh').onclick = refreshProfiles;
+$('btnProfileSave').onclick = saveProfile;
+$('btnSceneAdd').onclick = addSceneRule;
+$('sceneEnabled').onchange = toggleScene;
+$('btnSceneClear').onclick = clearSceneRules;
+$('profileName') && $('profileName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveProfile(); });
 
 async function reloadAfterCustomChange() {
   try {
@@ -4557,7 +4996,7 @@ async function exportConfig() {
     await refreshAll();
     const data = {
       type: 'esp32-macropad-config',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       macro: state.macro,
       gamepad: state.gamepad,
@@ -4565,7 +5004,22 @@ async function exportConfig() {
       maps: state.maps,
       customs: state.customs,
       adv: state.adv,
-      sound: state.sound
+      sound: state.sound,
+      // v5.9.0：系统 / 屏幕 / 网络设置（不含 WiFi 密码）
+      settings: {
+        bootStyle: state.bootStyle | 0,
+        display: {
+          auto: !!state.display.auto, bright: state.display.bright | 0,
+          wxStyle: state.display.wxStyle | 0, musicStyle: state.display.musicStyle | 0,
+          clockStyle: state.display.clockStyle | 0, clockBeep: state.display.clockBeep !== false,
+          animPreset: state.display.animPreset | 0
+        },
+        wifi: state.wifi ? {
+          ssid: state.wifi.ssid || '', enabled: state.wifi.enabled !== false, wx: state.wifi.wx !== false,
+          city: state.wifi.city || '', lat: state.wifi.lat || '', lon: state.wifi.lon || '',
+          wxInterval: Number(state.wifi.wxInterval) || 15, tz: state.wifi.tz || 'CST-8'
+        } : null
+      }
     };
     download('macropad-config-' + new Date().toISOString().slice(0, 10) + '.json',
              JSON.stringify(data, null, 2));
@@ -4640,6 +5094,36 @@ async function applyConfigData(data) {
   // 7. 声音
   if (data.sound !== undefined) await send('SOUND ' + (data.sound ? '1' : '0'));
 
+  // 8. v5.9.0：系统 / 屏幕 / 网络设置（可选字段；旧固件无对应能力时忽略）
+  const st = data.settings || {};
+  const tryCmd = async (cmd) => { try { await send(cmd); } catch (e) {} };
+  if (st.bootStyle !== undefined && state.caps.includes('boot-styles')) await tryCmd('BOOT style=' + (Number(st.bootStyle) | 0));
+  if (st.display) {
+    const d = st.display;
+    await tryCmd('DISP auto=' + (d.auto ? 1 : 0) + ';bright=' + Math.max(0, Math.min(100, Number(d.bright) || 0)));
+    if (d.wxStyle !== undefined) await tryCmd('WX style=' + (Number(d.wxStyle) | 0));
+    if (d.musicStyle !== undefined) await tryCmd('MUSIC style=' + (Number(d.musicStyle) | 0));
+    if (d.clockStyle !== undefined) await tryCmd('CLOCK style=' + (Number(d.clockStyle) | 0));
+    if (d.clockBeep !== undefined) await tryCmd('CLOCK beep=' + (d.clockBeep ? 1 : 0));
+    if (d.animPreset !== undefined) await tryCmd('ANIM preset=' + (Number(d.animPreset) | 0));
+  }
+  if (st.wifi && state.caps.includes('wifi')) {
+    const w = st.wifi;
+    const clean = (s) => String(s == null ? '' : s).replace(/[\0\r\n]/g, '');
+    const hex = (s) => asciiToHex(clean(s));
+    const parts = [];
+    parts.push('on=' + (w.enabled === false ? 0 : 1));
+    const ssid = clean(w.ssid);
+    if (ssid) parts.push('ssid_hex=' + hex(ssid));
+    parts.push('city_hex=' + hex(clean(w.city)));
+    const lat = clean(w.lat).trim(), lon = clean(w.lon).trim();
+    if (/^-?\d+(\.\d+)?$/.test(lat) && /^-?\d+(\.\d+)?$/.test(lon)) { parts.push('lat=' + lat); parts.push('lon=' + lon); }
+    parts.push('wx=' + (w.wx === false ? 0 : 1));
+    parts.push('wxinterval=' + Math.max(5, Math.min(120, Number(w.wxInterval) || 15)));
+    parts.push('tz_hex=' + hex(clean(w.tz || 'CST-8')));
+    await tryCmd('WIFI ' + parts.join(';'));
+  }
+
   await refreshAll();
 }
 
@@ -4650,7 +5134,7 @@ async function importConfig(file) {
     if (!data || data.type !== 'esp32-macropad-config') {
       throw new Error('不是本工具导出的配置文件');
     }
-    if (!confirm('导入会覆盖设备当前的全部按键配置，继续？')) return;
+    if (!confirm('导入会覆盖设备当前的全部按键配置与系统样式设置（WiFi 密码不会被导入，SSID 改变后需重新填写密码），继续？')) return;
 
     await applyConfigData(data);
     toast('配置已导入');

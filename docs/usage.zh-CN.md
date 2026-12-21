@@ -1,7 +1,15 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.8.2）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.9.0）
 
-本目录是“增高架按键项目”的最新版本（**v5.8.2**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
-v5.8.2 是产品化增强版：**天气 HTTP 请求移入独立 FreeRTOS 任务**（不再阻塞主循环 / 按键 / 动画）；**开机动画固定播放、4 种可切换风格**（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块，各自有画面、时长、LED 节奏与蜂鸣器旋律，菜单 / `BOOT` / 配置工具均可切换，不再提供关闭）；**任务看门狗（15 秒）+ 重启诊断**（重启原因 / 启动次数 / 连续异常次数，连续 3 次异常重启进入安全启动跳过 WiFi）；**`WIFI` 支持十六进制凭据字段**（`ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`，密码含分号 / 等号 / 首尾空格不再出错）；**USB 正式设备身份**（厂商 `LittleWhite-TT` / 产品 `ESP32-S3 MacroPad` / 唯一序列号 / 固件版本）；新增 **GitHub Actions 自动编译发布 `.bin` / `-merged.bin`** 与 **网页烧录工具 `pc-tool/flasher.html`**。
+本目录是“增高架按键项目”的最新版本（**v5.9.0**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.9.0 是“补短板 + 桌面小助手”版（**需要 8MB / 16MB Flash 模组**，自定义 8MB 分区：双 OTA 槽 + 2.625MB LittleFS）：
+- **OTA 无线升级**：配置工具「OTA 无线升级」或 `OTA check` / `OTA update [tag=vX.Y.Z]`，设备从 Pages / raw 镜像清单下载应用 `.bin` 写入备用 OTA 分区，屏幕显示进度并自动重启；NVS `otaPending` 待验证，连续异常重启自动回滚到另一分区，稳定 60 秒后确认有效。
+- **LittleFS 离线资源**：GIF 推流勾选“保存到设备”（`ANIMSTREAM save=1;fps=N`）写入 `/anim/custom.anim`，断电 / 重启后循环播放；`FS?` / `ANIMSTORE?` 查询，`ANIMCLEAR` 或“清除离线动画”删除。
+- **情景配置 Profiles / Scenes**：`PROFILE save/load/del=<名称>` 保存 / 加载按键方案；`SCENE add=<程序名关键字>;profile=<方案>` 规则 + `pc-agent.py` v5.9.0 默认上报前台程序 `SCENE <exe>`，设备自动切换方案（无匹配回退 `default`）。
+- **桌面小助手**：设备连 WiFi 后访问 `http://设备IP/`：屏幕中文通知 + 蜂鸣、切换页面 / 亮度、番茄钟、待办清单、快捷文本（HID 输入 ASCII）；API：`/api/status`、`/api/notify`、`/api/page`、`/api/bright`、`/api/pomodoro`、`/api/todo`、`/api/type`。
+- **配置备份升级**：导出 / 导入 JSON 追加屏幕 / 样式 / 网络设置（不含 WiFi 密码），导入自动应用。
+- 固件 / 配置工具 / `pc-agent.py` 升为 **v5.9.0**，串口 **protocol 12**，`CONFIG_VERSION` 保持 5；配置工具新增 OTA / 离线动画 / Profiles & Scenes / 桌面助手入口卡片，并归档 v5.8.2 界面到 `pc-tool/archive/v5.8.2/`。
+
+v5.8.2 是产品化增强版（历史）：**天气 HTTP 请求移入独立 FreeRTOS 任务**（不再阻塞主循环 / 按键 / 动画）；**开机动画固定播放、4 种可切换风格**（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块，各自有画面、时长、LED 节奏与蜂鸣器旋律，菜单 / `BOOT` / 配置工具均可切换，不再提供关闭）；**任务看门狗（15 秒）+ 重启诊断**（重启原因 / 启动次数 / 连续异常次数，连续 3 次异常重启进入安全启动跳过 WiFi）；**`WIFI` 支持十六进制凭据字段**（`ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`，密码含分号 / 等号 / 首尾空格不再出错）；**USB 正式设备身份**（厂商 `LittleWhite-TT` / 产品 `ESP32-S3 MacroPad` / 唯一序列号 / 固件版本）；新增 **GitHub Actions 自动编译发布 `.bin` / `-merged.bin`** 与 **网页烧录工具 `pc-tool/flasher.html`**。
 v5.8.1 是倒计时与时钟细节增强版（历史）：**倒计时 4 种动画**（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报）、**分:秒总时长**（00:01–180:00，双字段编辑）、**清空倒计时**；蜂鸣器滴答更清脆且最后 10 秒双连滴 / 最后 3 秒三连急滴，结束报警独立开关，可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键或编码器手动关闭、最长 60 秒；**日历农历信息 5 种样式**（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）；**移除空白顶栏（含圆形图标），所有页面内容上移并重新铺满屏幕**。
 v5.8.0 是天气 / 音乐 / 时钟多套动态界面版（历史）：**天气中心 4 套 25fps 动态样式**（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波）；**音乐中心 6 种播放器样式**（新增频谱舞台 / 复古磁带 / 声波星球）；**时钟中心 7 种表盘**（新增翻页时钟 / 辉光管 / 世界时钟）；**页面标题（“音乐中心 7/8”“时钟中心”等）不再常驻顶栏**，只在切页时弹窗显示约 1.5 秒后消失；**三款游戏等待动画全部重做**（DiRT 起步灯架 / ETS2 城市路灯 / CS2 战术雷达）；新增 `WX style=0..3|next|prev` / `WX?` 与 NVS `wxStyle`，串口 protocol 10 保持不变。
 v5.7.0 是动态屏保与屏幕提示升级版（历史）：内置动画扩展到 **15 个**（5 种语言编译动画：C++ / JS / PHP / Java / Python，以及极光流带 / 星际穿梭 / 赛博隧道 / 霓虹立方 / 心跳脉冲 5 个新视觉动画，全部 30fps 实时计算重绘）；**模式名不再常驻设备概览页**，只在切换模式时以约 1.6 秒的弹窗短暂显示后自动消失；动画选择器支持分页；串口协议 protocol 10 保持不变（向后兼容）。
@@ -66,7 +74,7 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 - **在线天气 / NTP 时钟**：设备会自动连接已保存的 WiFi（需新环境存在该 2.4GHz WiFi）；若换网络，用配置工具或菜单重设 WiFi / 城市 / 时区即可。
 - **电脑侧扩展功能**：主机监控、PC 推送天气、音乐中心（SMTC / 歌词 / WASAPI 频谱）、游戏中心（ETS2 / CS2 / DiRT 遥测）、GIF 推流需要在新电脑安装 Python 并运行 `pc-agent.py`（可用 `pc-tool/install-autostart.ps1` 安装开机自启）；CS2 GSI 配置与 DiRT `hardware_settings_config.xml` 由 pc-agent 自动写入 / 核对，ETS2 需要游戏目录中已有遥测插件 DLL（`bin\win_x64\plugins\ets2-telemetry-server.dll`）。设备 IP 变化时 pc-agent 会通过串口自动同步。
 
-### v5.8.2 变更（当前版本 · 产品化增强）
+### v5.8.2 变更（历史 · 产品化增强）
 
 1. **天气请求移出主循环（异步天气任务）**：Open-Meteo 的地理编码 / 天气预报 HTTP 请求改在独立 FreeRTOS 任务 `weatherTaskMain` 中执行（core 0，9KB 栈），主循环只提交请求快照并取回结果，不再因联网 / DNS / TLS 卡住按键扫描、HID、动画与菜单。每次请求带 `wxConfigGeneration` 代次校验，城市 / 经纬度 / 间隔中途修改后旧结果自动丢弃；`WIFI?` 追加 `wxFetching`（`true` 表示正在后台获取）。`INFO?` caps 追加 `async-weather`。
 2. **开机动画固定播放 + 4 种可切换风格**（不再提供关闭，旧 `bootAnim` 键被忽略）：
@@ -278,8 +286,8 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 8. **串口协议（protocol 4）**：新增 `WIFI?` 与 `WIFI ...` / `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset`；
    `INFO?` 新增 `"wifi":true`、`display.pages:5` 与 `wifi` / `ntp` / `aqi` / `screen-menu` / `utf8` 能力位；
    `DISP?` / `WEA?` / `DISP` / `WEA` 扩展字段；事件 `DISP:PAGE=n` 改为在系统菜单确认切页时上报（`n` 为 0–4）。详见第 8 节。
-9. **编译要求**：安装 **LovyanGFX**、`PSRAM = OPI PSRAM`、**`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**
-   （固件约 1.36MB / 3MB 分区的 43%，默认 1.25MB 分区会溢出）。
+9. **编译要求（v5.9.0）**：安装 **LovyanGFX**、`PSRAM = OPI PSRAM`、**`Flash Size = 8MB`**（16MB 模组也选 8MB）、**`Partition Scheme = Custom`**（`partitions.csv`：双 OTA 槽各 2.625MB + LittleFS 2.625MB）
+   （固件约 1.68MB，4MB Flash 模组无法容纳双 OTA；v5.8.2 及更早使用 `Huge APP` + 4MB 布局）。
 
 ### v4.0.0 新增（历史）
 
@@ -460,12 +468,12 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
 - [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 `Disabled`）
-- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.0.0+ 必需；固件约 1.48MB，默认分区放不下）
+- [ ] `Flash Size = 8MB`（16MB 模组也选 8MB）与 `Partition Scheme = Custom`（v5.9.0 必需：双 OTA 槽各 2.625MB + LittleFS 2.625MB + coredump，固件约 1.68MB）
 - [ ] 上传成功
 - [ ] 串口监视器发 `PING` 能返回 `PONG`（接了屏幕再发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 8；发 `INFO?` 看 `protocol:11`、`version:"5.8.2"`；发 `WIFI?` 看 WiFi 状态与 `bootStyle`）
 
 > **更省事的方式（v5.8.2）**：在 GitHub Releases 直接下载 `ESP32-S3-MacroPad-v5.8.2-merged.bin`，用 [网页烧录工具](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html)（Chrome / Edge）从 `0x0` 一键烧录，不需要安装 Arduino IDE；
-> 也可以下载 `ESP32-S3-MacroPad-v5.8.2.bin` 用 esptool 在 `0x10000` 烧录应用（bootloader / 分区表沿用 Huge APP 布局）。
+> 也可以下载 `ESP32-S3-MacroPad-v5.9.0.bin` 用 esptool 在 `0x10000` 烧录应用（bootloader / 8MB 自定义分区表使用 Release 的 `-merged.bin` 或自行编译产物；v5.9.0 分区布局与旧版不同）。
 
 ### 3.1 必选的板子设置
 
@@ -478,7 +486,8 @@ Arduino IDE → **Tools** 菜单：
 | **USB CDC On Boot** | **Enabled** | 让同一个 USB 口额外出现配置串口 |
 | Upload Speed | 921600（不稳定就改 115200） | 上传失败时优先降到 115200 |
 | Flash Size | 4MB（按板子实际容量） | 不要选超过实际 Flash 的容量 |
-| **Partition Scheme** | **Huge APP (3MB No OTA/1MB SPIFFS)** | **v5.0.0+ 必需**：固件约 1.48MB（含 LovyanGFX、`efontCN_12` 中文字库、WiFi / HTTP / NTP / UDP 游戏遥测 / 异步天气任务），默认 1.25MB 应用分区会报 `Sketch too big`；v4 固件约 502KB 也兼容 |
+| **Flash Size** | **8MB**（16MB 模组也选 8MB，分区使用前 8MB） | v5.9.0 分区布局到 8MB |
+| **Partition Scheme** | **Custom**（`firmware/ESP32-S3-MacroPad/partitions.csv`） | **v5.9.0 必需**：`app0` / `app1` 各 0x2A0000（OTA 双分区）、`spiffs`（LittleFS）0x2A0000、`coredump` 0x10000；固件约 1.68MB（约 64% 应用槽）；4MB 模组无法容纳双 OTA |
 | **PSRAM** | **OPI PSRAM**（N16R8 / N8R8 等 8MB Octal PSRAM 模组）；无 PSRAM 模组保持 `Disabled` | v4 / v5 屏幕离屏画布约 40KB 优先放 PSRAM；选错可能反复重启或屏幕不亮 |
 
 > **关键：必须同时满足**
@@ -498,10 +507,10 @@ Arduino IDE → **Tools** 菜单：
 >   v5 的中文字库（`efontCN_12`，约 213KB Flash）也来自 LovyanGFX。
 > - N16R8 / N8R8 等 8MB Octal PSRAM 模组必须选 **`PSRAM = OPI PSRAM`**（命令行对应的 FQBN 选项是 `PSRAM=opi`）。
 > - **v5.0.0+ 必须把 `Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 `PartitionScheme=huge_app`）：
->   v5.8.2 编译结果 **1,482,271 字节（47% Flash）**，全局变量 95,660 字节（29%）；
->   默认分区应用区上限只有 1,310,720 字节，会报 `Sketch too big`（约 113%）。
+>   v5.9.0 编译结果 **1,677,391 字节**（占 2.625MB OTA 应用槽约 64%），全局变量 100,308 字节（30%）；
+>   v5.8.2 及更早使用 `Huge APP` 分区（4MB 默认 Flash 布局，v5.8.2 为 1,482,271 字节）。
 > - 命令行编译等价于：
->   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
+>   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M" ...`
 > - 不接屏幕、或模组没有 PSRAM 也能运行：离屏画布会回退内部 RAM，再不行就直接绘制到屏幕。
 > - WiFi 使用 ESP32-S3 模组内置天线（2.4GHz），不需要额外接线或外置天线引脚。
 > - **TinyUSB 选择器（v5.8.2）**：Arduino IDE 的 `Tools → USB Mode` 需选 `USB-OTG (TinyUSB)`（FQBN `USBMode=default`；若你的板子定义不同，确保最终为 TinyUSB 而非 `Hardware CDC and JTAG`）。
@@ -513,7 +522,7 @@ Arduino IDE → **Tools** 菜单：
 > 想核对上次编译到底用了什么：打开 Arduino 构建目录里的
 > `build.options.json`，看 `USBMode=default`（TinyUSB）还是
 > `USBMode=hwcdc`（Hardware CDC and JTAG）、`PSRAM=opi`（N16R8 / N8R8），
-> 以及 `PartitionScheme=huge_app`（3MB 应用分区）。
+> 以及 `PartitionScheme=custom,FlashSize=8M`（自定义 8MB 分区：双 OTA 槽 + LittleFS）。
 
 ### 3.2 单 USB 口 / 双 USB 口怎么接
 
@@ -982,9 +991,9 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
 - 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.8.2）
+### 5.5 电脑端伴侣 pc-agent.py（v5.9.0）
 
-`pc-tool/pc-agent.py`（v5.8.2）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+`pc-tool/pc-agent.py`（v5.9.0）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
 v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
 设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
@@ -1038,7 +1047,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
 | `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
 | `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
-| `--version` | — | 显示 `pc-agent.py 5.8.2` |
+| `--version` | — | 显示 `pc-agent.py 5.9.0` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
@@ -1258,7 +1267,7 @@ python pc-tool/pc-agent.py --yield-port
 如果你想把配置功能合并进自己的 Windows 辅助程序，可以直接发文本命令。
 串口参数：**115200, 8N1**，每条命令以 `\n` 结尾。
 
-> 固件 `INFO?` 返回的 `protocol` 当前为 **11**（v5.8.2：新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
+> 固件 `INFO?` 返回的 `protocol` 当前为 **12**（v5.9.0：新增 `FS?` / `ANIMSTORE?` / `OTA?` / `OTA check` / `OTA update` / `PROFILE?` / `PROFILE save|load|del` / `SCENE?` / `SCENE ...` 与 `ANIMSTREAM save=1;fps=N`，`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort` 与 caps `ota / littlefs / anim-store / profiles / assistant`，`DISP?` 追加 `animStored / animStoredFrames / animStoredFps`）；v5.8.2 为 11（新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
 > 每条文本命令回 `OK` / `ERR:原因` / `JSON:{...}` 之一；设备也可能主动上报事件行（见下文）。
 
 ### 读取命令
@@ -1670,7 +1679,7 @@ A：分两类数据来源：
 **Q：`pc-agent.py` 报错“固件过旧”或直接退出（退出码 2）？**
 
 A：`pc-agent.py` 启动时会发 `PING` + `INFO?`，要求 `protocol >= 3` 且 `caps` 含 `display`，即 **v4.0.0+ 固件**。
-请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.8.2）或用网页烧录工具写入 Release 的 `-merged.bin`，并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Partition Scheme = Huge APP`。
+请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.9.0）或用网页烧录工具写入 Release 的 `-merged.bin`，并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Flash Size = 8MB`、`Partition Scheme = Custom`（v5.9.0 需要 8MB / 16MB Flash 模组）。
 旧固件无法接收 `DISP` / `PC` / `WEA` / `ANIMSTREAM` 命令，配置工具请切到对应的旧界面版本。
 
 **Q：`pc-agent.py` 报 `PermissionError` / 串口被占用？**

@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.8.2"`，`FW_PROTOCOL 11`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断、USB 产品名 / 序列号；长按编码器进入当前模式的快捷设置，动态屏保页长按选择动画，时钟工具界面单击暂停 / 长按退回表盘）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.9.0"`，`FW_PROTOCOL 12`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.9.0 自定义 8MB 分区（双 OTA 槽 + LittleFS 2.625MB）支持 OTA 无线升级与回滚、离线动画保存、情景配置 Profiles / Scenes、设备内置 HTTP 桌面助手（通知 / 番茄钟 / 待办 / 快捷文本）；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -14,7 +14,7 @@
 >   （v5.1.0 的 DiRT Rally 2.0 游戏仪表用 UDP 20778；v5.3.0 的欧卡2 / CS2 遥测用 UDP 20779，均由同一 WiFi 接收，不需要额外接线）。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
 >   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 / v5 的 TFT 引脚已避开）。
-> - v5.8.2 固件约 1.48MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）；也可直接用网页烧录工具把 Release 的 `-merged.bin` 写到 `0x0`。
+> - v5.9.0 固件约 1.68MB（需要 8MB Flash 布局）：Arduino IDE 必须把 **`Flash Size` 设为 `8MB`**（16MB 模组也选 8MB）、**`Partition Scheme` 设为 `Custom`**（使用草图目录下的 `partitions.csv`：双 OTA 槽 + LittleFS 2.625MB，见 8.2）；也可直接用网页烧录工具把 Release 的 `-merged.bin` 写到 `0x0`。
 
 ---
 
@@ -266,12 +266,12 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 - **PSRAM 选项**：N16R8 / N8R8 等 8MB Octal PSRAM 模组在 Arduino IDE 选择 **`PSRAM = OPI PSRAM`**（命令行 FQBN `PSRAM=opi`）。
   离屏画布（160×128 RGB565，约 40KB）优先分配到 PSRAM；无 PSRAM 模组保持 `Disabled` 也能运行（回退内部 RAM，或直接绘制到屏幕）。
   选错常见表现为反复重启、白屏或黑屏。
-- **分区选项（v5.0.0+ 必需）**：Arduino IDE 选择 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 FQBN `PartitionScheme=huge_app`）。
-  v5.8.2 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP、后台天气任务与 UDP 游戏遥测代码，编译结果 **1,482,271 字节**，占 3MB（3,145,728 字节）应用分区的 **47%**，
-  全局变量 **95,660 字节**（29%）；默认 1.25MB 分区上限只有 1,310,720 字节，会溢出并报 `Sketch too big`。v4 固件约 502KB，也兼容该分区。
+- **分区选项（v5.9.0 必需）**：Arduino IDE 选择 **`Flash Size = 8MB`**（16MB 模组同样选 8MB）、**`Partition Scheme = Custom`**（启动目录使用 `firmware/ESP32-S3-MacroPad/partitions.csv`，命令行 FQBN `PartitionScheme=custom,FlashSize=8M`）。
+  v5.9.0 固件含 LovyanGFX、中文字库、WiFi / HTTPS / NTP、异步天气、LittleFS、WebServer、OTA 与 UDP 游戏遥测代码，编译结果 **1,677,391 字节**，占 2.625MB OTA 应用槽约 **64%**，
+  全局变量 **100,308 字节**（30%）；4MB Flash 模组无法容纳双 OTA（v5.8.2 及更早仍使用 4MB 默认 Flash + `Huge APP` 分区）。
 - **TFT SPI 写时钟（v5.2.0）**：固件默认 40MHz（`TFT_SPI_WRITE_HZ` 宏，原 27000000），让 160×128 全屏推送从约 12ms 降到约 8ms；若杜邦线较长出现花屏 / 颜色错乱，把该宏改回 `27000000` 重新编译即可。
 - 完整命令行编译参数：
-  `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
+  `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M" ...`
 - 详细烧录步骤见 `usage.zh-CN.md` 第 3 节和根目录 `README.md`。
 
 ### 8.3 屏幕微调宏
