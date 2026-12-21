@@ -747,3 +747,57 @@
 - 真机 v5.8.1 烧录与自检（`hw_test_v581.py`）：INFO 5.8.1 / protocol 10 / pages 8；4 个倒计时动画 0.85s 实测 28 帧（平均 10.7–13.1ms）；4 秒倒计时结束自动进入报警、`cdAlarmNotes` 持续增长、`CLOCK alarm=stop` 立即停止、`alarm=test` 可试听、6 种报警音名称切换正确、`alarm_en=0` 时结束不报警；`sec=90` / `mmss=01:23` / `min=2` / 非法值校验、`cd=reset` 清空、5 种日历样式、15 个内置动画、天气 4 样式、音乐 6 样式、时钟 7 表盘、LOCK 等全量回归通过。
 - 测试：`test_music_bridge.py`、`test_game_bridge.py`、`test_pc_agent.py`、配置工具 `ct_check.mjs` / CDP 演示测试通过。
 - 说明：倒计时滴答与报警音的实际音色 / 响度建议在设备上按 `CLOCK alarm=test` 实测确认；测试期间报警曾触发实体按键手动关闭，因此不再在自动测试中长时间播放报警音。
+
+---
+
+## v5.8.2 — 2026-12-21（产品化增强：异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 + 十六进制 WiFi 凭据 + USB 身份 + Actions 自动发布 / 网页烧录）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.8.2；`FW_PROTOCOL` 升为 **11**（仅新增命令 / 字段，向后兼容）；`CONFIG_VERSION` 保持 5；新增 NVS `bootStyle` / `bootCount` / `crashStreak`，移除 `bootAnim` 开关（旧键被忽略）。新增 `.github/workflows/build.yml` 与 `pc-tool/flasher.html`（+ `pc-tool/vendor/esptool-js.js`）。
+
+### 异步天气（不再阻塞主循环）
+
+- 新增独立 FreeRTOS 任务 `weatherTaskMain`（core 0，9216 字节栈）：HTTP、DNS、JSON 解析全部移出 `loop()`；主循环 `weatherTick()` 只投递请求快照（`wxMutex` 保护）并回收结果（`wxResult` / `wxBusy`）。
+- 通过 `wxConfigGeneration` / `wxReqGeneration` 代次校验丢弃过期结果：修改城市 / 经纬度 / 凭据后只采用最新配置对应的响应。
+- 推流（`ANIMSTREAM`）期间或手柄模式停在游戏页时不发起新请求（已有结果仍正常应用），离开后继续自动计时。
+- `WIFI?` 追加 `wxFetching`（后台任务正在获取）；`INFO?` 的 caps 追加 `async-weather`。
+
+### 开机动画：固定播放 + 4 种可切换风格
+
+- 移除“跳过开机动画”与 NVS 开关 `bootAnim`（兼容字段 `bootAnim` 在 JSON 中固定返回 `true`）；每次启动必定播放，时长 3.2–5 秒。
+- NVS `bootStyle`（0–3）选择风格，可在系统菜单第 8 项「开机动画」循环切换、`BOOT style=0..3|next|prev` 或配置工具下拉框设置（下次启动生效）：
+  - `0` 经典霓虹（默认，5000ms，18 音旋律，原 `bootDrawFrame` 画面 + 共用 LED 节奏）；
+  - `1` 极简脉冲（3200ms，5 音，`bootDrawMinimal`：深蓝底 + 呼吸 / 扩散脉冲光环 + 细进度线）；
+  - `2` 终端启动（3600ms，7 音，`bootDrawTerminal`：黑绿终端 / `ESP32-S3 BIOS v5.8.2` 启动日志逐行打出）；
+  - `3` 像素方块（3200ms，8 音，`bootDrawPixel`：紫色渐变底 + 像素字 `S3` + 跳动方块 + 分段进度条）。
+- 4 种风格共用 `bootLedPattern()` 随进度变化的 LED 节奏（遵守 `ledOn=false` 保持熄灭）；`bootStyleNameCn()` / `bootStyleShortCn()` 提供名称（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块，简称经典 / 极简 / 终端 / 像素）。
+- 新增 `BOOT?`（`{style,styleName,alwaysOn:true,styles:[...]}`）与 `BOOT style=...`；`INFO?` / `WIFI?` 追加 `bootStyle` / `bootStyleName`，`INFO?` 追加 `bootStyles[]` 与 `bootAnim:true`；caps 追加 `boot-styles`。
+
+### 任务看门狗 + 重启原因诊断 + 安全模式
+
+- 启动记录 `resetDiagInit()`：读取 `esp_reset_reason()` 归类为 `poweron / ext / sw / panic / int_wdt / task_wdt / wdt / deepsleep / brownout / sdio / unknown`；NVS 累计 `bootCount`，异常复位（`panic` / `int_wdt` / `task_wdt` / `wdt` / `brownout`）时递增 `crashStreak`。
+- 开机动画结束后 `watchdogInit()` 启用 15 秒任务看门狗（TWDT，panic 复位；兼容 IDF < 5.1 与 ≥ 5.1 的 `esp_task_wdt_config_t` 接口），`loop()` 每轮 `watchdogFeed()`。
+- **安全模式**：连续 3 次异常重启（`CRASH_STREAK_SAFE_MODE = 3`）后本次上电跳过 WiFi 初始化（`safeMode=true`，`WIFI?` 的 `state=off`），保证 USB HID 按键 / 配置工具可用；在菜单把「WiFi」切到开、发 `WIFI on=1` / `WIFI connect` 或修改凭据即退出安全模式；任意启动稳定运行 60 秒后 `crashStreak` 自动清零。
+- `INFO?` / `STATUS?` 追加 `resetReason` / `bootCount` / `crashStreak` / `safeMode`；caps 追加 `reset-diag`；启动时串口输出 `[BOOT] reset=... bootCount=... crashStreak=... safeMode=...`。
+
+### WiFi 凭据十六进制字段
+
+- `WIFI` 新增 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`：UTF-8 字节的偶数长度十六进制串，解码后逐字节原样写入（不 trim），可表示含 `;`、`=` 与首尾空格的 SSID / 密码 / 城市 / 时区；拒绝奇数长度、非十六进制字符、NUL 及超限（32 / 64 / 32 / 40 字节）。
+- 旧明文字段 `ssid` / `pass` / `city` / `tz` 继续兼容（明文 `city` 不再被裁剪首尾空格；`pass` 仍是“出现即更新、省略保留”）；同一字段明文与十六进制同时出现时按命令顺序后者生效；非法值返回 `ERR:bad ssid_hex` / `bad pass_hex` / `bad city_hex` / `bad tz_hex`，整条命令不生效。
+- 配置工具 v5.8.2 在固件带 `wifi-hex` 能力位（或演示模式）时自动改用十六进制字段发送，连接 v5.8.1 及更早固件时回退明文（并恢复禁止分号的校验）；caps 追加 `wifi-hex`。
+
+### USB 设备身份
+
+- setup 中 `initUsbIdentity()` 用芯片 MAC 生成序列号 `MP-%04X%04X%04X`，通过 TinyUSB 写入 `manufacturerName("LittleWhite-TT")`、`productName("ESP32-S3 MacroPad")`、`serialNumber(usbSerial)` 与 `firmwareVersion(0x0582)`（16 位 BCD）。
+- `INFO?` 追加 `serial` / `manufacturer` / `product`；caps 追加 `usb-identity`；配置工具“设备与诊断”显示产品名 / 序列号 / 重启诊断字段，并提供开机动画风格下拉。
+
+### GitHub Actions 自动编译发布 + 网页烧录工具
+
+- `.github/workflows/build.yml`：push `main` / PR / `workflow_dispatch` / `v*` 标签时在 `ubuntu-latest` 安装 `esp32:esp32@3.3.11` 与 `LovyanGFX@1.2.28`，以 `USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app` 编译固件并上传 artifact；推送 `v*` 标签时用 `python3 -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_freq 80m --flash_size 4MB` 在 `0x0` / `0x8000` / `0x10000` 合并 bootloader + 分区表 + 应用，生成 `ESP32-S3-MacroPad-v5.8.2.bin`、`ESP32-S3-MacroPad-v5.8.2-merged.bin` 与 `SHA256SUMS.txt`，用 `softprops/action-gh-release@v2` 自动创建 Release（说明取自本文件对应 `## v5.8.2` 小节）。
+- `pc-tool/flasher.html`：单文件网页烧录器（Web Serial + 本地打包的 `pc-tool/vendor/esptool-js.js` 0.5.6），自动从 GitHub API 读取最新 Release 的 `-merged.bin`（带下载进度）或选择本地 `.bin`，校验芯片为 ESP32-S3 后从 `0x0` 烧录，带进度条 / 日志与校验和显示；在线地址 `https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html`。
+
+### 版本 / 工具 / 测试
+
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app`）：**1,482,271 字节（47%）Flash** + **95,660 字节（29%）全局变量**（v5.8.1 为 1,472,151 / 95,428）；应用 `.bin` 1,482,416 字节；合并镜像（4MB flash / DIO 80MHz / 地址 0x0）头与 arduino-cli 自带 merged.bin 一致。
+- 配置工具 v5.8.2：`TOOL_VERSION` / 界面版本默认 `v5.8.2`；演示模式 `5.8.2-demo` / protocol 11（演示 `INFO?` 提供 `bootStyles[]`、USB 身份、重启诊断与 `wifi-hex` 等能力位）；新增设备诊断区块与开机动画风格下拉；脚本通过 `node --check` 语法检查。
+- `pc-agent.py` v5.8.2：版本号与文档字符串升级，串口 / 遥测 / 音乐逻辑不变。
+- 说明：本版本完成编译验证与静态检查；烧录、看门狗 / 安全模式、4 种开机动画观感、网页烧录器实际烧录流程尚未在真机上逐项验证，建议升级前用网页烧录工具写入 `-merged.bin` 并保留串口日志。

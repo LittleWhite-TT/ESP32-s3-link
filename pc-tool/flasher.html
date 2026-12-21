@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-S3 MacroPad · 网页烧录工具 v5.8.2</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1226'/%3E%3Crect x='14' y='18' width='36' height='28' rx='6' fill='%2322d3ee'/%3E%3Crect x='22' y='26' width='20' height='12' rx='3' fill='%230d1226'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #070b16; --bg2: #0c1224; --panel: rgba(17, 25, 48, .86); --line: rgba(120, 170, 255, .18);
+    --text: #e8f0ff; --dim: #8ea3c8; --hint: #667a9e; --cyan: #22d3ee; --violet: #a78bfa; --green: #34d399;
+    --yellow: #fbbf24; --red: #f87171; --pink: #f472b6;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+    background:
+      radial-gradient(1100px 600px at 12% -10%, rgba(34, 211, 238, .16), transparent 60%),
+      radial-gradient(900px 600px at 100% 0%, rgba(167, 139, 250, .16), transparent 55%),
+      linear-gradient(180deg, #070b16, #0a1020 55%, #070b16);
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 26px 18px 46px; }
+  header.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  .logo { width: 46px; height: 46px; border-radius: 12px; flex: none;
+    background: linear-gradient(135deg, #22d3ee, #6366f1 55%, #a855f7);
+    box-shadow: 0 0 24px rgba(34, 211, 238, .35); display: grid; place-items: center; }
+  .logo svg { width: 30px; height: 30px; }
+  h1 { margin: 0; font-size: 21px; letter-spacing: .3px; }
+  .sub { color: var(--dim); font-size: 12.5px; margin-top: 3px; }
+  .top-links { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip-link { padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; color: var(--text); background: rgba(255,255,255,.03); }
+  .chip-link:hover { border-color: rgba(34, 211, 238, .55); text-decoration: none; }
+  .banner { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border-radius: 12px; font-size: 12.5px; line-height: 1.65;
+    border: 1px solid rgba(251, 191, 36, .35); background: rgba(251, 191, 36, .08); color: #fde9b8; margin-bottom: 16px; }
+  .banner b { color: #fff3cf; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 16px 15px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .28); backdrop-filter: blur(8px); }
+  .card + .card { margin-top: 16px; }
+  .card h2 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .card .lead { color: var(--dim); font-size: 12.5px; line-height: 1.65; margin: 0 0 12px; }
+  .rel { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: rgba(5, 10, 22, .45); margin-bottom: 12px; }
+  .rel-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    color: #052e2b; background: linear-gradient(135deg, #5eead4, #22d3ee); }
+  .tag.muted { color: var(--dim); background: rgba(255,255,255,.06); font-weight: 500; }
+  .rel-meta { font-size: 12px; color: var(--dim); line-height: 1.7; word-break: break-all; }
+  .rel-meta code { color: #cfe0ff; }
+  .rel-err { font-size: 12px; color: #fca5a5; line-height: 1.6; }
+  .btn { appearance: none; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600;
+    color: var(--text); background: rgba(255, 255, 255, .05); cursor: pointer; transition: .15s; display: inline-flex; align-items: center; gap: 7px; }
+  .btn:hover:not(:disabled) { border-color: rgba(34, 211, 238, .6); background: rgba(34, 211, 238, .1); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { border-color: transparent; color: #041016; background: linear-gradient(135deg, #5eead4, #22d3ee 55%, #818cf8);
+    box-shadow: 0 8px 26px rgba(34, 211, 238, .28); }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.07); background: linear-gradient(135deg, #5eead4, #22d3ee 55%, #818cf8); }
+  .btn.ghost { background: transparent; }
+  .btn-row { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; }
+  .file-drop { border: 1px dashed rgba(120, 170, 255, .35); border-radius: 12px; padding: 12px; background: rgba(5, 10, 22, .32); }
+  .file-drop label { display: block; font-size: 12.5px; color: var(--dim); margin-bottom: 7px; }
+  input[type=file] { width: 100%; color: var(--dim); font-size: 12.5px; }
+  input[type=file]::file-selector-button { margin-right: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.06); color: var(--text);
+    padding: 7px 11px; border-radius: 9px; font-weight: 600; cursor: pointer; }
+  .fw-box { margin-top: 12px; border-radius: 12px; border: 1px solid var(--line); padding: 11px 12px; background: rgba(5, 10, 22, .42); font-size: 12.5px; line-height: 1.75; }
+  .fw-box .name { font-weight: 600; color: #dbeafe; word-break: break-all; }
+  .fw-box .meta { color: var(--dim); }
+  .fw-box .path { margin-top: 5px; font-family: var(--mono); font-size: 12px; color: #a5f3fc; }
+  .fw-box.warn { border-color: rgba(251, 191, 36, .4); background: rgba(251, 191, 36, .07); }
+  .fw-box.ok { border-color: rgba(52, 211, 153, .4); background: rgba(52, 211, 153, .07); }
+  .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  .steps li { counter-increment: s; position: relative; padding: 0 0 14px 34px; font-size: 13px; line-height: 1.7; color: #cfdcf5; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 11.5px; font-weight: 700; color: #041016; background: linear-gradient(135deg, #5eead4, #38bdf8); }
+  .steps li:last-child { padding-bottom: 0; }
+  .steps b { color: #fff; }
+  .steps .muted { color: var(--dim); font-size: 12px; }
+  .keys { display: inline-block; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line); background: rgba(255,255,255,.06);
+    font-family: var(--mono); font-size: 12px; color: #e2ecff; }
+  .status { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; min-height: 24px; margin-bottom: 9px; }
+  .spinner { width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgba(34, 211, 238, .25); border-top-color: var(--cyan); animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .status.ok { color: var(--green); } .status.err { color: var(--red); } .status.work { color: #a5f3fc; }
+  .progress { height: 10px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; margin-bottom: 7px; }
+  .progress > i { display: block; height: 100%; width: 0%; border-radius: inherit; transition: width .18s;
+    background: linear-gradient(90deg, #22d3ee, #818cf8, #f472b6); box-shadow: 0 0 16px rgba(34, 211, 238, .5); }
+  .progress-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); font-family: var(--mono); margin-bottom: 11px; }
+  .log { height: 240px; overflow: auto; border-radius: 12px; border: 1px solid var(--line); background: #050914; padding: 10px 12px;
+    font-family: var(--mono); font-size: 12px; line-height: 1.65; color: #9fb6d9; white-space: pre-wrap; word-break: break-word; }
+  .log .ok { color: #6ee7b7; } .log .err { color: #fca5a5; } .log .info { color: #93c5fd; } .log .cmd { color: #c4b5fd; }
+  .note { margin-top: 10px; font-size: 12px; color: var(--hint); line-height: 1.7; }
+  .note b { color: var(--dim); }
+  details { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: rgba(5, 10, 22, .3); margin-top: 12px; }
+  summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #cfe0ff; }
+  details p, details li { font-size: 12.5px; color: var(--dim); line-height: 1.75; }
+  details code { color: #cfe0ff; font-family: var(--mono); font-size: 12px; }
+  footer { margin-top: 22px; text-align: center; font-size: 12px; color: var(--hint); line-height: 1.8; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+    padding: 10px 16px; border-radius: 11px; font-size: 13px; background: #101a33; border: 1px solid rgba(34, 211, 238, .45);
+    color: #e0f2fe; box-shadow: 0 16px 40px rgba(0, 0, 0, .45); transition: .2s; z-index: 99; max-width: 90vw; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.bad { border-color: rgba(248, 113, 113, .55); color: #fecaca; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 64 64" fill="none"><rect x="10" y="16" width="44" height="32" rx="8" fill="#041016"/><rect x="17" y="23" width="14" height="8" rx="2" fill="#fff"/><rect x="35" y="23" width="12" height="8" rx="2" fill="#fff"/><rect x="17" y="35" width="30" height="5" rx="2.5" fill="#22d3ee"/><path d="M6 24h4M6 32h4M6 40h4M54 24h4M54 32h4M54 40h4" stroke="#041016" stroke-width="3" stroke-linecap="round"/></svg>
+    </div>
+    <div>
+      <h1>ESP32-S3 MacroPad · 网页烧录工具</h1>
+      <div class="sub">工具 v5.8.2 · 浏览器 Web Serial + esptool-js · 无需安装 Arduino IDE 或 Python</div>
+    </div>
+    <div class="top-links">
+      <a class="chip-link" href="./config-tool.html">配置工具</a>
+      <a class="chip-link" href="https://github.com/LittleWhite-TT/ESP32-s3-link/releases" target="_blank" rel="noopener">Releases</a>
+      <a class="chip-link" href="https://github.com/LittleWhite-TT/ESP32-s3-link" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <div class="banner" id="browserBanner">
+    <span style="font-size:16px;line-height:1.2">⚡</span>
+    <div>
+      <b>请使用电脑版 Chrome 或 Edge（Windows / macOS / Linux）</b>，并确保系统已识别 USB 串口。<br>
+      烧录前请关闭配置工具页面、Arduino 串口监视器与 <code>pc-agent.py</code>，避免串口被占用。固件体积约 1.5MB，全部在浏览器本地写入设备，<b>不会上传任何数据</b>。
+    </div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <section class="card">
+        <h2><span class="dot"></span>1. 选择固件</h2>
+        <p class="lead">默认读取 GitHub 最新 Release 的全量合并镜像（<code>-merged.bin</code>，含 bootloader + 分区表 + 应用），从地址 <code>0x0</code> 单文件烧录。</p>
+        <div class="rel" id="relCard">
+          <div class="rel-head">
+            <span class="tag muted" id="relTag">正在获取最新 Release…</span>
+            <button class="btn ghost" id="btnReloadRel" type="button" style="padding:5px 10px;font-size:12px">刷新</button>
+          </div>
+          <div class="rel-meta" id="relMeta">请求 api.github.com …</div>
+          <div class="rel-err" id="relErr" hidden></div>
+        </div>
+        <div class="rel" id="dlBox" hidden>
+          <div class="rel-meta" id="dlMeta">尚未下载</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="btnUseRelease" type="button" disabled>使用最新 Release 固件</button>
+          <button class="btn ghost" id="btnCancelDl" type="button" hidden>取消下载</button>
+        </div>
+        <div class="file-drop" style="margin-top:12px">
+          <label for="fileInput">或者选择本地固件文件（全量合并镜像 <code>-merged.bin</code>，或官方 Release 的 <code>.bin</code>）</label>
+          <input type="file" id="fileInput" accept=".bin,application/octet-stream">
+        </div>
+        <div class="fw-box" id="fwBox" hidden>
+          <div class="name" id="fwName">--</div>
+          <div class="meta" id="fwMeta">--</div>
+          <div class="path" id="fwPath">烧录地址：0x0（全量合并镜像）</div>
+        </div>
+        <div class="note">
+          <b>如何判断文件？</b><code>*-merged.bin</code> 可直接在本工具从 <code>0x0</code> 烧录；单独的 <code>ESP32-S3-MacroPad-vX.Y.Z.bin</code> 只是应用固件，需配合 bootloader / 分区表，推荐直接用 <code>-merged.bin</code>。
+        </div>
+        <details>
+          <summary>没有看到最新 Release / 下载失败？</summary>
+          <p>本页会匿名请求 GitHub API（未认证限额 60 次/小时），若被限流或网络不通，可直接到
+          <a href="https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest" target="_blank" rel="noopener">Releases 页面</a>
+          手动下载 <code>ESP32-S3-MacroPad-v5.8.2-merged.bin</code>，再用上方“选择本地固件文件”加载。</p>
+        </details>
+      </section>
+
+      <section class="card">
+        <h2><span class="dot" style="background:var(--violet);box-shadow:0 0 10px var(--violet)"></span>2. 连接与烧录</h2>
+        <p class="lead">点击下方按钮，在浏览器弹出的串口列表中选择 MacroPad（原生 USB 通常显示为 <code>USB 串行设备 (COMx)</code> 或 <code>USB JTAG/serial debug unit</code>；CH340 / CP2102 板选择对应 COM 口）。</p>
+        <div class="btn-row">
+          <button class="btn primary" id="btnFlash" type="button" disabled>连接并烧录</button>
+          <button class="btn ghost" id="btnClearLog" type="button">清空日志</button>
+        </div>
+        <div class="note" id="flashHint">需要先选择固件（Release 或本地文件）。</div>
+        <details open>
+          <summary>进入下载模式的小提示</summary>
+          <ol style="padding-left:19px;margin:8px 0 0">
+            <li><b>原生 USB 板（ESP32-S3 直连）</b>：一般无需按键，工具会通过 USB-Serial/JTAG 自动复位进入下载模式。若连接失败：按住 <span class="keys">BOOT</span> → 点按 <span class="keys">RESET</span> → 松开 <span class="keys">BOOT</span>，再点“连接并烧录”。</li>
+            <li><b>CH340 / CP2102 板</b>：若自动复位失败，同样用 BOOT + RESET 手动进入下载模式（设备管理器会新出现一个串口，选择新的那个）。</li>
+            <li>已经能跑旧固件的原生 USB 板，也可以在配置工具 / 串口监视器发送 <code>BOOTLOADER</code>，设备会自动重启进 ROM 下载模式。</li>
+            <li>烧录完成后设备会自动重启；若未自动重启，请拔插 USB 或按一下 <span class="keys">RESET</span>。</li>
+          </ol>
+        </details>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2><span class="dot" style="background:var(--green);box-shadow:0 0 10px var(--green)"></span>烧录状态</h2>
+        <div class="status" id="statusLine"><span id="statusIcon">●</span><span id="statusText">等待选择固件</span></div>
+        <div class="progress"><i id="bar"></i></div>
+        <div class="progress-meta"><span id="pctText">0%</span><span id="bytesText">0 B / 0 B</span></div>
+        <div class="log" id="logBox" aria-live="polite"></div>
+        <div class="note">
+          <b>说明：</b>本工具会把固件写入地址 <code>0x0</code>（整片全量镜像）。烧录前建议确认文件来自本仓库 Release；烧录会覆盖设备当前固件，但<b>不会清除 NVS 配置</b>（按键映射 / WiFi 等保留；若要恢复出厂请在配置工具或菜单执行恢复出厂）。
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    ESP32-S3 MacroPad v5.8.2 · 网页烧录工具 · <a href="./config-tool.html">配置工具</a> ·
+    <a href="https://github.com/LittleWhite-TT/ESP32-s3-link" target="_blank" rel="noopener">LittleWhite-TT/ESP32-s3-link</a> · MIT License
+  </footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import { ESPLoader, Transport } from './vendor/esptool-js.js';
+
+const REPO = 'LittleWhite-TT/ESP32-s3-link';
+const API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
+
+const $ = (id) => document.getElementById(id);
+const ui = {
+  relTag: $('relTag'), relMeta: $('relMeta'), relErr: $('relErr'), btnReload: $('btnReloadRel'),
+  dlBox: $('dlBox'), dlMeta: $('dlMeta'), btnUseRelease: $('btnUseRelease'), btnCancelDl: $('btnCancelDl'),
+  fileInput: $('fileInput'), fwBox: $('fwBox'), fwName: $('fwName'), fwMeta: $('fwMeta'), fwPath: $('fwPath'),
+  btnFlash: $('btnFlash'), btnClearLog: $('btnClearLog'), flashHint: $('flashHint'),
+  statusLine: $('statusLine'), statusIcon: $('statusIcon'), statusText: $('statusText'),
+  bar: $('bar'), pctText: $('pctText'), bytesText: $('bytesText'), logBox: $('logBox'), toast: $('toast')
+};
+
+const state = {
+  release: null,          // { tag, name, htmlUrl, publishedAt, asset: {name,url,size,digest}, appAsset }
+  releaseError: '',
+  firmware: null,         // { bytes: Uint8Array, name, source: 'release' | 'file', size, merged: bool }
+  releaseLoading: false,
+  flashing: false,
+  downloadAbort: null
+};
+
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(2) + ' MB';
+}
+function fmtDate(s) {
+  if (!s) return '--';
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function toast(msg, bad) {
+  ui.toast.textContent = msg;
+  ui.toast.className = 'toast show' + (bad ? ' bad' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { ui.toast.className = 'toast'; }, 2800);
+}
+function setStatus(kind, text) {
+  ui.statusLine.className = 'status' + (kind ? ' ' + kind : '');
+  ui.statusText.textContent = text;
+  ui.statusIcon.innerHTML = kind === 'work' ? '<span class="spinner"></span>' : '●';
+}
+function setProgress(ratio, written, total) {
+  const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+  ui.bar.style.width = (r * 100).toFixed(1) + '%';
+  ui.pctText.textContent = (r * 100).toFixed(1) + '%';
+  if (written !== undefined && total !== undefined) ui.bytesText.textContent = `${fmtBytes(written)} / ${fmtBytes(total)}`;
+}
+function logLine(text, cls) {
+  const div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.textContent = String(text);
+  ui.logBox.appendChild(div);
+  ui.logBox.scrollTop = ui.logBox.scrollHeight;
+  while (ui.logBox.childNodes.length > 600) ui.logBox.removeChild(ui.logBox.firstChild);
+}
+function logClear() { ui.logBox.textContent = ''; }
+
+// ---------- 固件来源：GitHub Release ----------
+function parseRelease(j) {
+  const assets = Array.isArray(j.assets) ? j.assets : [];
+  const isFw = (a, suffix) => new RegExp(`ESP32-S3-MacroPad-v[0-9A-Za-z._-]+${suffix}$`).test(a.name || '');
+  const merged = assets.find(a => isFw(a, '-merged\\.bin')) || assets.find(a => /-merged\.bin$/i.test(a.name || ''));
+  const app = assets.find(a => isFw(a, '\\.bin') && !/-merged\.bin$/i.test(a.name || '')) || assets.find(a => /\.bin$/i.test(a.name || '') && !/merged/i.test(a.name || ''));
+  if (!merged) return null;
+  return {
+    tag: j.tag_name || '', name: j.name || j.tag_name || '', htmlUrl: j.html_url || `https://github.com/${REPO}/releases`,
+    publishedAt: j.published_at || '', body: j.body || '',
+    asset: { name: merged.name, url: merged.browser_download_url, size: merged.size || 0, digest: merged.digest || '' },
+    appAsset: app ? { name: app.name, url: app.browser_download_url, size: app.size || 0 } : null
+  };
+}
+function renderReleaseCard() {
+  const r = state.release;
+  if (r) {
+    ui.relTag.className = 'tag';
+    ui.relTag.textContent = `最新固件 ${r.tag}`;
+    ui.relMeta.innerHTML = `发布：${fmtDate(r.publishedAt)} · 全量镜像：<code>${escapeHtml(r.asset.name)}</code>（${fmtBytes(r.asset.size)}）` +
+      (r.appAsset ? `<br>单独应用固件：<code>${escapeHtml(r.appAsset.name)}</code>（${fmtBytes(r.appAsset.size)}）` : '') +
+      `<br><a href="${escapeAttr(r.htmlUrl)}" target="_blank" rel="noopener">查看 Release 说明</a>`;
+    ui.relErr.hidden = true;
+    ui.btnUseRelease.disabled = state.releaseLoading || state.flashing;
+  } else {
+    ui.relTag.className = 'tag muted';
+    ui.relTag.textContent = state.releaseLoading ? '正在获取最新 Release…' : '未找到可用的 Release 固件';
+    ui.relMeta.textContent = state.releaseLoading ? '请求 api.github.com …'
+      : (state.releaseError ? '无法从 GitHub API 获取最新 Release。' : 'Release 中未找到 *-merged.bin 资源。');
+    if (state.releaseError) { ui.relErr.hidden = false; ui.relErr.textContent = state.releaseError; }
+    ui.btnUseRelease.disabled = true;
+  }
+}
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s).replace(/\s+/g, ' '); }
+
+async function loadLatestRelease() {
+  if (state.releaseLoading) return;
+  state.releaseLoading = true;
+  state.releaseError = '';
+  renderReleaseCard();
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    let resp;
+    try {
+      resp = await fetch(API_LATEST, { headers: { 'Accept': 'application/vnd.github+json' }, cache: 'no-store', signal: ctl.signal });
+    } finally { clearTimeout(timer); }
+    if (!resp.ok) throw new Error(`GitHub API 返回 HTTP ${resp.status}${resp.status === 403 ? '（可能触发未认证请求限流）' : ''}`);
+    const j = await resp.json();
+    const parsed = parseRelease(j);
+    if (!parsed) throw new Error('该 Release 中没有找到 *-merged.bin（可能仍在构建中，请稍后刷新）');
+    state.release = parsed;
+  } catch (e) {
+    state.release = null;
+    state.releaseError = e && e.message ? e.message : '网络请求失败';
+  } finally {
+    state.releaseLoading = false;
+    renderReleaseCard();
+  }
+}
+
+function selectFirmware(fw) {
+  state.firmware = fw;
+  if (!fw) {
+    ui.fwBox.hidden = true;
+    updateFlashReady();
+    return;
+  }
+  const looksMerged = /-merged\.bin$/i.test(fw.name || '');
+  fw.merged = looksMerged;
+  ui.fwBox.hidden = false;
+  ui.fwBox.className = 'fw-box ' + (looksMerged ? 'ok' : 'warn');
+  ui.fwName.textContent = fw.name;
+  ui.fwMeta.textContent = `${fmtBytes(fw.bytes.length)} · 来源：${fw.source === 'release' ? 'GitHub Release' : '本地文件'} · 已就绪，可开始烧录`;
+  ui.fwPath.textContent = looksMerged
+    ? '烧录地址：0x0（全量合并镜像 · 含 bootloader / 分区表 / 应用）'
+    : '烧录地址：0x0（⚠ 文件名不是 *-merged.bin：请确认它是全量合并镜像；单独的应用 .bin 不能从这里直接烧录）';
+  updateFlashReady();
+}
+function updateFlashReady() {
+  const ready = !!state.firmware && !state.flashing;
+  ui.btnFlash.disabled = !ready;
+  if (state.flashing) {
+    ui.flashHint.textContent = '正在烧录，请勿关闭页面或拔掉 USB。';
+  } else if (!state.firmware) {
+    ui.flashHint.textContent = '需要先选择固件（Release 或本地文件）。';
+  } else {
+    ui.flashHint.textContent = '固件已就绪。点击“连接并烧录”，在弹窗中选择 MacroPad 的串口（COMx）。';
+  }
+}
+
+async function downloadReleaseFirmware() {
+  const r = state.release;
+  if (!r || state.flashing) return;
+  if (state.firmware && state.firmware.source === 'release' && state.firmware.name === r.asset.name) {
+    toast('已加载最新 Release 固件');
+    return;
+  }
+  if (!window.fetch) { toast('浏览器不支持 fetch', true); return; }
+  state.releaseLoading = true;
+  ui.btnUseRelease.disabled = true;
+  ui.btnCancelDl.hidden = false;
+  ui.dlBox.hidden = false;
+  ui.dlMeta.textContent = `正在下载 ${r.asset.name} …`;
+  logLine(`[下载] ${r.asset.name} (${fmtBytes(r.asset.size)})`, 'info');
+  setStatus('work', '正在下载固件…');
+  const ctl = new AbortController();
+  state.downloadAbort = ctl;
+  try {
+    let resp = await fetch(r.asset.url, { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const total = Number(resp.headers.get('content-length')) || r.asset.size || 0;
+    const chunks = [];
+    let got = 0;
+    if (resp.body && resp.body.getReader) {
+      const reader = resp.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        setProgress(total ? got / total : 0, got, total);
+        ui.dlMeta.textContent = `正在下载 ${r.asset.name} … ${fmtBytes(got)}${total ? ' / ' + fmtBytes(total) : ''}`;
+      }
+    } else {
+      const buf = await resp.arrayBuffer();
+      chunks.push(new Uint8Array(buf));
+      got = buf.byteLength;
+      setProgress(1, got, got);
+    }
+    const bytes = new Uint8Array(got);
+    let off = 0;
+    for (const c of chunks) { bytes.set(c, off); off += c.length; }
+    if (!bytes.length) throw new Error('下载到的文件为空');
+    selectFirmware({ bytes, name: r.asset.name, source: 'release', size: bytes.length, merged: true });
+    ui.dlMeta.textContent = `已下载 ${r.asset.name}（${fmtBytes(bytes.length)}）`;
+    logLine(`[下载] 完成：${fmtBytes(bytes.length)}`, 'ok');
+    setStatus('', '等待连接设备并烧录');
+    setProgress(0, 0, 0);
+    toast('最新 Release 固件已就绪');
+  } catch (e) {
+    const aborted = e && e.name === 'AbortError';
+    logLine(`[下载] ${aborted ? '已取消' : '失败：' + (e && e.message ? e.message : e)}`, 'err');
+    ui.dlMeta.textContent = aborted ? '已取消下载' : '下载失败：' + (e && e.message ? e.message : e);
+    setStatus(aborted ? '' : 'err', aborted ? '已取消下载' : '固件下载失败');
+    if (!aborted) toast('固件下载失败：' + (e && e.message ? e.message : e), true);
+  } finally {
+    state.releaseLoading = false;
+    state.downloadAbort = null;
+    ui.btnCancelDl.hidden = true;
+    ui.btnUseRelease.disabled = !state.release || state.flashing;
+    renderReleaseCard();
+  }
+}
+
+// ---------- 本地文件 ----------
+ui.fileInput.addEventListener('change', async () => {
+  if (state.flashing) { ui.fileInput.value = ''; toast('正在烧录，请稍候', true); return; }
+  const file = ui.fileInput.files && ui.fileInput.files[0];
+  if (!file) return;
+  if (file.size === 0) { toast('文件为空', true); ui.fileInput.value = ''; return; }
+  if (file.size > 16 * 1024 * 1024) { toast('文件超过 16MB，不像是本固件', true); ui.fileInput.value = ''; return; }
+  try {
+    const buf = await file.arrayBuffer();
+    if (state.firmware && state.firmware.source === 'release') {
+      logLine('[本地] 已用本地文件替换 Release 固件', 'info');
+    }
+    selectFirmware({ bytes: new Uint8Array(buf), name: file.name, source: 'file', size: file.size, merged: /-merged\.bin$/i.test(file.name) });
+    setStatus('', '本地固件已加载，等待连接设备');
+    setProgress(0, 0, 0);
+    toast('本地固件已加载');
+  } catch (e) {
+    toast('读取文件失败：' + (e && e.message ? e.message : e), true);
+  }
+});
+
+// ---------- 烧录 ----------
+function bytesToBinaryString(u8) {
+  // esptool-js writeFlash 需要 binary string（latin1）
+  let out = '';
+  const CH = 0x8000;
+  for (let i = 0; i < u8.length; i += CH) {
+    out += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + CH)));
+  }
+  return out;
+}
+
+async function flashFirmware() {
+  if (state.flashing) return;
+  const fw = state.firmware;
+  if (!fw) { toast('请先选择固件', true); return; }
+  if (!('serial' in navigator)) {
+    setStatus('err', '浏览器不支持 Web Serial');
+    logLine('[错误] 当前浏览器不支持 Web Serial，请使用电脑版 Chrome 或 Edge（HTTPS 或 localhost）。', 'err');
+    toast('当前浏览器不支持 Web Serial，请改用 Chrome / Edge', true);
+    return;
+  }
+  if (!fw.merged) {
+    const ok = window.confirm('当前文件名不是 *-merged.bin。\n\n本工具固定从地址 0x0 写入，只有全量合并镜像（含 bootloader + 分区表 + 应用）才能正常启动。\n单独的应用 .bin 会导致设备无法启动。\n\n仍要继续吗？');
+    if (!ok) return;
+  }
+  if (fw.bytes.length > 16 * 1024 * 1024) { toast('固件超过 16MB，已拒绝', true); return; }
+
+  state.flashing = true;
+  updateFlashReady();
+  ui.btnUseRelease.disabled = true;
+  ui.fileInput.disabled = true;
+  setProgress(0, 0, fw.bytes.length);
+  logClear();
+  logLine(`[开始] ${fw.name} · ${fmtBytes(fw.bytes.length)} · 地址 0x0`, 'cmd');
+
+  let port = null;
+  let transport = null;
+  let loader = null;
+  let lastPct = -1;
+  try {
+    setStatus('work', '请在弹出的串口列表中选择设备…');
+    logLine('[连接] 等待选择串口…', 'info');
+    try {
+      port = await navigator.serial.requestPort();
+    } catch (e) {
+      if (e && (e.name === 'NotFoundError' || /no port selected/i.test(String(e.message || '')))) {
+        throw new Error('未选择串口（已取消）');
+      }
+      throw e;
+    }
+    const info = port.getInfo ? port.getInfo() : {};
+    logLine(`[连接] 已选择串口${info.usbVendorId ? `（VID 0x${info.usbVendorId.toString(16).padStart(4, '0')} PID 0x${(info.usbProductId || 0).toString(16).padStart(4, '0')}）` : ''}`, 'info');
+
+    transport = new Transport(port, false);
+    const terminal = {
+      clean() {},
+      write(s) { /* 原始数据不刷屏 */ },
+      writeLine(s) { if (s !== undefined && s !== null && String(s).length) logLine(String(s)); }
+    };
+    const baud = 921600;
+    loader = new ESPLoader({ transport, baudrate: baud, romBaudrate: 115200, terminal, debugLogging: false });
+
+    setStatus('work', '正在连接芯片（如失败请按 BOOT + RESET）…');
+    const chip = await loader.main();
+    logLine(`[芯片] ${chip}`, 'ok');
+    if (!/ESP32-S3/i.test(String(chip))) {
+      throw new Error(`仅支持 ESP32-S3，当前检测到：${chip}`);
+    }
+    if (fw.bytes.length > 4 * 1024 * 1024) {
+      // 16MB flash module may hold larger; merged image fits well under 4MB.
+    }
+
+    setStatus('work', '正在烧录固件，请勿断电…');
+    logLine(`[烧录] 开始写入 ${fmtBytes(fw.bytes.length)} 到 0x0（压缩传输）…`, 'cmd');
+    const data = bytesToBinaryString(fw.bytes);
+    await loader.writeFlash({
+      fileArray: [{ data, address: 0x0 }],
+      flashSize: 'keep',
+      flashMode: 'keep',
+      flashFreq: 'keep',
+      eraseAll: false,
+      compress: true,
+      reportProgress: (fileIndex, written, total) => {
+        const pct = total ? written / total : 0;
+        setProgress(pct, written, total);
+        const p = Math.floor(pct * 100);
+        if (p >= lastPct + 10) { lastPct = p; logLine(`[烧录] ${p}%（${fmtBytes(written)} / ${fmtBytes(total)}）`); }
+      }
+    });
+    setProgress(1, fw.bytes.length, fw.bytes.length);
+    await loader.flushInput();
+    logLine('[校验] 写入完成（esptool 压缩写入 + 刷写后校验）', 'ok');
+    setStatus('work', '正在重启设备…');
+    try {
+      await loader.after('hard_reset');
+      logLine('[重启] 已发送复位指令', 'ok');
+    } catch (e) {
+      logLine('[重启] 自动复位失败：' + (e && e.message ? e.message : e) + '，请手动按 RESET 或重新插拔 USB', 'err');
+    }
+    setStatus('ok', '烧录完成！设备正在重启');
+    logLine('[完成] 固件烧录成功。设备重启后可用配置工具连接（若未重启请按 RESET 或重新插拔 USB）', 'ok');
+    toast('烧录完成！');
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    const aborted = /未选择串口/.test(msg);
+    logLine(`[失败] ${msg}`, 'err');
+    if (/Failed to connect|Timed out|Timeout/i.test(msg)) {
+      logLine('提示：连接失败时请让设备进入下载模式 —— 按住 BOOT → 点按 RESET → 松开 BOOT，然后重新点击“连接并烧录”。', 'cmd');
+      logLine('      原生 USB 板请确认使用数据线，并尝试重新插拔 USB 后再试；CH340/CP2102 板请确认驱动已安装。', 'cmd');
+    }
+    if (!aborted) logLine('提示：确认配置工具页面、Arduino 串口监视器、pc-agent.py 已关闭（串口独占）。', 'cmd');
+    setStatus(aborted ? '' : 'err', aborted ? '已取消（未选择串口）' : '烧录失败');
+    if (!aborted) toast('烧录失败：' + msg, true);
+  } finally {
+    try { if (transport && transport.disconnect) await transport.disconnect(); } catch (e) { /* ignore */ }
+    state.flashing = false;
+    ui.fileInput.disabled = false;
+    ui.btnUseRelease.disabled = !state.release;
+    updateFlashReady();
+  }
+}
+
+// ---------- 绑定 ----------
+ui.btnReload.addEventListener('click', () => { if (!state.releaseLoading) loadLatestRelease(); });
+ui.btnUseRelease.addEventListener('click', () => { downloadReleaseFirmware(); });
+ui.btnCancelDl.addEventListener('click', () => { if (state.downloadAbort) { try { state.downloadAbort.abort(); } catch (e) {} } });
+ui.btnFlash.addEventListener('click', () => { flashFirmware(); });
+ui.btnClearLog.addEventListener('click', () => { logClear(); });
+
+// 启动
+renderReleaseCard();
+updateFlashReady();
+logLine('ESP32-S3 MacroPad 网页烧录工具 v5.8.2 就绪', 'ok');
+if (!('serial' in navigator)) {
+  logLine('当前浏览器不支持 Web Serial：请使用电脑版 Chrome / Edge 打开本页。', 'err');
+  $('browserBanner').style.borderColor = 'rgba(248,113,113,.5)';
+  $('browserBanner').style.background = 'rgba(248,113,113,.08)';
+}
+loadLatestRelease();
+</script>
+</body>
+</html>

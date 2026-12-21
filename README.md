@@ -4,7 +4,16 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
-**v5.8.1 更新（倒计时分秒 / 4 种动画 / 6 种结束报警音 + 日历农历多样式 + 移除顶栏圆形图标）**：
+**v5.8.2 更新（异步天气 / 4 种开机动画风格 / 看门狗与重启诊断 + WiFi 十六进制凭据 + USB 身份 + CI 自动构建与网页烧录）**：
+① **天气请求移出主循环**：新增独立 FreeRTOS 任务（核心 0，9KB 栈），HTTP、DNS、JSON 解析不再阻塞按键扫描 / 编码器 / 动画；`weatherTick()` 只负责投递和回收结果，按配置代次丢弃过期结果（`WIFI?` 的 `wxFetching` 表示后台正在获取）；`INFO?` caps 新增 `async-weather`。
+② **开机动画固定播放 + 4 种风格**：移除关闭开关（旧 `bootAnim` 失效），每次启动必定播放；NVS `bootStyle` / 菜单「开机动画」/ 配置工具下拉 / `BOOT style=0..3|next|prev` 切换（下次启动生效）：`0` 经典霓虹（约 5s 星点 + 霓虹环 + 进度条，30fps）、`1` 极简脉冲（约 3.2s 呼吸光环 + 细进度线）、`2` 终端启动（约 3.6s BIOS 启动日志逐行输出）、`3` 像素方块（约 3.2s 像素 S3 + 跳动方块 + 分段进度条）；`BOOT?` 查询当前样式，caps 新增 `boot-styles`。
+③ **任务看门狗 + 重启原因诊断**：开机动画结束后初始化 15 秒 TWDT（panic 复位），`loop()` 每轮喂狗；`STATUS?` / `INFO?` 新增 `resetReason` / `bootCount` / `crashStreak` / `safeMode`（`poweron/sw/ext/panic/int_wdt/task_wdt/wdt/brownout/...`），启动时串口同步打印诊断横幅；连续 3 次异常重启自动进入**安全模式**（跳过 WiFi 保持 HID 可用，在菜单打开 WiFi、`WIFI connect` 或配置工具保存 WiFi 后解除），稳定运行 60 秒后清零 `crashStreak`。caps 新增 `reset-diag`。
+④ **WiFi 凭据十六进制字段**：`WIFI` 新增 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`（偶数长度十六进制，逐字节原样写入、不 trim，SSID / 密码 / 城市中可含 `;` `=` 和首尾空格；旧明文 `ssid/pass/city/tz` 继续兼容），NVS 加载不再裁剪 SSID / 城市首尾空格；配置工具连接 v5.8.2+ 固件自动改用十六进制字段，旧固件自动回退明文。caps 新增 `wifi-hex`。
+⑤ **USB 设备身份**：TinyUSB 描述符写入厂商 `LittleWhite-TT`、产品名 `ESP32-S3 MacroPad`、固件版本和基于 MAC 的序列号 `MP-XXXXXXXXXXXX`；`INFO?` 返回 `serial / manufacturer / product`。caps 新增 `usb-identity`。
+⑥ **GitHub Actions 自动编译 / Release + 网页烧录**：`.github/workflows/build.yml` 在 push / PR 时用 arduino-cli 编译并上传固件产物，推送 `v*` 标签时自动创建 GitHub Release 并附加 `.bin` 与 `SHA256SUMS.txt`；新增 [`pc-tool/flasher.html`](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html)（Web Serial + esptool-js）在 Chrome / Edge 中一键在线烧录。
+⑦ 固件 / 配置工具 / `pc-agent.py` 升级到 **v5.8.2**；串口 **protocol 11** 向后兼容，`CONFIG_VERSION` 保持 5；新增 NVS `bootStyle` / `bootCount` / `crashStreak`，移除 `bootAnim`。
+
+**v5.8.1 更新（历史 · 倒计时分秒 / 4 种动画 / 6 种结束报警音 + 日历农历多样式 + 移除顶栏圆形图标）**：
 ① **倒计时动画 4 种**：`0` 经典沙漏、`1` 霓虹光环（旋转弧段 + 轨道粒子）、`2` 翻页大字（四张翻页卡片）、`3` 心跳警报（ECG 波形 + 呼吸心形）；时钟设置「倒计时动画」或 `CLOCK cdstyle=0..3` 切换（NVS `cdStyle`）。
 ② **倒计时时长支持分:秒**：范围 `00:01 ~ 180:00`（NVS `cdSec`，兼容旧 `cdMin`）；菜单「倒计时时长」进入分/秒双字段编辑：旋转调当前字段、短按切换分/秒并保存；新增「清空倒计时」菜单项与 `CLOCK cd=reset|clear`。
 ③ **蜂鸣器重做**：倒计时每秒清脆滴答，最后 10 秒双连滴、最后 3 秒三连急滴（电影式紧迫感）；倒计时结束触发**独立结束报警**（默认开启，不受「计时蜂鸣」关闭影响），可选 6 种音效：`0` **滴嘟警报**（滴嘟~滴嘟~）、`1` **警车警报**、`2` **卡农**、`3` **致爱丽丝**、`4` **欢乐颂**、`5` **小星星**（NVS `cdAlarm` / `cdAlarmOn`）。报警持续直到手动关闭（任意按键 / 编码器中键 / `CLOCK alarm=stop`），最长 60 秒自动停止；报警中屏幕显示音效名、剩余秒数与“短按停止”。
@@ -58,7 +67,7 @@
 手柄模式自动进入游戏页，**页内双击编码器切换游戏**，**长按编码器退出游戏页并回到最近普通页**；
 `pc-agent.py` 新增后台游戏遥测桥（ETS2 共享内存 + CS2 GSI → 设备 UDP 20779），无需 SimHub。
 内置动画扩展为 **5 个**：黑客代码雨 01、**代码编译 02**、霓虹波形 03、星际穿越 04、霓虹弹球 05（菜单 / 配置工具 / `ANIM preset=` 切换）。
-修复 v5.2 图片 / GIF 颜色错乱（字节序）问题：**静态图片只发送 1 帧并直接保持显示**；新增文件限制——静态图片 ≤ 1MB 且 ≤ 1000×1000 像素，GIF ≤ 4MB 且 ≤ 1000×1000、最多 160 帧。
+修复 v5.2 图片 / GIF 颜色错乱（字节序）问题：**静态图片只发送 1 帧并直接保持显示**；新增文件限制——静态图片 ≤ 1MB 且 ≤ 1000×1000 像素，GIF ≤ 4MB 且 ≤ 1000×1000、最多 10 帧。
 WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重连；不配置 WiFi 时设备仍可完全离线作为键盘 / 手柄使用。
 
 [![MCU](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/)
@@ -66,10 +75,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.8.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.8.2-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
+[![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.8.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.8.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+>
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.8.2-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 连接 USB 即可一键烧录（基于 Web Serial + esptool-js，无需安装任何软件）；也可下载 `ESP32-S3-MacroPad-v5.8.2.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -90,7 +102,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.3.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.8.2 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -155,19 +167,18 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   - **欧卡2（ETS2）**：`pc-agent.py` 读取遥测插件共享内存 → UDP `20779`；v5.8 城市天际线 / 路灯 / 双闪 / 排烟等待动画；仪表显示车速、档位、定速、RPM、油量、限速、导航距离/时间、休息倒计时。
   - **CS2**：`pc-agent.py` 自动写入 GSI 配置并监听 `127.0.0.1:3052` → UDP `20779`；v5.8 战术雷达扫描 / 移动目标 / 锁定框等待动画；面板显示比分 / 回合倒计时、生命 / 护甲、武器 / 弹夹备弹、K/D/助攻、金钱、C4 / 拆弹器。
   - **页内双击编码器**在 DiRT → 欧卡2 → CS2 间切换游戏（NVS `gameSel`，上报 `GAME:SEL=n`）；**页内长按编码器**退出游戏页并回到最近一次普通页（上报 `DISP:PAGE=n`）。普通页上的双击切页 / 长按菜单保持不变。
-- **约 5 秒开机动画（v5.4.0 全新重做）**：星点粒子 + 旋转霓虹环 + ESP32 S3 徽标 + MacroPad 标题 + 阶段文字 + 流光进度条（30fps），与 LED 节奏、18 音旋律同步，可在菜单关闭。
+- **开机动画固定播放（v5.8.2：4 种风格可选）**：每次启动必定播放、不可关闭（旧 `bootAnim` 失效）；`0` 经典霓虹（约 5s：星点粒子 + 旋转霓虹环 + ESP32 S3 徽标 + MacroPad 标题 + 阶段文字 + 流光进度条，18 音旋律）、`1` 极简脉冲（约 3.2s：呼吸光环 + 细进度线）、`2` 终端启动（约 3.6s：BIOS 启动日志逐行输出 + 光标 + 进度条）、`3` 像素方块（约 3.2s：像素 S3 + 跳动方块 + 分段进度条）；各风格配独立 LED 节奏与蜂鸣器旋律，用菜单「开机动画」/ 配置工具 / `BOOT style=0..3|next|prev` 切换（NVS `bootStyle`）。
+- **可靠性与诊断（v5.8.2）**：15 秒任务看门狗（TWDT，panic 复位）+ 启动原因 / 启动次数 / 连续异常重启记录；连续 3 次异常重启自动进入安全模式（跳过 WiFi 保 HID 可用），稳定运行 60 秒自动清零；`STATUS?` / `INFO?` 可查 `resetReason / bootCount / crashStreak / safeMode`。
 - **当前模式快捷设置 + 完整系统菜单（v5.5.0）**：普通页面长按编码器约 0.65 秒直接进入**当前模式的专属设置**（动态屏保 → 动画选择器；时钟中心 → 表盘 / 倒计时 / 秒表 / 时长 / 蜂鸣；音乐中心 → 播放器样式；天气 / 网络 / 主机 / 设备 → 对应设置），第一项即可操作，末项“全部设置”进入完整菜单；旋转选择 / 调值、短按确认、长按返回；
-  完整菜单含 26 项：显示页面（8 页，手柄模式含游戏中心）、自动轮播、背光亮度、WiFi、在线天气、天气样式、立即刷新天气、开机动画、按键声音、LED、动态屏保、表盘样式、计时蜂鸣、秒表、秒表归零、倒计时、倒计时时长、清空倒计时、倒计时动画、报警音效、结束报警、日历样式、播放器样式、清除自定义动画、恢复出厂设置、退出。菜单打开时暂停自动轮播、编码器不输出 HID。
-  内置动画（5 个预设循环切换）、清除自定义动画、恢复出厂设置。菜单打开时暂停自动轮播、编码器不输出 HID。
+  完整菜单含 26 项：显示页面（8 页，手柄模式含游戏中心）、自动轮播、背光亮度、WiFi 开关、在线天气、天气样式、立即刷新天气、开机动画（4 种风格循环切换）、按键声音、LED、动态屏保、表盘样式、计时蜂鸣、秒表、秒表归零、倒计时、倒计时时长、清空倒计时、倒计时动画、报警音效、结束报警、日历样式、播放器样式、清除自定义动画、恢复出厂设置、退出。菜单打开时暂停自动轮播、编码器不输出 HID。
 - **编码器日常操作（v5.1.0；v5.5 时钟工具界面扩展）**：**双击**切换下一个可用显示页面（写入 NVS 并上报 `DISP:PAGE`）；**长按 0.65 秒**打开当前模式快捷设置（游戏页仍退出）；**短按**执行原配置动作（延后约 0.3 秒等待双击判定）。时钟秒表 / 倒计时全屏界面内：**单击暂停 / 继续，长按退回时钟表盘**。
   **短按**执行原配置动作（会延后约 0.3 秒等待双击判定）。8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
-- **电脑端伴侣 `pc-agent.py`（v5.5.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（1–15 fps，最多 10 帧）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
-  以及缩放居中后的 GIF 帧（1–15 fps）；`--yield-port` 共享串口、`--log-file`、`--yield-port` 与配置工具共存重试；
+- **电脑端伴侣 `pc-agent.py`（v5.8.2）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（1–15 fps，最多 10 帧）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
   后台游戏 / 音乐桥（默认开启，`--no-game-bridge` 关闭）：ETS2 共享内存 + CS2 GSI HTTP（自动写入 `gamestate_integration_macropad.cfg`，端口 3052）→ 设备 UDP `20779`；SMTC 音乐信息 + 网易云 LRC 同步歌词 → UDP `20780`（酷狗 20.1.x 的 SMTC 时间轴恒为 0，v5.5 起额外通过只读内存时间轴读取播放位置 / 总时长，歌词随进度滚动）。v5.5 起 pc-agent 从串口 `WIFI?` 自动读取设备当前 IP 并用于 UDP 发送，同时在 IP 变化时自动更新 DiRT Rally 2.0 `hardware_settings_config.xml` 的 `<udp ... port="20778">` 目标地址（每 20 秒复核，设备换 IP 不再需要手动改游戏配置）。
   附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行）。
   游戏遥测桥是独立线程，配置工具占用串口时仍能通过 WiFi 更新游戏页；不运行 pc-agent 时 DiRT 直连、设备端 WiFi 天气与内置动画照常工作。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空；WiFi / 在线天气 / 屏幕 / 系统开关也保存在 NVS。
-- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5.1 含 6 页“屏幕显示”与“WiFi 与在线数据”卡片。
+- **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5.8.2 起支持开机动画样式切换、重启诊断与安全模式显示、WiFi 十六进制凭据、USB 身份显示、异步天气状态；另有独立的网页烧录工具 `pc-tool/flasher.html`。
 - **开源**：MIT 许可证，欢迎修改和二次开发。
 
 ---
@@ -192,14 +203,16 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 ESP32-s3-link/
 ├── firmware/
 │   ├── ESP32-S3-MacroPad/
-│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.8.1 固件（Arduino IDE 打开这个）
+│   │   └── ESP32-S3-MacroPad.ino   # 当前 v5.8.2 固件（Arduino IDE 打开这个）
 │   └── archive/                    # 冻结的历史大版本，原样保留，可直接打开烧录
 │       ├── v2.0-usb/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       ├── v3.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 │       └── v4.0.0/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 ├── pc-tool/
-│   ├── config-tool.html            # 当前 v5.8.1 配置工具（Chrome / Edge；8 页屏幕 + 15 动态屏保 + 天气/音乐/时钟多界面 + 本地图片/GIF 推流 + 文件限制）
-│   ├── pc-agent.py                 # v5.8.1 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
+│   ├── config-tool.html            # 当前 v5.8.2 配置工具（Chrome / Edge；8 页屏幕 + 15 动态屏保 + 天气/音乐/时钟多界面 + 本地图片/GIF 推流 + 开机动画样式 + WiFi）
+│   ├── flasher.html                # v5.8.2 网页烧录工具（Web Serial + esptool-js，在线烧录 Release 固件）
+│   ├── vendor/esptool-js.js        # 网页烧录器使用的 esptool-js 0.5.6 单文件包（本地打包，不依赖 CDN）
+│   ├── pc-agent.py                 # v5.8.2 电脑端伴侣：电脑状态 / 天气 / GIF + 游戏遥测桥 + SMTC 音乐/歌词桥 + 酷狗时间轴 + WASAPI 音频频谱（Python 3）
 │   ├── install-autostart.ps1       # v5.1.0：一键安装 / 卸载 pc-agent 开机自启（默认共享串口、隐藏运行，-Remove 卸载）
 │   └── archive/                    # 冻结的历史大版本配置工具
 │       ├── v2.0-usb/config-tool.html
@@ -209,6 +222,7 @@ ESP32-s3-link/
 │   ├── usage.zh-CN.md              # 使用说明：烧录、连接、配置、屏幕 / 菜单 / WiFi、排障
 │   ├── wiring.zh-CN.md             # 硬件接线：引脚表、BOM、接线图
 │   └── VERSIONS.md                 # 版本保留策略与回滚方法
+├── .github/workflows/build.yml     # v5.8.2 GitHub Actions：arduino-cli 编译 + Release 发布
 ├── CHANGELOG.md                    # 每个版本改了什么
 ├── LICENSE
 └── README.md
@@ -333,7 +347,7 @@ v4.0.0 起的 ST7735S 屏幕驱动与 v5.x 的中文字库（`efontCN_12`）都�
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
 - [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 Disabled）
-- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.1.0 固件约 1.38MB，默认 1.25MB 分区会溢出）
+- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.8.2 固件约 1.48MB，默认 1.25MB 分区会溢出）
 - [ ] 上传成功
 - [ ] 串口监视器发 `PING` 能返回 `PONG`
 
@@ -391,14 +405,29 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 > 选错通常表现为不断重启或屏幕不亮。没有 PSRAM 的模组保持 `Disabled` 也能运行
 > （自动回退内部 RAM 或直接绘制到屏幕）。
 >
-> **分区选项（v5 必需）**：v5.2.0 固件含 LovyanGFX、12px 中文字库（`efontCN_12` 约 213KB）与
-> WiFi / HTTP / NTP / UDP 游戏遥测代码，编译后约 **1,378,427 字节**。默认分区程序区上限只有 1,310,720 字节（会报
-> `Sketch too big` 或 105% 溢出）；必须把 `Partition Scheme` 设为 **Huge APP (3MB No OTA/1MB SPIFFS)**，
-> 此时约占 43%（全局变量 92,796 字节 / 28%）。v4 固件约 502KB，也兼容该分区设置。
+> **分区选项（v5 必需）**：v5.8.2 固件含 LovyanGFX、12px 中文字库（`efontCN_12` 约 213KB）、
+> WiFi / HTTP / NTP、后台天气任务与 UDP 游戏遥测代码，编译后 **1,482,271 字节（47%）**。默认分区程序区上限只有 1,310,720 字节（会报
+> `Sketch too big` 或约 113% 溢出）；必须把 `Partition Scheme` 设为 **Huge APP (3MB No OTA/1MB SPIFFS)**，
+> 此时全局变量 95,660 字节（29%）。v4 固件约 502KB，也兼容该分区设置。
 >
 > 从命令行编译等价于：
-> `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
-> （需要已安装 LovyanGFX 库）。
+> `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" firmware/ESP32-S3-MacroPad`
+
+#### 方式 A：直接烧录发布固件（v5.8.2 新增，免装 Arduino IDE / 免编译）
+
+每次推送 `v*` 标签，GitHub Actions 会用相同选项自动编译并发布：
+
+| 文件 | 用途 |
+| --- | --- |
+| `ESP32-S3-MacroPad-v5.8.2.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.8.2-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `SHA256SUMS.txt` | 文件校验和 |
+
+- **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.8.2-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。
+- 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
+
+#### 方式 B：Arduino IDE 编译烧录
 
 上传前关闭配置工具页面、Arduino 串口监视器等占用串口的程序。
 如果上传时找不到端口：按住 **BOOT** → 点一下 **RESET** → 松开 **BOOT**，再上传。
@@ -416,11 +445,11 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 3. 点击右上角 **“连接设备”**，选择带 USB 标识的 `COMx`（不要选 `COM1`）。
 4. 连接成功后即可改键、配置宏、备份/恢复、恢复出厂。
 5. 如果烧录的是旧固件（如 `v4.0.0`、`v3.0.0` 或 `v2.0-usb`），在标题下方 **“界面版本”** 切到对应版本即可使用旧界面；
-   用 `v5.2.0` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到对应界面”按钮。
-6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面（0–4，以及仅手柄模式可用的第 5 页「游戏模式」）、背光亮度（0–100）与 8 秒自动轮播，
-   并显示屏幕是否初始化成功、WiFi / NTP / 天气来源 / 菜单状态、是否已收到电脑状态 / 天气 / 自定义动画 / 游戏遥测。
+   用 `v5.8.2` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到对应界面”按钮。
+6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面（0–7，第 6 页为仅手柄模式可用的「游戏模式」，第 7 / 8 页为音乐中心 / 时钟中心）、背光亮度（0–100）、8 秒自动轮播与**开机动画样式（v5.8.2，4 种风格，固定播放）**，
+   并显示屏幕是否初始化成功、WiFi / NTP / 天气来源（含后台获取状态）/ 菜单状态、是否已收到电脑状态 / 天气 / 自定义动画 / 游戏遥测；设备状态区显示重启原因、启动次数、连续异常次数、安全模式与 USB 序列号（v5.8.2）。
 7. 同一页的 **“WiFi 与在线数据”** 卡片（v5.0.0+）可扫描/填写 SSID 与密码、城市 / 经纬度、天气刷新间隔（5–120 分钟）、时区（默认 `CST-8`），
-   应用后经 USB 写入设备 NVS；还可“重新连接”“立即刷新天气”“清除 WiFi 配置”，并实时查看连接 / IP / 信号 / NTP / 天气来源 / 错误。
+   应用后经 USB 写入设备 NVS（v5.8.2 起对支持的固件自动改用 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex` 十六进制字段，SSID / 密码可含 `;` `=` 与首尾空格）；还可“重新连接”“立即刷新天气”“清除 WiFi 配置”，并实时查看连接 / IP / 信号 / NTP / 天气来源 / 错误。
    连接 v4 及更早固件时，“屏幕显示”的新字段不显示、“WiFi 与在线数据”卡片自动隐藏。
    游戏模式页只在设备处于手柄模式时可应用（其他模式会提示并拒绝，固件也会返回 `ERR:game only in gamepad`）。
 
@@ -493,7 +522,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052
 - **串口是独占的**：常规模式下运行 `pc-agent.py` 时请关闭配置工具网页和 Arduino 串口监视器；反之亦然。
   v5.1.0 新增 **`--yield-port`**：每次推送后关闭串口休眠到下次推送，配置工具可随时连接，配置工具断开后脚本自动恢复；推 GIF（`--gif`）时不能用该选项。
 - **开机自启**：`powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`（默认 `--yield-port`、`--log-file`、隐藏窗口；`-Remove` 卸载；`-Exclusive` 独占串口）。
-- 设备固件必须是 **v4.0.0+**（`INFO?` 含 `protocol>=3` 与 `display` 能力位；v5.0.0 为 `protocol=4`，v5.1.0 / v5.2.0 为 `protocol=5`，**v5.3.0 为 `protocol=6`**）；旧固件会明确提示需要升级并退出。
+- 设备固件必须是 **v4.0.0+**（`INFO?` 含 `protocol>=3` 与 `display` 能力位；v5.0.0 为 `protocol=4`，v5.1.0 / v5.2.0 为 `protocol=5`，v5.3.0 ~ v5.6.1 依次为 `6 ~ 10`，**v5.8.2 为 `protocol=11`**）；旧固件会明确提示需要升级并退出。
   ESP32-S3 原生 USB（TinyUSB CDC）需要主机置 DTR=1 才会发送串口回复，脚本已自动处理（UART 桥保持 DTR/RTS 为低避免复位）。
 - `pc-agent.py` v5.3.0 的 `WEA` 追加可选 `wind` / `aqi` / `pm25` 字段（Open-Meteo 空气质量接口失败时仅这两项为 `-1`，不影响天气主体）；连接 v4.0.0 固件时会自动省略这三个字段（v4 对未知字段返回 `ERR:unknown field`）；`--version` 显示 `pc-agent.py 5.3.0`。
 - **v5.3.0 后台游戏遥测桥**：默认随 `pc-agent.py` 一起启动（`--no-game-bridge` 关闭）。
@@ -558,12 +587,12 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 （Chrome / Edge）
 
 > **版本切换（同一链接）**：在线工具只有一个固定链接，标题下方的 **“界面版本”** 下拉框用于选择与已烧录固件对应的界面：
-> - `v5.2.0`：当前最新固件（5.x，WiFi + 在线天气 + 游戏模式 + 代码雨 + 中文卡片 UI + 在线 GIF 推流）的界面，默认
+> - `v5.8.2`：当前最新固件（5.x，异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 + WiFi 十六进制凭据 + USB 身份 + 8 页屏幕 + 15 动态屏保 + 天气 / 音乐 / 时钟多界面），默认
 > - `v4.0.0`：旧固件（4.x，带屏幕、无 WiFi）的界面，iframe 载入冻结的 `pc-tool/archive/v4.0.0/config-tool.html`
 > - `v3.0.0`：旧固件（3.x，无屏幕）的界面，iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html`
 > - `v2.0-usb`：原始固件（2.x）的界面，iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html`
 >
-> 切换后地址栏会出现 `?ui=...`，刷新或收藏都仍然有效；切回 `v5.2.0` 会去掉该参数；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
+> 切换后地址栏会出现 `?ui=...`，刷新或收藏都仍然有效；切回 `v5.8.2` 会去掉该参数；连接设备后若固件版本与当前界面不匹配，页面顶部会给出切换提示。
 
 > **系统兼容**：Windows 10/11、macOS、Linux 上用 **Chrome / Edge** 都可以配置；macOS 的 Safari 不支持 Web Serial。
 > 固件是标准 USB HID，macOS 免驱识别键盘 / 手柄 / 媒体键；macOS 下 **Win 修饰键就是 Command ⌘**、**Alt 就是 Option ⌥**，
@@ -576,7 +605,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 自定义快捷键 | 新建最多 20 组“名称 + 组合键”，用可视化键盘或直接按真实组合键选择最后一个键，再分配给按键；动作列表显示为 `名称 (快捷键)` |
 | 高级触发 | 为每个按键配置双击、长按动作 |
 | 声音 | 开关蜂鸣器、测试提示音 |
-| 设备 / 备份 | 按键布局总览（可切换预览模式）、设备状态、**屏幕显示**（v5.1.0+：6 页含网络信息与仅手柄模式可用的游戏模式 / 亮度 / 自动轮播 / 屏幕、WiFi、NTP、菜单、游戏遥测状态）、**动画页 · 本地 GIF / 图片推流**（v5.2.0：选本地 GIF/PNG/JPG/WebP → 浏览器解析 → 直接推到动画页，无需 pc-agent.py）、**WiFi 与在线数据**（v5.0.0+：SSID / 密码 / 扫描 / 城市 / 经纬度 / 刷新间隔 / 时区 / 立即刷新 / 清除，旧固件自动隐藏）、导出/导入 JSON、预设模板、恢复出厂 |
+| 设备 / 备份 | 按键布局总览（可切换预览模式）、设备状态（v5.8.2：重启原因 / 启动次数 / 连续异常 / 安全模式 / USB 身份）、**屏幕显示**（**8 页**含网络 / 手柄专属游戏模式 / 音乐 / 时钟，亮度 / 自动轮播 / **开机动画样式** / 屏幕、WiFi、NTP、菜单、游戏遥测状态）、**动画页 · 本地 GIF / 图片推流**（选本地 GIF/PNG/JPG/WebP → 浏览器解析 → 直接推到动画页，无需 pc-agent.py）、**WiFi 与在线数据**（SSID / 密码 / 扫描 / 城市 / 经纬度 / 刷新间隔 / 时区 / 立即刷新 / 清除，v5.8.2 十六进制凭据 + 异步天气，旧固件自动隐藏）、导出/导入 JSON、预设模板、恢复出厂 |
 
 > **COM 口是独占的**：使用配置工具时，请关闭 Arduino 串口监视器、
 > `pc-agent.py`、串口调试助手以及其他配置工具标签页。
@@ -594,8 +623,8 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 命令 | 作用 |
 | --- | --- |
 | `PING` | 返回 `PONG`，用于测试连接 |
-| `INFO?` | 读取固件版本、构建日期、配置版本 |
-| `STATUS?` | 读取当前模式、运行时间、堆内存、按键状态 |
+| `INFO?` | 读取固件版本、构建日期、协议版本、能力位 `caps`、屏幕 / 样式列表等；v5.8.2 追加 USB 身份 `serial` / `manufacturer` / `product`、诊断 `resetReason` / `bootCount` / `crashStreak` / `safeMode`、开机动画 `bootAnim:true` / `bootStyle` / `bootStyleName` / `bootStyles[]` |
+| `STATUS?` | 读取当前模式、运行时间、堆内存、按键状态 / 计数、`pin8` / `pin9` 等；v5.8.2 追加 `resetReason` / `bootCount` / `crashStreak` / `safeMode` |
 | `BTN?` | 读取 10 个按键的按下状态与计数 |
 | `MACRO?` / `MACRO macro` | 读取 / 切换模式 |
 | `MAPS?` | 读取 10 个键盘映射 |
@@ -610,8 +639,9 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `CUSTOMSAVE ...` / `CUSTOMDEL ...` | 新建 / 删除自定义快捷键 |
 | `ADVSAVE ...` | 保存双击/长按 |
 | `DISP?` | 读取屏幕状态（是否初始化、当前页 0–7 / 页名 `status\|pc\|weather\|anim\|net\|game\|music\|clock`、自动轮播、亮度、画布/PSRAM、电脑/天气/动画/游戏/音乐遥测、收帧数、WiFi / 在线天气 / 菜单状态、时区与本地时间；v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2`、`animPreset/animName`；v5.4 追加 `music/musicBridge/musicTitle` 与时钟样式 / 计时字段 `clockStyle/clockStyleName/clockBeep/swRunning/swMs/cdRunning/cdRemainSec/cdSetMin`；v5.5 追加 `musicStyle/musicStyleName/clockTool`）。`pages` 为 8 |
-| `PC?` / `WEA?` | 读取最近一次电脑状态 / 天气数据（`WEA?` 含 `wind` / `aqi` / `pm25` / `source`） |
-| `WIFI?` | 读取 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）（v5.0.0+） |
+| `PC?` / `WEA?` | 读取最近一次电脑状态（`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age`）/ 天气数据（`valid/city/desc/temp/tmin/tmax/hum/wind/aqi/pm25/code/source/style/styleName/age`） |
+| `WIFI?` | 读取 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）（v5.0.0+）；v5.8.2 追加 `bootAnim:true` / `bootStyle` / `bootStyleName` / `wxFetching`（后台天气任务是否正在获取） |
+| `BOOT?` / `BOOT style=0..3\|next\|prev` | v5.8.2：读取 / 设置开机动画风格（0 经典霓虹 / 1 极简脉冲 / 2 终端启动 / 3 像素方块，写入 NVS `bootStyle`，下次启动生效；开机动画固定播放，不可关闭） |
 | `DISP page=0..7\|status\|pc\|weather\|anim\|net\|game\|music\|clock\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|0..2]` | 设置屏幕当前页（0–7）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页；`game=` 选择游戏中心当前游戏（NVS `gameSel`）；切到非时钟页会关闭秒表 / 倒计时全屏界面 |
 | `CLOCK style=0..3\|next\|prev;beep=0\|1;sw=start\|pause\|reset;cd=start\|pause\|reset;min=1..180;tool=stopwatch\|countdown\|exit` / `CLOCK?` | v5.5：设置表盘样式 / 计时蜂鸣 / 秒表 / 倒计时 / 倒计时分钟（写入 NVS）；`tool=` 直接进入秒表 / 倒计时全屏动画界面或退出到时钟表盘；`CLOCK?` 返回样式、计时状态、当前工具、农历与节假日 |
 | `MUSIC style=0..2\|next\|prev` / `MUSIC?` | 切换音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台，写入 NVS `musicStyle`）；`MUSIC?` 返回样式、当前歌曲 / 歌词 / 进度，v5.6 追加 `level` / `beat` / `audioActive` / `spectrum[16]` |
@@ -619,7 +649,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `PERF?` / `PERF reset` | v5.6.1：性能诊断——`PERF?` 返回 `JSON:{"frames","frameAvgUs","frameMaxUs","pushes","pushAvgUs","pushMaxUs","loopMaxUs","heap","minHeap","psramSize","psramFree","canvasPsram","hidGuards","uptime"}`（帧 / 推屏耗时、堆内存、画布是否在 PSRAM、v5.6.2 追加 `hidGuards` 空闲 HID 释放守护次数、运行秒数）；`PERF reset` 清零统计并回 `OK` |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态（由 `pc-agent.py` 发送） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]` | 写入天气（由 `pc-agent.py` 发送，`source="pc"`） |
-| `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；`pass` 语义见下） |
+| `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；`pass` 语义见下）。v5.8.2 起支持十六进制字段 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`（偶数长度十六进制字符串，逐字节原样写入，可含 `;` `=` 与首尾空格，不支持 NUL；旧明文字段继续兼容），推荐配置工具 / v5.8.2+ 固件使用 |
 | `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset` | 扫描附近网络（最多 24 个）/ 强制重连已保存网络 / 立即刷新在线天气 / 清除已保存 SSID 与密码 |
 | `ANIM preset=0..5\|next\|prev` | v5.5：选择动态屏保预设（0 代码雨 / 1 磁盘编译 / 2 霓虹示波 / 3 黑洞视界 / 4 霓虹弹球 / 5 智能之眼，写入 NVS `animPreset`）并清除自定义帧立即显示 |
 | `ANIMSTREAM` / `ANIMCLEAR` | 进入二进制推帧模式 / 清除自定义动画帧并回到所选内置动画 |
@@ -646,6 +676,12 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 >
 > 从 **v5.3.0** 起 `INFO?` 的 `protocol` 升为 **`6`**，`caps` 追加 `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`，新增 `games[]` 与 `animPresets[]`；
 > `DISP?` 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`；新增 `ANIM preset=...` 与 `DISP ...;game=...`；游戏页内双击编码器切换游戏并上报 `GAME:SEL=n`，长按退出回到最近普通页。
+>
+> 从 **v5.4.0 ~ v5.8.1** 起 `protocol` 依次为 `7` / `8` / `8` / `8` / `9` / `10` / `10`：依次加入音乐页与时钟页（`MUSIC?` / `CLOCK?`、`pages=8`）、8 页与动态屏保预设（`anim-presets`）、音乐频谱（`MUSIC?` 的 `level/beat/audioActive/spectrum[16]`）、`BOOTLOADER`、`PERF?`（`perf-stats`）、倒计时样式 / 报警音效 / 日历样式（`countdownStyles[]` / `alarmSounds[]` / `clockInfoStyles[]`）。
+>
+> 从 **v5.8.2** 起 `INFO?` 的 `protocol` 升为 **`11`**，`caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`；
+> `INFO?` 与 `STATUS?` 追加 `resetReason / bootCount / crashStreak / safeMode`，`INFO?` 另加 `serial / manufacturer / product / bootAnim:true / bootStyle / bootStyleName / bootStyles[]`；
+> `WIFI?` 追加 `bootStyle / bootStyleName / wxFetching`；新增 `BOOT?` 与 `BOOT style=...`；`WIFI` 新增 `ssid_hex / pass_hex / city_hex / tz_hex` 十六进制字段（旧字段继续兼容）。
 >
 > **WiFi 密码语义**：`WIFI` 命令里只要出现 `pass` 键（即使为空 `pass=`）就更新密码，空密码 = 开放网络；
 > 省略 `pass` 键则保留设备上已保存的密码。配置工具会在“已保存过其他网络且 SSID 改变、未填密码、也未勾选清除密码”时拒绝提交，避免误把空密码发给新网络。
@@ -700,11 +736,12 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | pc-agent 开机没有自动运行 | 未安装自启 / 依赖缺失 / 日志有报错 | 运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`，查看 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`；`-Remove` 可卸载 |
 | 屏幕不显示 WiFi / 天气 / 时间 | 还没在配置工具填写 WiFi，或连接失败 | “设备 / 备份”页“WiFi 与在线数据”卡片填 SSID / 密码并“保存并应用 WiFi”；看 `WIFI?` 状态与 `err` 字段 |
 | WiFi 保存后连接失败 | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 重新扫描选择网络并核对密码；“WiFi 与在线数据”卡片显示状态/失败次数/错误；25 秒超时后每 15 秒自动重试 |
-| 在线天气 / AQI 不更新 | WiFi 未连上、在线天气开关关闭，或正在推 GIF | 确认 WiFi 已连接且菜单“在线天气”为开；失败约 30 秒自动重试；推动画流期间暂停天气刷新 |
-| 开机动画想跳过 / 想关掉 | 默认约 5 秒（LED + 蜂鸣器 + 进度条） | 打开系统菜单把“开机动画”设为关；或把 `bootAnim` 设为 `false`（`FACTORY` 会恢复默认开启） |
+| 在线天气 / AQI 不更新 | WiFi 未连上、在线天气开关关闭、正在推 GIF 或处于安全模式 | 确认 WiFi 已连接（`WIFI?` 的 `state=connected`）且菜单“在线天气”为开；v5.8.2 天气请求在独立后台任务执行，失败约 30 秒自动重试；推动画流或停留在游戏页时暂缓发起新请求；`safeMode=true` 时先在菜单 / 配置工具打开 WiFi |
+| 每次开机动画都不一样 / 想换风格或跳过 | v5.8.2 起开机动画固定播放（不可关闭），共 4 种风格 | 系统菜单「开机动画」循环切换、配置工具「开机动画样式」下拉、或 `BOOT style=0..3`（`0` 经典霓虹约 5s / `1` 极简脉冲约 3.2s / `2` 终端启动约 3.6s / `3` 像素方块约 3.2s），写入 NVS `bootStyle`，下次启动生效 |
+| 设备反复重启 / 进入安全模式 | 连续 3 次异常重启（panic / 看门狗 / 掉电等）后固件会自动进入安全模式 | `STATUS?` 或配置工具查看 `resetReason` / `crashStreak`；安全模式跳过 WiFi 以保持 HID 可用，在菜单打开 WiFi、`WIFI connect` 或配置工具保存 WiFi 即可解除；稳定运行 60 秒后 `crashStreak` 自动清零。持续出现请检查供电与接线（见 `resetReason`） |
 | 电脑状态 / 动画页不更新 | 没运行 `pc-agent.py`，或串口被其他程序占用 | 关闭配置工具/串口监视器后运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`） |
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
-| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.3.0）；`INFO?` 需包含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.8.2）；`INFO?` 需包含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
 
 更多排障见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 10 节和
@@ -715,6 +752,8 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 ## 文档
 
 - **在线配置工具**：<https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
+- **在线烧录工具**：<https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>（v5.8.2，Chrome / Edge，选择 Release 的 `-merged.bin` 一键烧录）
+- **固件下载**：<https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest>（`.bin` / `-merged.bin` / `SHA256SUMS.txt`）
 - **[使用说明 docs/usage.zh-CN.md](docs/usage.zh-CN.md)**：Arduino IDE 环境准备、烧录、连接、配置、屏幕 / WiFi / 菜单 / 游戏模式 / 开机自启与 `pc-agent.py`、串口协议、完整 FAQ。
 - **[硬件接线 docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)**：引脚表、按键/模式开关/编码器/LED/蜂鸣器/TFT 屏幕接法、BOM、装配顺序、GPIO 注意事项。
 - **[更新日志 CHANGELOG.md](CHANGELOG.md)** 与 **[版本策略 docs/VERSIONS.md](docs/VERSIONS.md)**：每个大版本的变化、归档位置与回滚方法。
@@ -725,18 +764,22 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 
 - 固件基于 Arduino-ESP32 3.x（3.3.11 验证），使用 `Preferences`（NVS）保存配置；全部设置共用 `"macropad"` 命名空间：
   - v4 屏幕键：`dispPage`（0–4，**游戏页不写入 NVS**：进入手柄模式时自动显示、离开后回到上次普通页）/ `dispAuto` / `dispBright`；
-  - v5 网络与系统键：`wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` / `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`。
+  - v5 网络与系统键：`wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` / `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootStyle`（0–3，v5.8.2；旧 `bootAnim` 已移除，开机动画固定播放）/ `wxStyle` / `musicStyle` / `gameSel` / `animPreset` / `clockStyle` / `clockBeep` / `cdSec` / `cdStyle` / `cdAlarm` / `cdAlarmOn` / `clockInfo` / `bootCount` / `crashStreak`。
   - `CONFIG_VERSION` 保持 5，NVS 仅追加键；`FACTORY` 执行 `prefs.clear()` 清除全部键并重启。
-- **编译要求**：ESP32-S3 3.3.x 开发板包、LovyanGFX、`USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app`；
-  `huge_app` 为 3MB 程序分区，v5.2.0 固件编译约 1,378,427 字节（43%）+ 92,796 字节全局变量（28%）。
+- **编译要求**：ESP32-S3 3.3.x 开发板包（CI 固定 `esp32:esp32@3.3.11`）、LovyanGFX（CI 固定 `1.2.28`）、`USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app`；
+  `huge_app` 为 3MB 程序分区，v5.8.2 固件编译大小与占比以 Actions 构建日志 / Release 说明为准。
+- **GitHub Actions / 发布（v5.8.2）**：`.github/workflows/build.yml` 在 push / PR 上用 arduino-cli 编译固件并上传 artifact；推送 `v*` 标签时用 esptool 合并 bootloader + 分区表 + 应用为 `-merged.bin`，生成 `SHA256SUMS.txt` 并创建 GitHub Release；`docs/` 与 `pc-tool/` 通过 GitHub Pages 发布（http://littlewhite-tt.github.io/ESP32-s3-link/），`pc-tool/flasher.html` 直接读取 Release 资源。
 - HID 使用 TinyUSB：`USBHIDKeyboard`、`USBHIDConsumerControl`、`USBHIDGamepad`，鼠标滚轮使用同库的 `USBHIDMouse`。
 - 配置协议与旧 WiFi 版保持一致，仅把传输层从 HTTP 换成 USB 串口；v5.0.0 的 `INFO?` 返回 `protocol: 4`、`wifi: true`、`display.pages: 5`；v5.1.0 升为 `protocol: 5`、`display.pages: 6`，`caps` 追加 `game-mode` / `enc-dblclick`，`DISP?` 新增 `game` 字段；v5.2.0 保持 `protocol: 5`，`STATUS?` 追加 `pin8` / `pin9` 模式开关原始电平。
-- **v5.2 UI / 动画 / 在线 GIF / 模式诊断**：全屏页面改为深蓝渐变 + 圆角卡片 + 图标顶栏（`drawBackdrop` / `drawCard` / `drawCardGlow` / `drawBar` / `drawHeader`）；TFT 写时钟宏 `TFT_SPI_WRITE_HZ` 默认 40MHz；内置动画 `drawBuiltinAnim()` 为 30fps “黑客代码雨 01”；配置工具新增 `gifCard`，用浏览器 WebCodecs `ImageDecoder` 解析本地 GIF（最多 160 帧）→ RGB565 大端 → 现有 `ANIMSTREAM` 协议推送；`readModeFromPins()` 3 次多数采样，`STATUS?` 的 `pin8`/`pin9` 便于排查模式开关接线（正常手柄档 `pin8=1,pin9=0`）。
-- **WiFi / NTP / 在线数据**：非阻塞 WiFi 状态机（`wifiTick`：连接超时 25 秒、失败 15 秒后重试、掉线 2 秒后重连）；连上后 `configTzTime` 用 `ntp.aliyun.com` / `ntp.tencent.com` / `pool.ntp.org` 校时，并按 `wxInterval` 用明文 HTTP 访问 Open-Meteo（`api.open-meteo.com` 天气 + `air-quality-api.open-meteo.com` 欧洲 AQI / PM2.5 + `geocoding-api.open-meteo.com` 城市解析，无需 TLS / API Key）；失败 30 秒后重试，二进制推流期间暂停刷新。固件不启动任何 HTTP 服务器。
+- **v5.2 UI / 动画 / 在线 GIF / 模式诊断**：全屏页面改为深蓝渐变 + 圆角卡片 + 图标顶栏（`drawBackdrop` / `drawCard` / `drawCardGlow` / `drawBar` / `drawHeader`）；TFT 写时钟宏 `TFT_SPI_WRITE_HZ` 默认 40MHz；内置动画 `drawBuiltinAnim()` 为 30fps “黑客代码雨 01”；配置工具新增 `gifCard`，用浏览器 WebCodecs `ImageDecoder` 解析本地 GIF（v5.4 起最多 10 帧）→ RGB565 大端 → 现有 `ANIMSTREAM` 协议推送；`readModeFromPins()` 3 次多数采样，`STATUS?` 的 `pin8`/`pin9` 便于排查模式开关接线（正常手柄档 `pin8=1,pin9=0`）。
+- **WiFi / NTP / 在线数据**：非阻塞 WiFi 状态机（`wifiTick`：连接超时 25 秒、失败 15 秒后重试、掉线 2 秒后重连）；连上后 `configTzTime` 用 `ntp.aliyun.com` / `ntp.tencent.com` / `pool.ntp.org` 校时。
+  v5.8.2 起 Open-Meteo 请求（明文 HTTP：`api.open-meteo.com` 天气 + `air-quality-api.open-meteo.com` 欧洲 AQI / PM2.5 + `geocoding-api.open-meteo.com` 城市解析，无需 TLS / API Key）全部在独立 FreeRTOS 任务 `weatherTask`（核心 0，9KB 栈）中执行，结果经互斥锁回传给 `weatherTick()` 按配置代次应用；主循环不再被 HTTP / DNS / JSON 阻塞（`async-weather` 能力位）。失败 30 秒后重试，动画推流或停留游戏页时暂不发起新请求。固件不启动任何 HTTP 服务器。
+- **看门狗与重启诊断（v5.8.2）**：`resetDiagInit()` 在启动早期用 `esp_reset_reason()` 得出 `resetReason`，从 NVS 读取 `bootCount` 并在异常复位（panic / int_wdt / task_wdt / wdt / brownout）时递增 `crashStreak`；`crashStreak >= 3` 进入安全模式（`safeModeBoot`：跳过 WiFi 自动连接，直到用户手动开启），`watchdogInit()` 在开机动画后初始化 15 秒 TWDT（panic 复位），`loop()` 每轮 `watchdogFeed()` 喂狗；稳定运行 60 秒清零 `crashStreak`。`cmdStatus` / `cmdInfo` 与串口启动横幅输出这些字段。
+- **开机动画（v5.8.2）**：`bootAnimation()` 固定播放（不可跳过 / 关闭），按 NVS `bootStyle` 分发到 4 种渲染器：`bootDrawMinimal`（1 极简脉冲 3200ms）、`bootDrawTerminal`（2 终端启动 3600ms）、`bootDrawPixel`（3 像素方块 3200ms）与默认 0 经典霓虹（5000ms）；每种风格有独立蜂鸣器旋律（`BOOT_BEEPS_*`）和 LED 节奏（`bootLedPattern`）。`BOOT?` / `BOOT style=0..3|next|prev` 读写 `bootStyle`，屏上菜单「开机动画」循环切换。
+- **USB 设备身份（v5.8.2）**：setup 中通过 `USB.manufacturerName("LittleWhite-TT")` / `USB.productName("ESP32-S3 MacroPad")` / `USB.serialNumber("MP-XXXXXXXXXXXX")`（基于 eFuse MAC）/ `USB.firmwareVersion(FW_VERSION)` 写入 TinyUSB 描述符，`INFO?` 同步返回 `serial / manufacturer / product`。
 - **编码器双击 / 长按 / 单按**（v5.1.0）：常态下第一下短按松开后挂起 `ENC_SW_DOUBLE_CLICK_MS = 320ms`；窗口内第二下短按 = 双击切页（`cycleDisplayPage(1, true, true)`，写 NVS 并上报 `DISP:PAGE=n`，跳过非手柄模式的游戏页）；按住 ≥650ms = 打开菜单并取消挂起的单击；窗口过期且未按第二下才执行原配置动作。菜单内短按 / 长按立即响应，不做双击判定。
 - **游戏模式**（v5.1.0）：`DPAGE_GAME = 5` 仅 `MODE_GAMEPAD` 可用；`updateMode()` 切入手柄时 `displaySyncModeChange()` 自动显示游戏页（不写 NVS），离开时回到 `lastNormalPage`。`gameTick()` 在 WiFi 已连接时监听 UDP `20778`，按 DiRT Rally 2.0 遥测结构（与桌面项目相同的 38 个 float 前缀布局，包长 ≥60 字节）解析 `speed` / `gear` / `rpm` / `throttle` / `brake`；超过 2.5 秒无包回到 2.5D 公路等待动画，数据到达时 420ms 划入切换 + 换档闪烁；停在游戏页时跳过阻塞的在线天气刷新。
 - **中文界面与菜单**：LovyanGFX 内置 `efontCN_12`（约 213KB Flash，ASCII ~6px、汉字 12px），UTF-8 安全截断 `fitUtf8`；状态机 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_EDIT / UI_CONFIRM`，菜单打开时 `displayTick` 只画菜单、暂停自动轮播，编码器旋转 / 短按 / 长按走菜单逻辑且不产生 HID 输出。
-- **开机动画**：`bootAnimation()` 约 5000ms，LED 节奏 2 颗（遵守 `ledEnabled`）+ 18 音蜂鸣器旋律 + 屏幕进度条与 4 个中文阶段；受 `bootAnim` 开关控制（关闭时显示“跳过开机动画”）。
 - 屏幕驱动使用 **LovyanGFX**（`Panel_ST7735S` + `Bus_SPI` + `Light_PWM`，横屏 160×128），离屏画布 160×128 RGB565 优先放在 PSRAM；`pc-agent.py` 只通过现有 USB 串口发送文本命令与二进制 GIF 帧。
 - 修改引脚后请同步更新 `docs/wiring.zh-CN.md` 和本文的引脚表；TFT 引脚集中在固件开头 `TFT_*_PIN` 宏，屏幕微调宏为 `TFT_ROTATION` / `TFT_INVERT_COLOR` / `TFT_RGB_ORDER` / `TFT_OFFSET_X` / `TFT_OFFSET_Y`。WiFi 使用模组内置天线，不占用额外 GPIO。
 

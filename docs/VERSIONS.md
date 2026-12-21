@@ -4,13 +4,13 @@
 
 | 保留方式 | 位置 | 用途 |
 | --- | --- | --- |
-| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0` / `v5.3.0` / `v5.3.1` / `v5.4.0` / `v5.5.0` / `v5.6.0` / `v5.6.1` / `v5.6.2` / `v5.7.0` / `v5.8.0` / `v5.8.1`） | 完整可回溯，随时 `git checkout v5.1.0` |
+| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0` / `v5.3.0` / `v5.3.1` / `v5.4.0` / `v5.5.0` / `v5.6.0` / `v5.6.1` / `v5.6.2` / `v5.7.0` / `v5.8.0` / `v5.8.1` / `v5.8.2`） | 完整可回溯，随时 `git checkout v5.1.0` |
 | 文件归档 | `firmware/archive/<版本>/`、`pc-tool/archive/<版本>/` | 不装 git 也能直接拿到旧固件/旧网页 |
-| 发布页 | GitHub Releases | 每个大版本可单独下载 `.ino` 与 `config-tool.html` |
+| 发布页 | GitHub Releases（v5.8.2 起由 GitHub Actions 在 `v*` 标签自动构建） | 提供 `.bin` 应用固件、`-merged.bin` 全量镜像与 `SHA256SUMS.txt`；可用网页烧录器 `pc-tool/flasher.html` 一键烧录 |
 | 变更记录 | `CHANGELOG.md` | 每个大版本改了什么、有没有破坏性变更 |
 
-当前版本：**v5.8.1**（倒计时与时钟细节增强版：倒计时 4 种动画样式、分:秒总时长（00:01–180:00）、清空倒计时菜单；蜂鸣器倒计时滴答更清脆并在最后 10s/3s 加密，结束报警可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键手动关闭、最长 60s；日历农历信息 5 种样式（跟随表盘自动变换）；移除空白顶栏（含圆形图标），所有页面内容上移并重新铺满屏幕；串口 protocol 10 向后兼容，新增 NVS `cdSec` / `cdStyle` / `cdAlarm` / `cdAlarmOn` / `clockInfo`）。
-保留的旧版本：**v5.2.0** / **v5.1.0** / **v5.0.0**（git tag 可检出）、**v4.0.0**（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线，已归档）、**v3.0.0**（无屏幕，已归档）、**v2.0-usb**（原始基线，已归档）。
+当前版本：**v5.8.2**（异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 + WiFi 十六进制凭据 + USB 身份 + CI 自动构建发布 + 网页烧录器；天气请求移入独立 FreeRTOS 任务不再阻塞主循环；开机动画固定播放、不可关闭，4 种风格配独立 LED 节奏与蜂鸣器旋律；15 秒 TWDT + 重启原因 / 启动次数 / 连续异常重启记录，连续 3 次异常重启进入安全模式、60 秒稳定运行自动清零；`WIFI` 新增 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex` 十六进制字段；TinyUSB 写入厂商 / 产品名 / 序列号 / 固件版本；串口 **protocol 11** 向后兼容，新增 NVS `bootStyle` / `bootCount` / `crashStreak`，移除 `bootAnim`）。
+保留的旧版本：**v5.8.1** / **v5.2.0** / **v5.1.0** / **v5.0.0**（git tag 可检出）、**v4.0.0**（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线，已归档）、**v3.0.0**（无屏幕，已归档）、**v2.0-usb**（原始基线，已归档）。
 
 ## 目录约定
 
@@ -30,8 +30,10 @@ firmware/
             └── ESP32-S3-MacroPad.ino
 
 pc-tool/
-├── config-tool.html              # 当前最新版配置工具（v5.8.1 界面：8 页屏幕 + 15 个内置动画 + 天气/音乐/时钟多界面 + 本地图片/GIF 推流与文件限制 + WiFi）
-├── pc-agent.py                   # 当前最新版电脑端伴侣（v5.8.1：电脑状态 / 天气 / GIF + ETS2/CS2 游戏遥测桥 + SMTC 音乐/歌词 + WASAPI 音频频谱；--yield-port / --log-file / --game-udp-ip）
+├── config-tool.html              # 当前最新版配置工具（v5.8.2 界面：8 页屏幕 + 开机动画 4 风格 + 15 个内置动画 + 天气/音乐/时钟多界面 + 本地图片/GIF 推流与文件限制 + WiFi 十六进制凭据/异步天气 + 设备诊断）
+├── flasher.html                  # v5.8.2 网页烧录工具（Web Serial + esptool-js，读取 Release 全量镜像或本地 .bin，从 0x0 一键烧录）
+├── vendor/esptool-js.js          # 网页烧录器使用的 esptool-js 0.5.6 单文件包（本地引入，不依赖 CDN）
+├── pc-agent.py                   # 当前最新版电脑端伴侣（v5.8.2：电脑状态 / 天气 / GIF + ETS2/CS2 游戏遥测桥 + SMTC 音乐/歌词 + WASAPI 音频频谱；--yield-port / --log-file / --game-udp-ip）
 ├── install-autostart.ps1         # v5.1.0+：安装 / 卸载 pc-agent 开机自启（默认共享串口）
 └── archive/
     ├── v2.0-usb/config-tool.html
@@ -42,9 +44,11 @@ pc-tool/
 > 归档目录里的 `.ino` 保持“父文件夹名 = 文件名”，所以 **旧版固件可以直接用 Arduino IDE 打开并烧录**，
 > 不需要改名，也不需要挪位置。
 >
-> 归档目录里的旧固件保持发布时的原样；当前 `firmware/ESP32-S3-MacroPad/` 为 v5.8.1 固件。
-> v4.0.0 已归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`；v5.0.0 / v5.1.0 是同大版本内的早期版本（git tag 可检出），
+> 归档目录里的旧固件保持发布时的原样；当前 `firmware/ESP32-S3-MacroPad/` 为 v5.8.2 固件。
+> v4.0.0 已归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`；v5.0.0 ~ v5.8.1 是同大版本内的早期版本（git tag 可检出），
 > 下一次大版本发布时会把 v5.x 也归档到 `archive/`。
+>
+> 仓库还包含 `.github/workflows/build.yml`：push / PR 时用 arduino-cli（`esp32:esp32@3.3.11` + `LovyanGFX@1.2.28`）编译验证并上传产物，推送 `v*` 标签时自动创建 Release（`.bin` / `-merged.bin` / `SHA256SUMS.txt`）。
 
 ## 固件与配置工具的版本对应
 
@@ -58,39 +62,45 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
 
 | 界面版本 | 对应固件 | 实现方式 |
 | --- | --- | --- |
-| `v5.8.1`（默认） | 5.x（当前 `v5.8.1`：倒计时分秒/4 动画/6 报警音/清空倒计时 + 日历农历 5 样式 + 移除顶栏圆形图标 + v5.8 天气 4 样式/音乐 6 样式/时钟 7 表盘 + v5.7 15 个动态屏保 + v5.6 系列稳定性修复） | 直接使用 `pc-tool/config-tool.html`（当前界面） |
+| `v5.8.2`（默认） | 5.x（当前 `v5.8.2`：异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 / 安全模式 + WiFi 十六进制凭据 + USB 身份；包含 v5.8.1 倒计时分秒 / 4 动画 / 6 报警音 / 日历 5 样式、v5.8.0 天气 4 样式 / 音乐 6 样式 / 时钟 7 表盘、v5.7 15 个动态屏保等全部 5.x 功能） | 直接使用 `pc-tool/config-tool.html`（当前界面） |
 | `v4.0.0` | 4.x（`v4.0.0`：带屏幕、无 WiFi、4 页） | 同一页面加 `?ui=v4.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v4.0.0/config-tool.html` |
 | `v3.0.0` | 3.x（`v3.0.0`，无屏幕） | 同一页面加 `?ui=v3.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html` |
 | `v2.0-usb` | 2.x（原始 `v2.0-usb`） | 同一页面加 `?ui=v2.0-usb`，用 iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html` |
 
-- 切换后地址栏会带上 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新/收藏保持当前界面；切回 `v5.8.1` 会去掉该参数。
-  `v5.8.1` 界面兼容 v5.0.0+ 固件（按 `caps` 隐藏 / 禁用游戏中心、内置动画切换、旧固件无 `game-hub` / `anim-presets` 时仅保留原有功能）。
+- 切换后地址栏会带上 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新/收藏保持当前界面；切回 `v5.8.2` 会去掉该参数。
+  `v5.8.2` 界面兼容 v5.0.0+ 固件（按 `caps` 隐藏 / 禁用旧固件不支持的功能：
+  - 无 `boot-styles`（v5.8.1 及更早）：隐藏“开机动画样式”下拉，不发送 `BOOT` 命令；
+  - 无 `wifi-hex`（v5.8.1 及更早）：`WIFI` 自动回退到明文 `ssid/pass/city/tz` 字段，并恢复禁止分号的校验；
+  - 无 `reset-diag` / `usb-identity`：设备状态区对应项显示 `--`；无 `async-weather`：不显示后台获取状态提示）。
 - `v4.0.0` / `v3.0.0` / `v2.0-usb` 归档文件本身没有改动，切换外壳只存在于当前最新版工具中。
 - 用旧版界面（如 `v4.0.0`、`v3.0.0`）时会提示“当前界面来自归档，若设备固件是 v5.x 请切换回最新界面”；
-  用 `v5.8.1` 界面连接旧固件时，工具会读取 `INFO?` 的固件版本；版本与当前界面不匹配会在页面顶部提示，
+  用 `v5.8.2` 界面连接旧固件时，工具会读取 `INFO?` 的固件版本；版本与当前界面不匹配会在页面顶部提示，
   并提供“切换到对应界面”按钮。
 - 通过 `git checkout v5.2.0`、`git checkout v5.1.0`、`git checkout v5.0.0`、`git checkout v4.0.0`、`git checkout v3.0.0`、`git checkout v2.0-usb` 或直接打开
   `pc-tool/archive/<版本>/config-tool.html` 仍然可以单独使用旧版工具。
-- `pc-agent.py` 只随当前最新版提供（v5.3.0），**没有历史版本**；它只与 v4.0.0+ 固件通信
+- `pc-agent.py` 只随当前最新版提供（v5.8.2），**没有历史版本**；它只与 v4.0.0+ 固件通信
   （握手时检查 `INFO?` 的 `protocol>=3` 与 `caps` 含 `display`，旧固件会提示升级并以退出码 2 退出）。
-  v5.0.0 固件的 `protocol` 为 `4`，v5.1.0 / v5.2.0 固件的 `protocol` 为 `5`，**v5.3.0 固件的 `protocol` 为 `6`**；v5 固件保持 v4 命令兼容。`pc-agent.py` v5.3.0 会自动识别固件：
+  各版本 `protocol`：v4.0.0 = `3`，v5.0.0 = `4`，v5.1.0 / v5.2.0 = `5`，v5.3.0 / v5.3.1 = `6`，v5.4.0 = `7`，v5.5.0 = `8`，v5.6.0 = `9`，v5.6.1 ~ v5.8.1 = `10`，**v5.8.2 = `11`**；v5 固件保持 v4 命令兼容。`pc-agent.py` v5.8.2 会自动识别固件：
   连接 v4.0.0 固件（`protocol 3`、无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段（省略 `wind` / `aqi` / `pm25`，
   因为 v4 对未知字段返回 `ERR:unknown field`）；连接 v5.0.0 / v5.1.0 固件时才带上风速 / AQI / PM2.5。
 
 配置工具通过 `INFO?` 读取设备固件版本，并在页面上显示。规则：
 
 - **新网页 + 旧固件**：网页只显示旧固件 `caps` 里声明支持的功能，不会发送旧固件不认识的命令；
-  - v5.3.0 界面连接 v5.2.0 及更早固件（无 `game-hub` / `anim-presets` 能力位）时，隐藏“内置动画”切换行与多游戏状态，保留原游戏页 / GIF 推流功能；
-    连接 v5.1.0 / v5.0.0 固件（无 `game-mode` / `enc-dblclick`）时屏幕页选项 5「游戏模式」置灰禁用。
-  - v5.3.0 界面连接 v4.0.0 固件时，“WiFi 与在线数据”卡片自动隐藏，不会发送 `WIFI` / `WIFI?`；
+  - v5.8.2 界面连接 v5.8.1 及更早固件（无 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`）时：
+    隐藏开机动画样式行、WiFi 凭据自动回退明文、设备诊断与 USB 身份显示 `--`，其余配置照常可用；
+  - 连接 v5.2.0 及更早固件（无 `game-hub` / `anim-presets` 能力位）时，隐藏“内置动画”切换行与多游戏状态，保留原游戏页 / GIF 推流功能；
+    连接 v5.1.0 / v5.0.0 固件（无 `game-mode` / `enc-dblclick`）时屏幕页选项 5“游戏模式”置灰禁用。
+  - 连接 v4.0.0 固件时，“WiFi 与在线数据”卡片自动隐藏，不会发送 `WIFI` / `WIFI?`；
     “屏幕显示”卡片按 v4 范围显示（4 页、页名 `status|pc|weather|anim`、`pages:4`），游戏页选项禁用。
-  - v5.3.0 界面连接 v3 及更早固件时，“屏幕显示”“本地 GIF 推流”与“WiFi 与在线数据”卡片都自动隐藏，
+  - 连接 v3 及更早固件时，“屏幕显示”“本地 GIF 推流”与“WiFi 与在线数据”卡片都自动隐藏，
     并且不会发送 `DISP?` / `PC?` / `WEA?` / `WIFI?`。
 - **旧网页 + 新固件**：新固件保持对旧版（`v2.0-usb` 起）全部文本命令的兼容，不会报错；
-  - v5.2.0 及更早界面连接 v5.3.0 固件时仍可正常使用（`display.pages` 为 6，`protocol 6`；游戏中心与内置动画可通过设备端编码器菜单或 `DISP game=` / `ANIM preset=` 命令使用）；
-    如需在网页里切换内置动画 / 查看多游戏状态，请切回 v5.3.0 界面。
-  - v4.0.0 界面连接 v5.x 固件时看不到“WiFi 与在线数据”卡片、第 5 页 NET 与第 6 页游戏模式，屏幕页只显示 0–3；
-    可用 `WIFI` / `DISP` / `DISP?` / `WIFI?` 串口命令直接设置与查看，或切回 v5.2.0 界面。
+  - v5.8.1 及更早界面连接 v5.8.2 固件时仍可正常使用（`display.pages` 为 8，`protocol 11`；新功能可通过设备端菜单 / `BOOT` / `WIFI *_hex` 等命令使用）；
+    如需在网页里切换开机动画风格 / 查看诊断与异步天气状态，请切回 v5.8.2 界面。
+  - v5.2.0 及更早界面连接 v5.3.0+ 固件时仍可正常使用；如需在网页里切换内置动画 / 查看多游戏状态，请切回最新界面。
+  - v4.0.0 界面连接 v5.x 固件时看不到“WiFi 与在线数据”卡片、网络信息页与游戏模式等新页面，屏幕页只显示 0–3；
+    可用 `WIFI` / `DISP` / `DISP?` / `WIFI?` 串口命令直接设置与查看，或切回最新界面。
   - v3 / v2 界面连接 v5 固件时看不到屏幕与 WiFi 设置，其余配置照常可用。
 - **配置文件 JSON**（`macropad-config-*.json`）导入时按 `version` 字段判断，高版本配置导入低版本固件会提示未支持项，不会写坏设备。
 - **NVS 键与版本独立存放**：core 配置版本 `CONFIG_VERSION = 5` 在 v3 / v4 / v5 之间保持不变；
@@ -99,8 +109,10 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
   - v5.0.0 新增网络与系统键：`wifiOn` / `wifiSsid` / `wifiPass` / `wxOn` / `wxCity` / `wxLat` / `wxLon` /
     `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`；v5.1.0 / v5.2.0 没有新增 NVS 键。
   - v5.3.0 新增 `animPreset`（内置动画 0–4，默认 0 代码雨）与 `gameSel`（游戏中心当前游戏 0=DiRT / 1=欧卡2 / 2=CS2，默认 0）；`CONFIG_VERSION` 保持 5。
+  - v5.4.0 ~ v5.8.1 陆续新增 `musicStyle` / `clockStyle` / `clockBeep` / `wxStyle` / `cdSec` / `cdStyle` / `cdAlarm` / `cdAlarmOn` / `clockInfo`（均为追加键）。
+  - v5.8.2 新增 `bootStyle`（开机动画风格 0–3，默认 0 经典霓虹）、`bootCount`（启动次数）、`crashStreak`（连续异常重启次数）；移除 `bootAnim`（开机动画固定播放，旧键被忽略）。`CONFIG_VERSION` 保持 5。
   - 旧固件不认识这些键、读取时会忽略，不会因此报错或清空按键配置；再次烧回 v5.x 时设置仍然保留。
-  - v5.x 的 `FACTORY` 恢复出厂（`prefs.clear()`）会把这些键连同 WiFi 账号密码 / 在线天气 / 开机动画 / LED 开关一起清除并重启
+  - v5.x 的 `FACTORY` 恢复出厂（`prefs.clear()`）会把这些键连同 WiFi 账号密码 / 在线天气 / 开机动画样式 / LED 开关一起清除并重启
     （`dispPage` 回到第 0 页、亮度 80、不自动轮播；WiFi 需重新配置）。v4 及更早固件的 `FACTORY` 同样基于 `prefs.clear()`，
     也会清掉命名空间内的全部键（包括它不认识的 v5 键）。
 

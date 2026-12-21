@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-  <link rel="icon" href="https://raw.githubusercontent.com/LittleWhite-TT/img-bed/refs/heads/main/img/favicon-esp32.png" sizes="32x32" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1220'/%3E%3Crect x='5' y='9' width='22' height='14' rx='3' fill='%23142036' stroke='%235b7cff' stroke-width='2'/%3E%3Cpath d='M9 13h.01M13 13h.01M17 13h.01M21 13h.01M11 18h10' stroke='%2322d3ee' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" sizes="32x32" />
 <title>ESP32-S3 按键配置工具 · USB</title>
 <style>
 :root{
@@ -390,7 +390,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.8.1 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.8.2 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -730,7 +730,12 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         <div><span>可用内存</span><b id="stHeap">--</b></div>
         <div><span>最低内存</span><b id="stMinHeap">--</b></div>
         <div><span>模式切换次数</span><b id="stChanges">--</b></div>
+        <div><span>重启原因</span><b id="stReset">--</b></div>
+        <div><span>启动次数</span><b id="stBoots">--</b></div>
+        <div><span>连续异常重启</span><b id="stCrash">--</b></div>
+        <div><span>安全启动</span><b id="stSafeMode">--</b></div>
       </div>
+      <div class="note" id="stUsb">USB 身份：--</div>
       <div class="note" id="stPressed">按下状态：--</div>
     </div>
 
@@ -762,12 +767,27 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         <input type="checkbox" id="dispAuto">
         每 8 秒自动轮播可用页面（正在推流动画或屏幕菜单打开时暂停）
       </label>
+      <div class="row" id="bootStyleRow" style="margin-top:14px">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="bootStyleSel">开机动画样式（v5.8.2：固定播放，不可关闭；4 种风格）</label>
+          <select id="bootStyleSel">
+            <option value="0">0 · 经典霓虹（星点粒子 + 霓虹环，5 秒）</option>
+            <option value="1">1 · 极简脉冲（呼吸光环 + 细进度线）</option>
+            <option value="2">2 · 终端启动（BIOS 日志 + 光标）</option>
+            <option value="3">3 · 像素方块（8-bit 像素字 + 方块进度条）</option>
+          </select>
+        </div>
+        <div class="grow" style="min-width:120px;max-width:180px;display:flex;align-items:flex-end">
+          <button class="btn-ghost" id="btnApplyBootStyle" style="width:100%">应用开机动画样式</button>
+        </div>
+      </div>
+      <div class="note" id="bootStyleStatus">尚未读取开机动画样式。</div>
       <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
       <div class="note">
         编码器中间按键：<b>双击</b>切换下一个显示页面；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）；
         <b>短按</b>执行原配置动作（会延后约 0.3 秒等待双击判定）。
         菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消；可切换显示页面、自动轮播、背光亮度、WiFi 开关、
-        在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、内置动画（5 个预设）、时钟样式 / 计时蜂鸣 / 秒表 / 倒计时、清除自定义动画、恢复出厂设置。菜单打开时编码器只操作菜单、不自动轮播。
+        在线天气、立即刷新天气、开机动画样式（4 种，固定播放）、按键声音、LED 指示灯、动态屏保内置动画（15 个预设）、时钟样式 / 计时蜂鸣 / 秒表 / 倒计时、清除自定义动画、恢复出厂设置。菜单打开时编码器只操作菜单、不自动轮播。
         <b>游戏模式（第 6 页，v5.3 游戏中心）</b>只在手柄（GAMEPAD）模式下可用，切入手柄模式时自动显示：
         页内<b>双击编码器</b>在 DiRT Rally 2.0 → 欧卡2 (ETS2) → CS2 之间切换游戏；页内<b>长按编码器</b>退出游戏页并回到最近一次普通页。
         欧卡2 / CS2 遥测由电脑运行 <code>pc-tool/pc-agent.py</code> 自动桥接（ETS2 共享内存 + CS2 GSI → UDP 20779）；
@@ -892,8 +912,9 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="note" id="wifiStatus">尚未读取 WiFi 状态。</div>
       <div class="note">
         城市名用于地理编码与显示；也可同时填写纬度 / 经度（留空则按城市名解析）。<b>更改城市 / 经纬度 / 开关</b>后会立即重新获取天气。
-        WiFi 名称与密码经 USB 串口写入设备 NVS（<code>macropad</code> 命名空间），固件永远不会回传密码；
-        首次配置后每次上电自动重连，无需重复配置。在线天气由设备直接访问 Open-Meteo（无需 API Key）。
+        WiFi 名称、密码、城市与时区以 <b>十六进制字段</b>（<code>ssid_hex</code> / <code>pass_hex</code> / <code>city_hex</code> / <code>tz_hex</code>）经 USB 串口写入设备 NVS（<code>macropad</code> 命名空间），
+        因此分号、等号、空格等特殊字符不再破坏协议；固件永远不会回传密码。旧固件（v5.8.1 及更早）自动回退为传统明文字段。
+        首次配置后每次上电自动重连，无需重复配置。在线天气由设备后台任务（FreeRTOS，独立于主循环）直接访问 Open-Meteo（无需 API Key）。
       </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyWifi">保存并应用 WiFi</button>
@@ -1032,6 +1053,14 @@ const state = {
   connected: false,
   mode: 'none',
   version: '',
+  device: { serial: '', manufacturer: '', product: '', resetReason: '', bootCount: 0, crashStreak: 0, safeMode: false },
+  bootStyle: 0,
+  bootStyleName: '经典霓虹',
+  bootStyles: BOOT_STYLE_FALLBACK.slice(),
+  resetReason: '',
+  bootCount: 0,
+  crashStreak: 0,
+  safeMode: false,
   lock: false,
   caps: [],
   macro: {btn:Array(10).fill(17), enc:0, encSw:17},
@@ -1068,8 +1097,8 @@ const state = {
     enabled: true, configured: false, state: 'off', ssid: '', ip: '', rssi: 0,
     city: '', lat: '', lon: '', wx: true, wxInterval: 15, tz: 'CST-8',
     timeSynced: false, time: '', weather: false, source: '', weatherAge: 0,
-    err: '', led: true, bootAnim: true, connects: 0, failures: 0, disconnects: 0,
-    wxFetches: 0, wxFails: 0
+    err: '', led: true, bootAnim: true, bootStyle: 0, bootStyleName: '经典霓虹',
+    connects: 0, failures: 0, disconnects: 0, wxFetches: 0, wxFails: 0
   },
   wifiFormDirty: false,
   // 未保存标记：切换页签 / 关闭页面 / 重新读取时提醒，避免改动被静默吞掉
@@ -1109,6 +1138,12 @@ const GIF_MAX_FILE_BYTES = 4 * 1024 * 1024;   // GIF 最大 4 MB
 const IMG_MAX_DIM = 1000;                     // 单边最大 1000px
 const IMG_MAX_AREA = 1000 * 1000;             // 像素面积最大 1,000,000
 const ANIM_END_BYTES = new Uint8Array([0xA5, 0x5A, 0x00]);
+const BOOT_STYLE_FALLBACK = [
+  { id: 0, name: '经典霓虹' },
+  { id: 1, name: '极简脉冲' },
+  { id: 2, name: '终端启动' },
+  { id: 3, name: '像素方块' }
+];
 const ANIM_PRESET_FALLBACK = [
   { id: 0, name: '代码雨 01' },
   { id: 1, name: 'C++ 编译 02' },
@@ -1135,9 +1170,9 @@ const gif = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.8.1';
+const TOOL_VERSION = '5.8.2';
 const UI_VERSIONS = [
-  { id: 'v5.8.1', label: 'v5.8.1 · 最新固件（倒计时分秒/4 动画/6 报警音 + 日历样式 + 移除顶栏图标）', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.8.2', label: 'v5.8.2 · 最新固件（异步天气/4 种开机动画样式/看门狗诊断 + WiFi 十六进制凭据 + USB 身份），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
   { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
@@ -1814,10 +1849,21 @@ function demoSeed() {
     enabled: true, configured: true, state: 'connected', ssid: 'MacroPad-Demo', pass: 'demo1234',
     ip: '192.168.1.23', rssi: -52, city: '北京', lat: '', lon: '', wx: true, wxInterval: 15,
     tz: 'CST-8', timeSynced: true, time: '2026-12-19 13:45:00', weather: true, source: 'wifi',
-    weatherAge: 45, err: '', led: true, bootAnim: true, connects: 1, failures: 0, disconnects: 0,
-    wxFetches: 1, wxFails: 0
+    weatherAge: 45, err: '', led: true, bootAnim: true, bootStyle: 0, bootStyleName: '经典霓虹',
+    connects: 1, failures: 0, disconnects: 0, wxFetches: 1, wxFails: 0
   };
   state.wifiFormDirty = false;
+  state.bootStyle = 0;
+  state.bootStyleName = '经典霓虹';
+  state.bootStyles = BOOT_STYLE_FALLBACK.slice();
+  state.device = {
+    serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
+    resetReason: 'poweron', bootCount: 3, crashStreak: 0, safeMode: false
+  };
+  state.resetReason = 'poweron';
+  state.bootCount = 3;
+  state.crashStreak = 0;
+  state.safeMode = false;
   demo.pc = { cpu: 23, mem: 54, gpu: 31, cpuTemp: 52, gpuTemp: 47, up: 820, down: 2400, clock: 3600 };
   demo.weather = {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
@@ -1835,15 +1881,21 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.8.1-demo', build: 'demo', protocol: 10,
+      version: '5.8.2-demo', build: 'demo', protocol: 11,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
+      serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
+      resetReason: 'poweron', bootCount: state.bootCount || 3, crashStreak: state.crashStreak || 0,
+      safeMode: !!state.safeMode, bootAnim: true, bootStyle: state.bootStyle | 0,
+      bootStyleName: state.bootStyleName || '经典霓虹',
       display: { driver: 'ST7735S', width: 160, height: 128, pages: 8 },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
              'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
              'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools',
-             'quick-settings', 'music-style', 'music-spectrum', 'perf-stats'],
+             'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
+             'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather'],
+      bootStyles: BOOT_STYLE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       games: [
         { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
         { id: 2, key: 'cs2', name: 'CS2' }
@@ -1862,12 +1914,16 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.8.1-demo',
+      version: '5.8.2-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
       pin9: demoModeKey() === 'gamepad' ? 0 : 1,
       lock: demo.lock,
+      resetReason: state.resetReason || 'poweron',
+      bootCount: state.bootCount || 3,
+      crashStreak: state.crashStreak || 0,
+      safeMode: !!state.safeMode,
       pressed: state.pressed.slice(),
       counts: state.counts.slice()
     };
@@ -1932,10 +1988,35 @@ async function demoCommand(cmd) {
       timeSynced: !!w.timeSynced, time: w.timeSynced ? (w.time || '') : '',
       weather: !!state.display.weather, source: (demo.weather || {}).source || '',
       weatherAge: state.display.weather ? (w.weatherAge || 45) : 0,
-      err: w.err || '', led: w.led !== false, bootAnim: w.bootAnim !== false,
+      err: w.err || '', led: w.led !== false, bootAnim: true,
+      bootStyle: state.bootStyle | 0, bootStyleName: state.bootStyleName || '经典霓虹',
       connects: w.connects || 0, failures: w.failures || 0, disconnects: w.disconnects || 0,
       wxFetches: w.wxFetches || 0, wxFails: w.wxFails || 0
     };
+  }
+  if (cmd === 'BOOT?') {
+    return {
+      style: state.bootStyle | 0,
+      styleName: state.bootStyleName || '经典霓虹',
+      alwaysOn: true,
+      styles: BOOT_STYLE_FALLBACK.map(x => ({ id: x.id, name: x.name }))
+    };
+  }
+  if (cmd.startsWith('BOOT ')) {
+    const k = kvParse(cmd.slice(5));
+    let n = state.bootStyle | 0;
+    if (k.style === undefined) throw new Error('missing style');
+    const sv = String(k.style).trim().toLowerCase();
+    if (sv === 'next') n = (n + 1) % BOOT_STYLE_FALLBACK.length;
+    else if (sv === 'prev') n = (n + BOOT_STYLE_FALLBACK.length - 1) % BOOT_STYLE_FALLBACK.length;
+    else {
+      n = Number(sv);
+      if (!Number.isInteger(n) || n < 0 || n >= BOOT_STYLE_FALLBACK.length) throw new Error('bad style');
+    }
+    state.bootStyle = n;
+    state.bootStyleName = (BOOT_STYLE_FALLBACK[n] || BOOT_STYLE_FALLBACK[0]).name;
+    if (state.wifi) { state.wifi.bootStyle = n; state.wifi.bootStyleName = state.bootStyleName; }
+    return 'OK';
   }
   if (cmd === 'WIFI scan') {
     return {
@@ -1990,19 +2071,31 @@ async function demoCommand(cmd) {
     if (k.on !== undefined || k.enabled !== undefined || k.wifi !== undefined) {
       w.enabled = on(k.on !== undefined ? k.on : (k.enabled !== undefined ? k.enabled : k.wifi));
     }
+    const dh = (val, maxBytes, label) => {
+      val = String(val == null ? '' : val);
+      if (!/^(?:[0-9a-fA-F]{2})*$/.test(val)) throw new Error('bad ' + label + '_hex');
+      const bytes = [];
+      for (let i = 0; i < val.length; i += 2) bytes.push(parseInt(val.slice(i, i + 2), 16));
+      if (bytes.length > maxBytes) throw new Error(label + ' too long');
+      if (bytes.includes(0)) throw new Error('bad ' + label + '_hex');
+      return new TextDecoder().decode(new Uint8Array(bytes));
+    };
     if (k.ssid !== undefined) {
       if (byteLen(k.ssid) > 32) throw new Error('ssid too long');
       w.ssid = k.ssid;
     }
+    if (k.ssid_hex !== undefined) w.ssid = dh(k.ssid_hex, 32, 'ssid');
     if (k.pass !== undefined || k.password !== undefined) {
       const p = k.pass !== undefined ? k.pass : k.password;
       if (byteLen(p) > 64) throw new Error('pass too long');
       w.pass = p;
     }
+    if (k.pass_hex !== undefined) w.pass = dh(k.pass_hex, 64, 'pass');
     if (k.city !== undefined) {
       if (byteLen(k.city) > 32) throw new Error('city too long');
       w.city = k.city;
     }
+    if (k.city_hex !== undefined) w.city = dh(k.city_hex, 32, 'city');
     for (const key of ['lat', 'lon']) {
       if (k[key] === undefined) continue;
       const val = k[key];
@@ -2025,6 +2118,11 @@ async function demoCommand(cmd) {
     if (k.tz !== undefined) {
       if (!k.tz.length || byteLen(k.tz) > 40) throw new Error('bad tz');
       w.tz = k.tz;
+    }
+    if (k.tz_hex !== undefined) {
+      const tzv = dh(k.tz_hex, 40, 'tz');
+      if (!tzv.length) throw new Error('bad tz_hex');
+      w.tz = tzv;
     }
     if (k.refresh !== undefined) on(k.refresh);
     w.configured = w.ssid.length > 0;
@@ -2340,8 +2438,9 @@ async function demoConnect() {
   state.caps = ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
                 'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
-                'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats'];
-  state.version = '5.8.1-demo';
+                'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
+                'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather'];
+  state.version = '5.8.2-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3377,6 +3476,57 @@ async function stopGifStream(silent) {
 
 // ===================== v5.0.0 WiFi / 在线数据（设备端连接 + Open-Meteo + NTP） =====================
 const WIFI_STATE_LABEL = { off: '已关闭', noconfig: '未配置', connecting: '连接中…', connected: '已连接', failed: '连接失败' };
+const RESET_REASON_LABEL = {
+  poweron: '上电启动', sw: '软件重启', ext: '外部复位', panic: '崩溃 (panic)',
+  int_wdt: '中断看门狗', task_wdt: '任务看门狗', wdt: '看门狗', brownout: '电压过低',
+  deepsleep: '深度睡眠唤醒', sdio: 'SDIO', unknown: '未知'
+};
+
+function renderBootStyle() {
+  const row = $('bootStyleRow');
+  const sel = $('bootStyleSel');
+  const st = $('bootStyleStatus');
+  if (!row || !sel) return;
+  const connected = !!serial.port || demo.active;
+  const supported = !connected || state.caps.length === 0 || state.caps.includes('boot-styles');
+  row.hidden = !supported;
+  const list = (state.bootStyles && state.bootStyles.length) ? state.bootStyles : BOOT_STYLE_FALLBACK;
+  const want = list.map(x => String(x.id)).join(',');
+  const have = Array.from(sel.options).map(o => o.value).join(',');
+  if (have !== want) {
+    sel.innerHTML = '';
+    list.forEach(x => {
+      const o = document.createElement('option');
+      o.value = String(x.id);
+      o.textContent = x.id + ' · ' + x.name;
+      sel.appendChild(o);
+    });
+  }
+  const cur = state.bootStyle | 0;
+  sel.value = String(cur);
+  if (st) {
+    if (!supported) st.textContent = '当前固件不支持切换开机动画样式（需要 v5.8.2 及以上固件）。';
+    else if (!connected) st.textContent = '连接设备后读取当前开机动画样式。v5.8.2 起开机动画固定播放，可选 4 种风格。';
+    else st.textContent = '当前开机动画样式：' + cur + ' · ' + (state.bootStyleName || (list[cur] && list[cur].name) || '经典霓虹') +
+      '（固定播放，不可关闭；下次启动生效；屏上系统菜单「开机动画」或 BOOT 命令也可切换）';
+  }
+}
+
+async function applyBootStyle() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('boot-styles')) {
+    toast('当前固件不支持切换开机动画样式（需要 v5.8.2 及以上固件）', true);
+    return;
+  }
+  const style = Number($('bootStyleSel').value) || 0;
+  if (await runCmd('BOOT style=' + style, '开机动画样式已保存，下次启动生效')) {
+    state.bootStyle = style;
+    const list = (state.bootStyles && state.bootStyles.length) ? state.bootStyles : BOOT_STYLE_FALLBACK;
+    state.bootStyleName = (list.find(x => Number(x.id) === style) || BOOT_STYLE_FALLBACK[style] || BOOT_STYLE_FALLBACK[0]).name;
+    if (state.wifi) { state.wifi.bootStyle = style; state.wifi.bootStyleName = state.bootStyleName; }
+    renderBootStyle();
+  }
+}
 
 function renderWifi() {
   const card = $('wifiCard');
@@ -3424,7 +3574,8 @@ function renderWifi() {
       parts.push('天气：尚未获取');
     }
     parts.push('NTP 校时：' + (w.timeSynced ? ('已同步 ' + (w.time || '')) : '尚未同步') + ' · TZ ' + (w.tz || 'CST-8'));
-    parts.push('系统：LED 指示灯 ' + (w.led === false ? '关' : '开') + ' · 开机动画 ' + (w.bootAnim === false ? '关' : '开'));
+    parts.push('系统：LED 指示灯 ' + (w.led === false ? '关' : '开') + ' · 开机动画 ' +
+      (w.bootStyle != null ? ('样式 ' + (w.bootStyle | 0) + ' ' + (w.bootStyleName || '') + '（固定播放）') : '固定播放'));
     if (w.err) parts.push('最近错误：' + w.err + '（约 30 秒后自动重试）');
     parts.push('连接 ' + (w.connects || 0) + ' 次 / 失败 ' + (w.failures || 0) + ' 次 / 断线 ' +
       (w.disconnects || 0) + ' 次 · 天气获取 ' + (w.wxFetches || 0) + ' 次（失败 ' + (w.wxFails || 0) + ' 次）');
@@ -3458,20 +3609,38 @@ async function refreshWifi() {
         weatherAge: Number(r.weatherAge) || 0,
         err: r.err || '',
         led: r.led !== false,
-        bootAnim: r.bootAnim !== false,
+        bootAnim: true,
+        bootStyle: r.bootStyle !== undefined ? (Number(r.bootStyle) || 0) : (state.bootStyle | 0),
+        bootStyleName: r.bootStyleName || state.bootStyleName || '经典霓虹',
         connects: Number(r.connects) || 0,
         failures: Number(r.failures) || 0,
         disconnects: Number(r.disconnects) || 0,
         wxFetches: Number(r.wxFetches) || 0,
         wxFails: Number(r.wxFails) || 0
       });
+      if (r.bootStyle !== undefined) {
+        state.bootStyle = Number(r.bootStyle) || 0;
+        state.bootStyleName = r.bootStyleName || state.bootStyleName || '经典霓虹';
+      }
     }
     renderWifi();
+    renderBootStyle();
   } catch (e) { /* 静默：不打断当前页 */ }
 }
 
 function hasWifiControlChars(s) {
+  return /[\0\r\n]/.test(s);
+}
+
+function hasWifiLegacyDelimiters(s) {
   return /[;\r\n]/.test(s);
+}
+
+function asciiToHex(s) {
+  const bytes = new TextEncoder().encode(String(s == null ? '' : s));
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+  return out;
 }
 
 async function applyWifi() {
@@ -3492,10 +3661,15 @@ async function applyWifi() {
   const enabled = $('wifiEnabled').checked;
   const wx = $('wifiWxEnabled').checked;
 
-  // 校验：字段不得包含 ';' 或换行，否则会破坏 WIFI 键值对协议
+  // 校验：NUL / 换行会破坏串口文本行或 NVS 字符串；旧固件不支持十六进制字段时还不能包含 ';'
+  const useHex = state.caps.includes('wifi-hex');
   for (const [label, val] of [['WiFi 名称', ssid], ['WiFi 密码', pass], ['城市', city], ['时区', tz]]) {
     if (hasWifiControlChars(val)) {
-      toast(label + '不能包含分号（;）或换行符', true);
+      toast(label + '不能包含空字符或换行符', true);
+      return;
+    }
+    if (!useHex && hasWifiLegacyDelimiters(val)) {
+      toast(label + '不能包含分号（;）或换行符（当前旧固件不支持十六进制字段）', true);
       return;
     }
   }
@@ -3548,15 +3722,27 @@ async function applyWifi() {
     sendPass = true;
   }
 
-  let cmd = 'WIFI on=' + (enabled ? 1 : 0) +
-    ';ssid=' + ssid +
-    ';city=' + city +
-    ';lat=' + latRaw +
-    ';lon=' + lonRaw +
-    ';wx=' + (wx ? 1 : 0) +
-    ';wxinterval=' + interval +
-    ';tz=' + tz;
-  if (sendPass) cmd += ';pass=' + pass;
+  // v5.8.2：优先使用十六进制字段，SSID / 密码 / 城市 / 时区中的 ; = 空格等字符不会被键值协议或 trim 破坏
+  let cmd = 'WIFI on=' + (enabled ? 1 : 0);
+  if (useHex) {
+    cmd += ';ssid_hex=' + asciiToHex(ssid) +
+      ';city_hex=' + asciiToHex(city) +
+      ';lat=' + latRaw +
+      ';lon=' + lonRaw +
+      ';wx=' + (wx ? 1 : 0) +
+      ';wxinterval=' + interval +
+      ';tz_hex=' + asciiToHex(tz);
+    if (sendPass) cmd += ';pass_hex=' + asciiToHex(pass);
+  } else {
+    cmd += ';ssid=' + ssid +
+      ';city=' + city +
+      ';lat=' + latRaw +
+      ';lon=' + lonRaw +
+      ';wx=' + (wx ? 1 : 0) +
+      ';wxinterval=' + interval +
+      ';tz=' + tz;
+    if (sendPass) cmd += ';pass=' + pass;
+  }
 
   try {
     await send(cmd);
@@ -3656,6 +3842,15 @@ function renderStatus(st) {
   $('stHeap').textContent = Math.round((st.heap || 0) / 1024) + ' KB';
   $('stMinHeap').textContent = Math.round((st.minHeap || 0) / 1024) + ' KB';
   $('stChanges').textContent = st.modeChanges || 0;
+  const rr = st.resetReason || state.resetReason || '';
+  if (rr) state.resetReason = rr;
+  if (st.bootCount !== undefined) state.bootCount = Number(st.bootCount) || 0;
+  if (st.crashStreak !== undefined) state.crashStreak = Number(st.crashStreak) || 0;
+  if (st.safeMode !== undefined) state.safeMode = !!st.safeMode;
+  if ($('stReset')) $('stReset').textContent = rr ? (RESET_REASON_LABEL[rr] || rr) : '--';
+  if ($('stBoots')) $('stBoots').textContent = st.bootCount !== undefined ? String(st.bootCount) : '--';
+  if ($('stCrash')) $('stCrash').textContent = st.crashStreak !== undefined ? String(st.crashStreak) : '--';
+  if ($('stSafeMode')) $('stSafeMode').textContent = st.safeMode !== undefined ? (st.safeMode ? '是（WiFi 已跳过）' : '否') : '--';
   if (Array.isArray(st.pressed)) {
     state.pressed = st.pressed;
     const names = st.pressed.map((v, i) => v ? 'K' + (i + 1) : null).filter(Boolean);
@@ -3682,6 +3877,7 @@ function renderAll() {
   renderDisplay();
   renderGifCard();
   renderWifi();
+  renderBootStyle();
   renderLayout();
 }
 
@@ -3771,6 +3967,30 @@ async function refreshAll() {
     state.caps = Array.isArray(info.caps) ? info.caps : [];
     state.animPresets = Array.isArray(info.animPresets) ? info.animPresets : [];
     state.games = Array.isArray(info.games) ? info.games : [];
+    state.device = {
+      serial: info.serial || '',
+      manufacturer: info.manufacturer || '',
+      product: info.product || '',
+      resetReason: info.resetReason || '',
+      bootCount: Number(info.bootCount) || 0,
+      crashStreak: Number(info.crashStreak) || 0,
+      safeMode: !!info.safeMode
+    };
+    if (info.resetReason) state.resetReason = info.resetReason;
+    if (info.bootCount !== undefined) state.bootCount = Number(info.bootCount) || 0;
+    if (info.crashStreak !== undefined) state.crashStreak = Number(info.crashStreak) || 0;
+    if (info.safeMode !== undefined) state.safeMode = !!info.safeMode;
+    if (Array.isArray(info.bootStyles) && info.bootStyles.length) state.bootStyles = info.bootStyles;
+    if (info.bootStyle !== undefined) {
+      state.bootStyle = Number(info.bootStyle) || 0;
+      state.bootStyleName = info.bootStyleName || (BOOT_STYLE_FALLBACK[state.bootStyle] || BOOT_STYLE_FALLBACK[0]).name;
+    }
+    if ($('stUsb')) {
+      $('stUsb').textContent = state.device.serial
+        ? ('USB 身份：' + (state.device.manufacturer || '--') + ' / ' + (state.device.product || '--') + ' · 序列号 ' + state.device.serial)
+        : 'USB 身份：--';
+    }
+    renderBootStyle();
     $('fwVersion').textContent = demo.active
       ? ' · 演示模式（不连接设备）'
       : (state.version ? (' · 固件 v' + state.version) : '');
@@ -4686,6 +4906,7 @@ function init() {
     if (state.caps.includes('display')) toast('已刷新屏幕状态');
   };
   $('btnApplyDisplay').onclick = applyDisplay;
+  if ($('btnApplyBootStyle')) $('btnApplyBootStyle').onclick = applyBootStyle;
   // v5.2/v5.3 动态屏保页：内置动画切换 + 本地 GIF / 图片推流
   $('gifFile').onchange = onGifFileChange;
   $('btnGifStart').onclick = startGifStream;

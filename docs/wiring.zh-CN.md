@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.8.1"`，`FW_PROTOCOL 10`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；长按编码器进入当前模式的快捷设置，动态屏保页长按选择动画，时钟工具界面单击暂停 / 长按退回表盘）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.8.2"`，`FW_PROTOCOL 11`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断、USB 产品名 / 序列号；长按编码器进入当前模式的快捷设置，动态屏保页长按选择动画，时钟工具界面单击暂停 / 长按退回表盘）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -9,12 +9,12 @@
 > - 两个 LED 是 **高电平点亮**，必须串限流电阻。
 > - 蜂鸣器接 **无源蜂鸣器**，由 `tone()` 驱动。
 > - v4.0.0 / v5.x 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
->   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128，6 页中文界面（v5.1：设备状态 / 电脑状态 / 天气 / 动画 / 网络信息 / 仅手柄模式的游戏模式）。
+>   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128，8 页中文界面（设备状态 / 电脑状态 / 天气 / 动态屏保 / 网络信息 / 仅手柄模式的游戏模式 / 音乐中心 / 时钟中心，v5.4.0 起）。
 > - v5.0.0+ 的 **WiFi 使用 ESP32-S3 模组内置天线（2.4GHz）**，**不需要额外接线，也不占用任何 GPIO**；不配置 WiFi 也能离线使用
 >   （v5.1.0 的 DiRT Rally 2.0 游戏仪表用 UDP 20778；v5.3.0 的欧卡2 / CS2 遥测用 UDP 20779，均由同一 WiFi 接收，不需要额外接线）。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
 >   N16R8 / N8R8 等 8MB Octal PSRAM 模组也**不要使用 GPIO33–GPIO37**（被 Octal PSRAM 占用，v4 / v5 的 TFT 引脚已避开）。
-> - v5.3.0 固件约 1.39MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）。
+> - v5.8.2 固件约 1.48MB，Arduino IDE 必须把 **`Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（见 8.2）；也可直接用网页烧录工具把 Release 的 `-merged.bin` 写到 `0x0`。
 
 ---
 
@@ -222,8 +222,9 @@ GPIO21 ── 1kΩ ── B  (NPN)
 ## 8. ST7735S 1.8 寸 TFT 屏幕（v4.0.0+ / v5.1.0）
 
 v4.0.0 起支持一块 **1.8 寸 ST7735S SPI TFT 模块（128×160，8 脚）**，固件以横屏 **160×128** 显示。
-v5.0.0 升级为 **5 页中文界面** + 编码器系统菜单 + 约 5 秒开机动画；v5.1.0 使用同一接线与初始化，新增编码器双击切页与
-**第 6 页「游戏模式」**（仅手柄模式：等待游戏启动动画 / DiRT Rally 2.0 仪表），共 **6 页**。
+v5.0.0 升级为 **5 页中文界面** + 编码器系统菜单 + 开机动画；v5.1.0 使用同一接线与初始化，新增编码器双击切页与
+**第 6 页「游戏模式」**（仅手柄模式：等待游戏启动动画 / DiRT Rally 2.0 仪表）；v5.4.0 起共 **8 页**（新增第 7 页音乐中心、第 8 页时钟中心）；
+v5.8.2 开机动画固定播放（4 种可选风格，经典霓虹默认约 5 秒）。
 屏幕是可选的：不接屏幕时固件仍可作为宏键盘 / 手柄正常使用，`DISP?` 会返回 `present:false`。
 v5 的 WiFi 使用模组内置天线，与 TFT 无关，不需要任何额外接线。
 
@@ -266,8 +267,8 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
   离屏画布（160×128 RGB565，约 40KB）优先分配到 PSRAM；无 PSRAM 模组保持 `Disabled` 也能运行（回退内部 RAM，或直接绘制到屏幕）。
   选错常见表现为反复重启、白屏或黑屏。
 - **分区选项（v5.0.0+ 必需）**：Arduino IDE 选择 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 FQBN `PartitionScheme=huge_app`）。
-  v5.2.0 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP 与 UDP 游戏遥测代码，编译结果约 **1,378,427 字节**，占 3MB（3,145,728 字节）应用分区的 **43%**，
-  全局变量 92,796 字节（28%）；默认 1.25MB 分区上限只有 1,310,720 字节，会溢出（约 105%）并报 `Sketch too big`。v4 固件约 502KB，也兼容该分区。
+  v5.8.2 固件含 LovyanGFX、中文字库、WiFi / HTTP / NTP、后台天气任务与 UDP 游戏遥测代码，编译结果 **1,482,271 字节**，占 3MB（3,145,728 字节）应用分区的 **47%**，
+  全局变量 **95,660 字节**（29%）；默认 1.25MB 分区上限只有 1,310,720 字节，会溢出并报 `Sketch too big`。v4 固件约 502KB，也兼容该分区。
 - **TFT SPI 写时钟（v5.2.0）**：固件默认 40MHz（`TFT_SPI_WRITE_HZ` 宏，原 27000000），让 160×128 全屏推送从约 12ms 降到约 8ms；若杜邦线较长出现花屏 / 颜色错乱，把该宏改回 `27000000` 重新编译即可。
 - 完整命令行编译参数：
   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
@@ -378,8 +379,8 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
    `DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；再次确认 `VCC` 没有接到 5V。
 8. 用万用表检查 **3V3 与 GND 之间没有短路**，并检查 TFT 的 `VCC`/`GND` 没有接反。
 9. 插 USB，确认电脑识别到 HID 键盘/手柄和 `COMx`。
-10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `INFO?` 应看到 `"version":"5.3.0"`、`"protocol":6`、`"wifi":true`、`"pages":6`、`caps` 含 `game-mode` / `enc-dblclick` / `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`；发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 6。
-11. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应；若接了 TFT，确认中文启动画面、约 5 秒开机动画（LED + 蜂鸣器 + 进度条）与各页面正常显示，
+10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `INFO?` 应看到 `"version":"5.8.2"`、`"protocol":11`、`"wifi":true`、`"pages":8`、`"product":"ESP32-S3 MacroPad"`、`"resetReason":...`、`caps` 含 `game-mode` / `enc-dblclick` / `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather` 等；发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 8。
+11. 逐个按 K1–K10，在配置工具里看按键计数/状态是否对应；若接了 TFT，确认开机动画（默认经典霓虹约 5 秒，LED + 蜂鸣器 + 进度条；`BOOT style=1/2/3` 可切其他风格）与各页面正常显示，
     编码器双击能切到下一页并上报 `DISP:PAGE=n`，长按 ≥0.65 秒能打开系统菜单（旋转选择 / 短按确认 / 长按返回）。
     把模式开关拨到手柄档位，屏幕应自动显示「游戏模式」（等待动画；收到 UDP 20778 / 20779 遥测后切为仪表盘）；页内双击编码器应依次切换 DiRT / 欧卡2 / CS2，长按应回到最近普通页。
 12. （可选）在配置工具“设备 / 备份”页“WiFi 与在线数据”卡片填写 WiFi 与城市并点“保存并应用 WiFi”，发 `WIFI?` 确认 `state` 变为 `connected`；
@@ -419,7 +420,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 长线、多设备共地时，确保所有 GND 可靠连接。
 - 如果使用带 PSRAM 的模组，确认 Arduino IDE 里 `PSRAM` 选项与实际板子一致：
   v4 / v5 的离屏画布优先使用 PSRAM，N16R8 / N8R8 请选 `OPI PSRAM`（`PSRAM=opi`）。
-- v5.0.0+ 还必须把 Arduino IDE 的 `Partition Scheme` 选为 **`Huge APP (3MB No OTA/1MB SPIFFS)`**（`PartitionScheme=huge_app`），否则固件约 1.38MB 超出默认 1.25MB 应用分区上限，编译报 `Sketch too big`。
+- v5.0.0+ 还必须把 Arduino IDE 的 `Partition Scheme` 选为 **`Huge APP (3MB No OTA/1MB SPIFFS)`**（`PartitionScheme=huge_app`），否则固件约 1.48MB 超出默认 1.25MB 应用分区上限，编译报 `Sketch too big`。
 - v5.x 的 WiFi 只用芯片内置 2.4GHz 射频与模组自带天线，不需要外接天线，也不占用 GPIO；离路由器太远 / 金属遮挡会表现为信号弱或连接失败。
   游戏模式（UDP 20778）要求电脑与设备在同一局域网且路由器未开启客户端隔离（AP Isolation）。
 
@@ -443,7 +444,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 插 USB 电脑不识别 | 充电线、USB 口选错、GPIO19/20 被占用 | 换数据线，插原生 USB 口，检查 19/20 |
 | 能打字但没有 COM 口 | Arduino USB Mode 选错 | 见 `usage.zh-CN.md` 第 3.1 节 |
 | 编译报 `LovyanGFX.hpp: No such file or directory` | 没装 LovyanGFX 库 | 库管理器安装 **LovyanGFX by lovyan03**（v1.2.28 验证） |
-| 编译报 `Sketch too big` / 固件占约 105% | 分区选成了默认 1.25MB（v5.1 固件约 1.38MB） | `Partition Scheme` 改为 `Huge APP (3MB No OTA/1MB SPIFFS)`（`PartitionScheme=huge_app`）后重新编译 |
+| 编译报 `Sketch too big` / 固件超出默认分区 | 分区选成了默认 1.25MB（v5.8.2 固件约 1.48MB） | `Partition Scheme` 改为 `Huge APP (3MB No OTA/1MB SPIFFS)`（`PartitionScheme=huge_app`）后重新编译 |
 | 屏幕完全不亮 / 白屏 | `VCC`/`GND` 接错或接了 5V、SPI 线接错、`BLK` 悬空 | 确认 3.3V 供电、GND 共地、SCL=39 / SDA=40 / CS=41 / DC=42 / RES=47 / BLK=1，`DISP?` 看 `present` |
 | 屏幕亮但一直重启 / 花屏 | `PSRAM` 选项与模组不符（N16R8 / N8R8 必须 `OPI PSRAM`）、杜邦线过长 | 改 `PSRAM = OPI PSRAM`，缩短排线；检查是否误用了 GPIO33–37 |
 | 画面上下颠倒或竖屏 | `TFT_ROTATION` 不匹配 | 改 `TFT_ROTATION`（默认 `1`，颠倒试 `3`）后重新编译 |
@@ -455,7 +456,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 电脑状态 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 5.5）；想与配置工具共存用 `--yield-port` |
 | 屏幕不显示 WiFi / 天气 / 时间，NET 页提示未配置 | 未在配置工具填写 WiFi，或连接失败 | 在“WiFi 与在线数据”卡片填写 SSID / 密码并点“保存并应用 WiFi”；发 `WIFI?` 看 `state` / `err`（详见 `usage.zh-CN.md` 5.2） |
 | WiFi 一直“连接失败” | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 仅支持 2.4GHz；重新扫描并核对密码；看 `WIFI?` 的 `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
-| 在线天气不刷新 / AQI 显示 `--` | WiFi 未连接、在线天气开关关闭、正在推 GIF，或空气质量接口失败 | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；失败 30 秒后自动重试；推流期间暂停刷新；空气质量失败只影响 AQI / PM2.5 |
+| 在线天气不刷新 / AQI 显示 `--` | WiFi 未连接、在线天气开关关闭、正在推 GIF，或空气质量接口失败 | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；失败 30 秒后自动重试；v5.8.2 在后台任务获取（`WIFI?` 的 `wxFetching` 可看进行中），推流 / 手柄游戏页期间暂停发起新刷新；空气质量失败只影响 AQI / PM2.5 |
 | 时间显示 `--` / 时间不对 | NTP 未同步，或 `tz` 不是合法 POSIX 规则 | 连上 WiFi 后等几秒；`WIFI?` 看 `timeSynced`；`tz` 用 `CST-8` 这类 POSIX 写法（不是 `UTC+8`） |
 | 从键盘映射拨到手柄档位不切换（屏幕 / LED 仍键盘映射） | 模式开关公共端 / GPIO9 接线不通，GPIO9 未拉低；或旧固件偶发误判 | 发 `STATUS?` 看 `pin8`/`pin9`（v5.2.0+）：手柄档应为 `pin8=1,pin9=0`；若 `pin9` 恒为 `1` 请检查开关公共端 GND、GPIO9 导线 / 焊点 / 开关触点；v5.2.0 已把模式采样改为 3 次多数表决 |
 | 看不到“游戏模式”页 | 当前不是手柄（GAMEPAD）模式 | 把模式开关拨到手柄档位（GPIO9 接 GND）；进入手柄模式自动显示游戏页，其他模式下列表 / 双击 / `DISP` 都会跳过并拒绝 |
@@ -474,7 +475,9 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 编码器：`encoderISR()` / `processEncoderRotation()`；
   中间按键：`scanEncoderSwitch()`（常态双击判定 / 单击挂起，菜单内调用 `menuShortPress()`）、`processEncoderSwitchPending()`（双击窗口结束后执行单击动作）、
   `processEncoderSwitchLong()`（长按打开菜单 / 菜单返回，阈值 `ENC_SW_LONG_PRESS_MS = 650`；双击窗口 `ENC_SW_DOUBLE_CLICK_MS = 320`）。
-- 蜂鸣器：`beepKey()`，频率 `2200Hz`，时长 `28ms`；开机动画旋律在 `bootAnimation()` 内。
+- 蜂鸣器：`beepKey()`，频率 `2200Hz`，时长 `28ms`；开机动画旋律在 `bootAnimation()` 内（`bootLedPattern()` 统一 LED 节奏，`bootDrawStyle()` 按 `bootStyle` 分派 4 种画面）。
+- 开机动画（v5.8.2）：`bootAnimation()` 固定播放，`bootStyle` 0–3 对应 `bootDrawFrame()`（经典霓虹）/ `bootDrawMinimal()` / `bootDrawTerminal()` / `bootDrawPixel()`，时长 5000 / 3200 / 3600 / 3200ms，蜂鸣器音符 18 / 5 / 7 / 8 个；已移除 `bootAnimEnabled` 与“跳过开机动画”。
+- 后台天气与看门狗（v5.8.2）：`weatherTaskMain()`（core 0 独立任务，`wxMutex` / `wxReqSnapshot` / `wxResult` 与配置代次 `wxConfigGeneration`）、`wxDecodeResult()`；`watchdogInit()` / `watchdogFeed()`（15 秒任务看门狗）；`resetDiagInit()` / `resetDiagBootSettled()`（`bootCount` / `crashStreak` / `safeMode`）；`initUsbIdentity()` 设置 USB 厂商名 / 产品名 / 序列号 `MP-xxxxxxxxxxxx`。
 - TFT 驱动：`MacroPadDisplay` 类（LovyanGFX `Panel_ST7735S` + `Bus_SPI` + `Light_PWM`）；
   初始化与设置：`displayInit()` / `displayLoadSettings()` / `displaySaveSettings()` / `displayApplyBrightness()`；
   页面管理与切页：`pageAllowedForCurrentMode()` / `nextAllowedPage()` / `displaySetPage()` / `cycleDisplayPage()`；
@@ -484,7 +487,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
   中文绘制与截断：`cnFont()`（`lgfx::fonts::efontCN_12`）/ `fitUtf8()`。
 - 系统菜单：`menuOpen()` / `menuRotate()` / `menuShortPress()` / `menuLongPress()` / `menuActivate()` / `drawMenuScreen()`
   （UI 状态 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_EDIT / UI_CONFIRM`；页面选择子页面 `drawMenuPageSelect()` 只列出当前模式可用页）。
-- 开机动画：`bootAnimation()`（`BOOT_ANIM_TOTAL_MS = 5000`，LED 节奏 + 18 音蜂鸣器旋律 + 中文进度条，受 `bootAnimEnabled` 控制）。
+- 开机动画风格：`bootAnimation()`（`BOOT_STYLE_COUNT = 4`，NVS `bootStyle`，菜单第 8 项 / `BOOT style=0..3|next|prev` 切换；固定播放，不可关闭）。
 - 游戏中心遥测：`gameTick()`（WiFi 已连接时监听 UDP `GAME_UDP_PORT = 20778` DiRT 原始包与 `PCGAME_UDP_PORT = 20779` pc-agent 的 ETS2/CS2 紧凑包 `PcGameEts2Packet` 48B / `PcGameCs2Packet` 36B）、
   `gameTelemetryFresh()` / `ets2TelemetryFresh()` / `cs2TelemetryFresh()` / `gameSelTelemetryFresh()`、`gameUdpStart()` / `gameUdpStop()`、`gameSelectSet()` / `gameCycleSel()` / `gameExitToNormalPage()`；
   数据刷新在 `loop()` 中 `wifiTick()` 之后、`weatherTick()` / `displayTick()` 之前。

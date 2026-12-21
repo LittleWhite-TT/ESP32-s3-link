@@ -1,7 +1,8 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.8.1）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.8.2）
 
-本目录是“增高架按键项目”的最新版本（**v5.8.1**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
-v5.8.1 是倒计时与时钟细节增强版：**倒计时 4 种动画**（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报）、**分:秒总时长**（00:01–180:00，双字段编辑）、**清空倒计时**；蜂鸣器滴答更清脆且最后 10 秒双连滴 / 最后 3 秒三连急滴，结束报警独立开关，可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键或编码器手动关闭、最长 60 秒；**日历农历信息 5 种样式**（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）；**移除空白顶栏（含圆形图标），所有页面内容上移并重新铺满屏幕**。
+本目录是“增高架按键项目”的最新版本（**v5.8.2**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.8.2 是产品化增强版：**天气 HTTP 请求移入独立 FreeRTOS 任务**（不再阻塞主循环 / 按键 / 动画）；**开机动画固定播放、4 种可切换风格**（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块，各自有画面、时长、LED 节奏与蜂鸣器旋律，菜单 / `BOOT` / 配置工具均可切换，不再提供关闭）；**任务看门狗（15 秒）+ 重启诊断**（重启原因 / 启动次数 / 连续异常次数，连续 3 次异常重启进入安全启动跳过 WiFi）；**`WIFI` 支持十六进制凭据字段**（`ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`，密码含分号 / 等号 / 首尾空格不再出错）；**USB 正式设备身份**（厂商 `LittleWhite-TT` / 产品 `ESP32-S3 MacroPad` / 唯一序列号 / 固件版本）；新增 **GitHub Actions 自动编译发布 `.bin` / `-merged.bin`** 与 **网页烧录工具 `pc-tool/flasher.html`**。
+v5.8.1 是倒计时与时钟细节增强版（历史）：**倒计时 4 种动画**（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报）、**分:秒总时长**（00:01–180:00，双字段编辑）、**清空倒计时**；蜂鸣器滴答更清脆且最后 10 秒双连滴 / 最后 3 秒三连急滴，结束报警独立开关，可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键或编码器手动关闭、最长 60 秒；**日历农历信息 5 种样式**（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）；**移除空白顶栏（含圆形图标），所有页面内容上移并重新铺满屏幕**。
 v5.8.0 是天气 / 音乐 / 时钟多套动态界面版（历史）：**天气中心 4 套 25fps 动态样式**（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波）；**音乐中心 6 种播放器样式**（新增频谱舞台 / 复古磁带 / 声波星球）；**时钟中心 7 种表盘**（新增翻页时钟 / 辉光管 / 世界时钟）；**页面标题（“音乐中心 7/8”“时钟中心”等）不再常驻顶栏**，只在切页时弹窗显示约 1.5 秒后消失；**三款游戏等待动画全部重做**（DiRT 起步灯架 / ETS2 城市路灯 / CS2 战术雷达）；新增 `WX style=0..3|next|prev` / `WX?` 与 NVS `wxStyle`，串口 protocol 10 保持不变。
 v5.7.0 是动态屏保与屏幕提示升级版（历史）：内置动画扩展到 **15 个**（5 种语言编译动画：C++ / JS / PHP / Java / Python，以及极光流带 / 星际穿梭 / 赛博隧道 / 霓虹立方 / 心跳脉冲 5 个新视觉动画，全部 30fps 实时计算重绘）；**模式名不再常驻设备概览页**，只在切换模式时以约 1.6 秒的弹窗短暂显示后自动消失；动画选择器支持分页；串口协议 protocol 10 保持不变（向后兼容）。
 v5.6.2 是 HID 释放加固修复版（历史版本，功能全部保留）：组合键 / 媒体键结束补发“全部松开”零报文，主循环每 400ms 再补发一次兜底（`hidIdleGuard()`），修复 USB 端点忙 / 主机未就绪时松开报文静默丢失导致 Ctrl / Alt / Shift / Win 卡住、桌面无法点击 / 快捷键失效的问题；`PERF?` 追加 `hidGuards`；`LOCK` 自动解锁仅在 ≥4s 的配置工具长连接断开时触发，`pc-agent --yield-port` 的短 DTR 脉冲不再误清锁定；串口协议 protocol 10（向后兼容）。
@@ -26,7 +27,10 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 > 在线配置工具：
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html>
 >
-> 在线工具只有一个链接；默认展示 **v5.8.1** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
+> 在线网页烧录工具（v5.8.2 新增，Chrome / Edge，Web Serial + esptool-js）：
+> <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>
+>
+> 在线工具只有一个链接；默认展示 **v5.8.2** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
 > `v4.0.0`（4.x，带屏幕、无 WiFi）、`v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面。
 
 ---
@@ -35,9 +39,11 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.8.1（USB HID + 可选设备端 WiFi 在线数据 / NTP + ST7735S 8 页中文霓虹卡片界面 + 天气 4 动态样式 + 音乐 6 样式 + 时钟 7 表盘 + 15 个内置动画 + 切页/模式弹窗 + 新游戏等待动画） |
-| `pc-tool/config-tool.html` | 电脑端配置界面（v5.8.1），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 8 页屏幕显示、15 个内置动画切换、本地图片/GIF 推流与文件限制（GIF ≤10 帧）、WiFi 配置卡片） |
-| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.8.1（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画，并后台桥接欧卡2（ETS2 共享内存）与 CS2（GSI HTTP）遥测到设备 UDP 20779、SMTC 音乐 / 歌词与 WASAPI 16 段音频频谱到 UDP 20780；支持 `--yield-port`、`--log-file`、`--no-game-bridge`、`--game-udp-ip`、`--cs2-gsi-port` |
+| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.8.2（USB HID + 可选设备端 WiFi 在线数据 / NTP（异步天气任务）+ ST7735S 8 页中文霓虹卡片界面 + 4 种开机动画风格 + 天气 4 动态样式 + 音乐 6 样式 + 时钟 7 表盘 + 15 个内置动画 + 切页/模式弹窗 + 新游戏等待动画 + 看门狗 / 重启诊断） |
+| `pc-tool/config-tool.html` | 电脑端配置界面（v5.8.2），用 Chrome/Edge 打开，通过 USB 串口读写设备（含 8 页屏幕显示、开机动画 4 风格切换、15 个内置动画切换、本地图片/GIF 推流与文件限制（GIF ≤10 帧）、WiFi 十六进制凭据配置卡片、设备重置诊断信息） |
+| `pc-tool/flasher.html` + `pc-tool/vendor/esptool-js.js` | **v5.8.2 新增**：网页烧录工具，用 Chrome / Edge 打开，从 GitHub 最新 Release 下载 `-merged.bin` 全量合并镜像（或选择本地文件），在浏览器内直接通过 Web Serial 从 `0x0` 烧录，无需安装 Arduino IDE 或 Python |
+| `pc-tool/pc-agent.py` | 电脑端伴侣 v5.8.2（Python 3），经 USB 串口向屏幕推送电脑状态 / 天气（含风速、AQI、PM2.5）/ GIF 动画，并后台桥接欧卡2（ETS2 共享内存）与 CS2（GSI HTTP）遥测到设备 UDP 20779、SMTC 音乐 / 歌词与 WASAPI 16 段音频频谱到 UDP 20780；支持 `--yield-port`、`--log-file`、`--no-game-bridge`、`--game-udp-ip`、`--cs2-gsi-port` |
+| `.github/workflows/build.yml` | **v5.8.2 新增**：push / PR 自动用 arduino-cli（`esp32:esp32@3.3.11` + `LovyanGFX@1.2.28`）编译固件并上传产物；推送 `v*` 标签时自动构建 `ESP32-S3-MacroPad-vX.Y.Z.bin`（应用）、`ESP32-S3-MacroPad-vX.Y.Z-merged.bin`（全量合并镜像，从 `0x0` 烧录）与 `SHA256SUMS.txt` 并创建 GitHub Release |
 | `pc-tool/install-autostart.ps1` | **v5.1.0 新增**：一键安装 / 卸载 `pc-agent.py` 开机自启（默认共享串口、隐藏窗口运行；`-Remove` 卸载） |
 | `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v4.0.0` 带屏幕离线版、`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
 | `docs/usage.zh-CN.md` | 本文件（烧录、连接、配置、屏幕 / 菜单 / WiFi / `pc-agent.py`、协议、排障） |
@@ -60,7 +66,28 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 - **在线天气 / NTP 时钟**：设备会自动连接已保存的 WiFi（需新环境存在该 2.4GHz WiFi）；若换网络，用配置工具或菜单重设 WiFi / 城市 / 时区即可。
 - **电脑侧扩展功能**：主机监控、PC 推送天气、音乐中心（SMTC / 歌词 / WASAPI 频谱）、游戏中心（ETS2 / CS2 / DiRT 遥测）、GIF 推流需要在新电脑安装 Python 并运行 `pc-agent.py`（可用 `pc-tool/install-autostart.ps1` 安装开机自启）；CS2 GSI 配置与 DiRT `hardware_settings_config.xml` 由 pc-agent 自动写入 / 核对，ETS2 需要游戏目录中已有遥测插件 DLL（`bin\win_x64\plugins\ets2-telemetry-server.dll`）。设备 IP 变化时 pc-agent 会通过串口自动同步。
 
-### v5.8.1 变更（当前版本 · 倒计时分秒 / 多动画 / 报警音 + 日历样式 + 移除顶栏图标）
+### v5.8.2 变更（当前版本 · 产品化增强）
+
+1. **天气请求移出主循环（异步天气任务）**：Open-Meteo 的地理编码 / 天气预报 HTTP 请求改在独立 FreeRTOS 任务 `weatherTaskMain` 中执行（core 0，9KB 栈），主循环只提交请求快照并取回结果，不再因联网 / DNS / TLS 卡住按键扫描、HID、动画与菜单。每次请求带 `wxConfigGeneration` 代次校验，城市 / 经纬度 / 间隔中途修改后旧结果自动丢弃；`WIFI?` 追加 `wxFetching`（`true` 表示正在后台获取）。`INFO?` caps 追加 `async-weather`。
+2. **开机动画固定播放 + 4 种可切换风格**（不再提供关闭，旧 `bootAnim` 键被忽略）：
+   - `0` **经典霓虹**（默认，5000ms）：原星点粒子 + 旋转霓虹环 + ESP32-S3 徽标 + 流光进度条 + 18 音旋律；
+   - `1` **极简脉冲**（3200ms）：深蓝底 + 呼吸光环 / 脉冲波 + 细进度线 + 5 音轻提示；
+   - `2` **终端启动**（3600ms）：绿色终端 / BIOS 启动日志逐行滚动 + 进度 + 7 音；
+   - `3` **像素方块**（3200ms）：像素字 `S3` + 跳动方块粒子 + 分段进度条 + 8 音。
+   - 4 种风格共用随进度变化的 LED 节奏（遵守 `ledOn`）；系统菜单第 8 项「开机动画」短按循环切换（toast 显示“开机动画: 经典 / 极简 / 终端 / 像素”）；串口新增 `BOOT style=0..3|next|prev` 与 `BOOT?`；NVS 新增 `bootStyle`（0–3，默认 0，旧 `bootAnim` 不再读写）。配置工具新增“开机动画风格”下拉框。`INFO?` / `WIFI?` 追加 `bootStyle` / `bootStyleName`（`bootAnim` 固定为 `true` 仅作兼容），`INFO?` 追加 `bootStyles[]`，caps 追加 `boot-styles`。
+3. **任务看门狗（15 秒）+ 重启诊断 + 安全模式**：
+   - `watchdogInit()` 在开机动画结束后启用 TWDT（`LOOP_WDT_TIMEOUT_MS = 15000`，超时触发 panic 重启），`loop()` 每轮 `watchdogFeed()` 喂狗；
+   - 启动时 `resetDiagInit()` 读取 `esp_reset_reason()` 记录最近一次重启原因（`poweron` / `ext` / `sw` / `panic` / `int_wdt` / `task_wdt` / `wdt` / `deepsleep` / `brownout` / `sdio` / `unknown`），累计启动次数 `bootCount`（NVS）与连续异常重启次数 `crashStreak`（NVS；`panic` / `int_wdt` / `task_wdt` / `wdt` / `brownout` 计为异常）；
+   - 连续 **3 次**异常重启（`CRASH_STREAK_SAFE_MODE = 3`）后，本次进入**安全启动**：完成开机动画后**跳过 WiFi 初始化**，保证 USB HID 按键可用；`WIFI?` 的 `state` 为 `off`、`STATUS?` / `INFO?` 的 `safeMode=true`；用户在菜单把「WiFi」切到开、或通过 `WIFI on=1` / `WIFI connect` / 修改凭据即可退出安全启动恢复联网；
+   - 任意一次启动后**稳定运行 60 秒**自动把 `crashStreak` 清零，不会长期累积；`INFO?` 追加 `resetReason` / `bootCount` / `crashStreak` / `safeMode` 与 `usb-identity`，`STATUS?` 追加 `resetReason` / `bootCount` / `crashStreak` / `safeMode`，caps 追加 `reset-diag`；配置工具“设备与诊断”区域显示这几项。
+4. **WiFi 凭据十六进制字段 `WIFI ssid_hex=...;pass_hex=...;city_hex=...;tz_hex=...`**：值为 UTF-8 字节的偶数长度十六进制字符串（不能含 NUL / CR / LF；上限 SSID 32 字节、密码 64 字节、城市 32 字节、时区 40 字节），解码后按原样保存，不再被 `;` 分隔符、`=` 或首尾去空白破坏（支持含分号 / 等号 / 首尾空格的密码与 SSID）；旧明文字段 `ssid` / `pass` / `city` / `tz` 继续兼容，但明文模式仍禁止分号并去首尾空白。配置工具在固件带 `wifi-hex` 能力位（或演示模式）时自动改用十六进制字段发送，旧固件自动回退明文。caps 追加 `wifi-hex`。
+5. **USB 设备身份**：TinyUSB 描述符写入厂商 `LittleWhite-TT`、产品名 `ESP32-S3 MacroPad`、基于芯片 MAC 的唯一序列号（如 `MP-XXXXXXXXXXXX`）与固件版本 `5.8.2`；`INFO?` 追加 `serial` / `manufacturer` / `product`，caps 追加 `usb-identity`。
+6. **GitHub Actions 自动编译发布 + 网页烧录器**：
+   - `.github/workflows/build.yml`：push / PR 自动用 arduino-cli（`esp32:esp32@3.3.11`、`LovyanGFX@1.2.28`）编译并核对可烧录产物；推送 `v*` 标签时用 esptool `merge_bin` 生成全量合并镜像，自动创建 GitHub Release 并上传 `ESP32-S3-MacroPad-v5.8.2.bin`（单独应用固件）、`ESP32-S3-MacroPad-v5.8.2-merged.bin`（含 bootloader + 分区表 + 应用，地址 `0x0`）与 `SHA256SUMS.txt`；
+   - `pc-tool/flasher.html`：基于 Web Serial + 本地打包的 `pc-tool/vendor/esptool-js.js`（esptool-js 0.5.6），自动读取最新 Release 的 `-merged.bin` 或选择本地 `.bin`，在 Chrome / Edge 内从 `0x0` 一键烧录，带进度条与日志，无需安装 Arduino IDE 或 Python。在线地址：`https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html`。
+7. **版本 / 协议**：固件 / 配置工具 / `pc-agent.py` 升为 **v5.8.2**（演示模式 `5.8.2-demo`，protocol 11）；`FW_PROTOCOL` 升为 **11**（新增 `BOOT?` / `BOOT`、`WIFI` 十六进制字段与 `INFO?` / `STATUS?` / `WIFI?` 新字段，向后兼容），`CONFIG_VERSION` 保持 5；新增 NVS `bootStyle` / `bootCount` / `crashStreak`，移除 `bootAnim`。编译体积：1,482,271 字节（47% Flash），全局变量 95,660 字节（29%）。
+
+### v5.8.1 变更（历史 · 倒计时分秒 / 多动画 / 报警音 + 日历样式 + 移除顶栏图标）
 
 1. **倒计时动画 4 种（`CLOCK cdstyle=0..3|next|prev`，NVS `cdStyle`，时钟快捷设置「倒计时动画」）**：
    - `0` 经典沙漏（进度圆环 + 漏斗沙粒 + 下落沙粒）；
@@ -433,9 +460,12 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 - [ ] `USB Mode = USB-OTG (TinyUSB)`
 - [ ] `USB CDC On Boot = Enabled`
 - [ ] `PSRAM = OPI PSRAM`（N16R8 / N8R8 等 8MB Octal PSRAM 模组；无 PSRAM 模组保持 `Disabled`）
-- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.0.0+ 必需；固件约 1.38MB，默认分区放不下）
+- [ ] `Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`（v5.0.0+ 必需；固件约 1.48MB，默认分区放不下）
 - [ ] 上传成功
-- [ ] 串口监视器发 `PING` 能返回 `PONG`（接了屏幕再发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 6；发 `INFO?` 看 `protocol:5`；发 `WIFI?` 看 WiFi 状态）
+- [ ] 串口监视器发 `PING` 能返回 `PONG`（接了屏幕再发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 8；发 `INFO?` 看 `protocol:11`、`version:"5.8.2"`；发 `WIFI?` 看 WiFi 状态与 `bootStyle`）
+
+> **更省事的方式（v5.8.2）**：在 GitHub Releases 直接下载 `ESP32-S3-MacroPad-v5.8.2-merged.bin`，用 [网页烧录工具](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html)（Chrome / Edge）从 `0x0` 一键烧录，不需要安装 Arduino IDE；
+> 也可以下载 `ESP32-S3-MacroPad-v5.8.2.bin` 用 esptool 在 `0x10000` 烧录应用（bootloader / 分区表沿用 Huge APP 布局）。
 
 ### 3.1 必选的板子设置
 
@@ -448,7 +478,7 @@ Arduino IDE → **Tools** 菜单：
 | **USB CDC On Boot** | **Enabled** | 让同一个 USB 口额外出现配置串口 |
 | Upload Speed | 921600（不稳定就改 115200） | 上传失败时优先降到 115200 |
 | Flash Size | 4MB（按板子实际容量） | 不要选超过实际 Flash 的容量 |
-| **Partition Scheme** | **Huge APP (3MB No OTA/1MB SPIFFS)** | **v5.0.0+ 必需**：固件约 1.38MB（含 LovyanGFX、`efontCN_12` 中文字库、WiFi / HTTP / NTP / UDP 游戏遥测），默认 1.25MB 应用分区会报 `Sketch too big`；v4 固件约 502KB 也兼容 |
+| **Partition Scheme** | **Huge APP (3MB No OTA/1MB SPIFFS)** | **v5.0.0+ 必需**：固件约 1.48MB（含 LovyanGFX、`efontCN_12` 中文字库、WiFi / HTTP / NTP / UDP 游戏遥测 / 异步天气任务），默认 1.25MB 应用分区会报 `Sketch too big`；v4 固件约 502KB 也兼容 |
 | **PSRAM** | **OPI PSRAM**（N16R8 / N8R8 等 8MB Octal PSRAM 模组）；无 PSRAM 模组保持 `Disabled` | v4 / v5 屏幕离屏画布约 40KB 优先放 PSRAM；选错可能反复重启或屏幕不亮 |
 
 > **关键：必须同时满足**
@@ -468,12 +498,14 @@ Arduino IDE → **Tools** 菜单：
 >   v5 的中文字库（`efontCN_12`，约 213KB Flash）也来自 LovyanGFX。
 > - N16R8 / N8R8 等 8MB Octal PSRAM 模组必须选 **`PSRAM = OPI PSRAM`**（命令行对应的 FQBN 选项是 `PSRAM=opi`）。
 > - **v5.0.0+ 必须把 `Partition Scheme` 设为 `Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 `PartitionScheme=huge_app`）：
->   v5.2.0 编译结果约 **1,378,427 字节（3MB 分区的 43%）** + 92,796 字节全局变量（28%）；
->   默认分区应用区上限只有 1,310,720 字节，会报 `Sketch too big`（约 105%）。
+>   v5.8.2 编译结果 **1,482,271 字节（47% Flash）**，全局变量 95,660 字节（29%）；
+>   默认分区应用区上限只有 1,310,720 字节，会报 `Sketch too big`（约 113%）。
 > - 命令行编译等价于：
 >   `arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app" ...`
 > - 不接屏幕、或模组没有 PSRAM 也能运行：离屏画布会回退内部 RAM，再不行就直接绘制到屏幕。
 > - WiFi 使用 ESP32-S3 模组内置天线（2.4GHz），不需要额外接线或外置天线引脚。
+> - **TinyUSB 选择器（v5.8.2）**：Arduino IDE 的 `Tools → USB Mode` 需选 `USB-OTG (TinyUSB)`（FQBN `USBMode=default`；若你的板子定义不同，确保最终为 TinyUSB 而非 `Hardware CDC and JTAG`）。
+>   `USB.productName()` / `USB.manufacturerName()` / `USB.serialNumber()` / `USB.firmwareVersion()` 只在 TinyUSB 模式下生效；在 `Hardware CDC and JTAG` 下 HID 仍可用，但设备身份由 ROM 固定，不会显示自定义名称和序列号。
 
 > **这些选项不会自动跟着固件走**：换电脑、重新选开发板、或打开另一个
 > Arduino 项目后，都要重新检查一遍 USB Mode、USB CDC On Boot、PSRAM 和 Partition Scheme。
@@ -656,15 +688,15 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 
 ---
 
-## 5. 屏幕显示、系统菜单、设备端 WiFi、游戏中心与电脑端 pc-agent.py（v5.3.0）
+## 5. 屏幕显示、系统菜单、设备端 WiFi、游戏中心与电脑端 pc-agent.py（v5.8.2）
 
-### 5.1 屏幕 6 个页面与中文界面
+### 5.1 屏幕 8 个页面与中文界面
 
 | 页 | 名称 | 显示内容 | 数据来源 |
 | --- | --- | --- | --- |
 | 0 | 设备概览（STATUS） | 锁定状态、运行时间、键帽实时高亮、编码器动作卡片、WiFi / 天气开关（模式名仅在切换时弹窗短暂显示） | 固件自身（离线即可用） |
 | 1 | 主机监控（PC） | CPU / 内存 / GPU 占用、CPU / GPU 温度、网络上下行、CPU 频率、数据年龄 | `pc-agent.py` 发送的 `PC ...` 命令 |
-| 2 | 天气信息（WEATHER） | **4 套动态样式**（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波，25fps 实时动画）；城市、温度、描述、湿度、风速、AQI / PM2.5、今日范围 | 设备端 WiFi 在线获取（Open-Meteo）或 `pc-agent.py` 的 `WEA ...`；长按天气页首项切换样式 |
+| 2 | 天气信息（WEATHER） | **4 套动态样式**（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波，25fps 实时动画）；城市、温度、描述、湿度、风速、AQI / PM2.5、今日范围 | 设备端 WiFi 在线获取（Open-Meteo，v5.8.2 起在独立异步任务中请求，不阻塞主循环）或 `pc-agent.py` 的 `WEA ...`；长按天气页首项切换样式 |
 | 3 | 动态屏保（ANIM） | **纯全屏展示，无标题、无页码**；15 个内置动画（代码雨 / C++ 编译 / 霓虹示波 / 黑洞视界 / 霓虹弹球 / 智能之眼 / JS 编译 / PHP 编译 / Java 编译 / Python 编译 / 极光流带 / 星际穿梭 / 赛博隧道 / 霓虹立方 / 心跳脉冲，30 fps 实时绘制）；收到自定义帧后全屏显示推送的 GIF / 静态图片 | 固件内置 / 配置工具“动态屏保”卡片或 `pc-agent.py --gif` 的 `ANIMSTREAM`；屏保页长按直接选动画 |
 | 4 | 网络信息（NET） | WiFi 状态 / SSID / IP / 信号强度与质量、NTP 本地时间、天气来源、AQI / PM2.5 | 固件自身（WiFi / NTP / 在线天气） |
 | 5 | 游戏中心（GAME） | **仅手柄（GAMEPAD）模式可用**：DiRT Rally 2.0 / 欧卡2（ETS2）/ CS2 三选一，双击切换游戏、长按退出回到最近普通页 | DiRT：UDP 20778；欧卡2 / CS2：`pc-agent.py` 桥接后发到 UDP 20779 |
@@ -678,14 +710,14 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 - **音乐中心长按** → 打开「音乐设置」：「播放器样式」短按循环 流光唱片 → 沉浸歌词 → 霓虹电台（写入 NVS `musicStyle`，立即重绘）；也可 `MUSIC style=0..5|next|prev`。
 - **设备概览 / 主机监控 / 天气信息 / 网络信息长按** → 进入对应页面设置（显示页面、自动轮播、亮度、天气样式、天气开关 / 立即刷新、WiFi 开关等），末项「全部设置」进入完整系统菜单。
 - **游戏中心长按** → 仍为退出游戏页回到最近普通页；页内双击切换游戏。
-- 完整系统菜单共 26 项（显示页面 / 自动轮播 / 背光亮度 / WiFi / 在线天气 / 天气样式 / 立即刷新天气 / 开机动画 / 按键声音 / LED / 动态屏保 / 表盘样式 / 计时蜂鸣 / 秒表 / 秒表归零 / 倒计时 / 倒计时时长 / 清空倒计时 / 倒计时动画 / 报警音效 / 结束报警 / 日历样式 / 播放器样式 / 清除自定义动画 / 恢复出厂设置 / 退出）。
+- 完整系统菜单共 26 项（显示页面 / 自动轮播 / 背光亮度 / WiFi / 在线天气 / 天气样式 / 立即刷新天气 / **开机动画（4 种风格循环切换）** / 按键声音 / LED / 动态屏保 / 表盘样式 / 计时蜂鸣 / 秒表 / 秒表归零 / 倒计时 / 倒计时时长 / 清空倒计时 / 倒计时动画 / 报警音效 / 结束报警 / 日历样式 / 播放器样式 / 清除自定义动画 / 恢复出厂设置 / 退出）。
 
 **酷狗音乐进度 / 歌词（v5.5.0）**：酷狗 20.1.x 的 SMTC 时间轴恒为 0；`pc-agent.py` 在检测到当前 SMTC 来源为 `KuGou.exe` 时，会以只读方式打开同时加载了 `kgplayer.dll` 与 `kugou.dll` 的酷狗进程，按公开的特征码方案定位播放器对象并读取播放位置 / 总时长（+0x40 / +0xF8，100ns 单位），不写入、不注入。若酷狗或 pc-agent 以管理员身份运行导致无法读取，则自动回退到 SMTC（歌词不滚动）；可在 pc-agent 日志看到「酷狗时间轴：已通过只读内存读取播放进度 / 总时长」。
 
 **设备 IP 自动同步（v5.5.0）**：pc-agent 通过 USB 串口 `WIFI?` 获取设备当前 IP（共享串口模式约每 15 秒刷新；IP 变化时立即更新），ETS2 / CS2 / 音乐 UDP 直接发往最新 IP；同时自动更新 DiRT Rally 2.0 的 `hardware_settings_config.xml` 中 `<udp ... port="20778">` 的 `ip` 与 `enabled`，并每 20 秒复核一次（游戏退出可能把配置写回旧 IP）。DiRT 在启动时读取配置，若游戏已在运行请重启游戏；也建议在路由器为设备 MAC 设置 DHCP 静态地址保留以彻底固定 IP。
 
 - **全中文 12px 界面（v5.2.0 深色霓虹卡片风重设计）**：使用 LovyanGFX 内置 `efontCN_12` 中文字库（约 213KB Flash；ASCII 约 6px、汉字约 12px）；
-  所有文字用 `fitUtf8()` 按列宽做 UTF-8 安全截断，不会把汉字截成半个。页码显示为 `n/6`（游戏页为 `6/6`）。
+  所有文字用 `fitUtf8()` 按列宽做 UTF-8 安全截断，不会把汉字截成半个。页码显示为 `n/8`（游戏页为 `6/8`）。
   全屏采用深蓝渐变背景（`drawBackdrop`）、圆角卡片 / 主题色竖条卡片（`drawCard` / `drawCardGlow`）、
   圆角渐变进度条（`drawBar`）、深色顶栏 + 主题色图标徽章 + 渐隐彩线 + 页码胶囊（`drawHeader`）与底部药丸提示（`drawHintCenter`）；
   设备状态 / 电脑状态 / 天气 / 网络信息 / 启动画面 / 系统菜单 / 游戏仪表均已重新排版。
@@ -693,35 +725,34 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
   动画页与游戏模式页重绘约 **30 fps**（内置动画 15→30 fps，游戏页 25→30 fps）。
 - **15 个内置动画（v5.7.0）**：`0` 代码雨 01、`1` **C++ 编译 02**（真实终端构建日志，每轮轮换目标 / 文件顺序）、`2` 霓虹示波 03、`3` 黑洞视界 04、`4` 霓虹弹球 05、`5` 智能之眼 06、`6` **JS 编译 07**（Vite / tsc / esbuild）、`7` **PHP 编译 08**（Composer / Artisan）、`8` **Java 编译 09**（Maven / Gradle）、`9` **Python 编译 10**（compileall / wheel）、`10` **极光流带 11**、`11` **星际穿梭 12**、`12` **赛博隧道 13**、`13` **霓虹立方 14**、`14` **心跳脉冲 15**；全部 30fps 实时计算重绘。
   未收到自定义帧时播放所选内置动画；收到自定义帧后优先显示自定义帧。可在系统菜单“内置动画”（短按循环切换，同时清除自定义帧）、配置工具“应用内置动画”或 `ANIM preset=0..14|next|prev` 切换并保存 NVS `animPreset`。
-- **开机画面（v5.2.0 重设计）**：深蓝渐变背景 + 霓虹顶 / 底线 + 品牌卡片（`ESP32-S3` 徽标、`宏键盘 · 三模控制器`、`V5.2.0` 蓝色版本胶囊、`ST7735S 160X128  LovyanGFX`）+ 药丸状态栏 + 圆角渐变进度条，随后播放约 5 秒开机动画（见 5.3）；
-  未接屏幕或初始化失败时其余功能不受影响。
+- **开机画面（v5.8.2）**：开机动画固定播放、不可关闭，4 种风格可在系统菜单第 8 项「开机动画」、`BOOT style=0..3|next|prev` 或配置工具里切换（见 5.3）；未接屏幕或初始化失败时其余功能不受影响。
 - **不运行 `pc-agent.py` 且未配置 WiFi 时**：电脑状态页显示等待提示，天气页无数据时显示等待提示，动画页播放内置动画；
   设备状态页与网络信息页照常显示（网络信息页会提示 WiFi 未配置 / 已关闭）。WiFi 与在线天气见 5.2，游戏模式见 5.4。
 - **切页方式（v5.1.0；v5.3 游戏页手势调整）**：
   - **普通页双击编码器中间按键**（两次短按间隔 ≤ 0.32 秒）：切换到下一个可用页面；写入 NVS（`dispPage` 只存普通页）并主动上报事件 `DISP:PAGE=n`。
-    手柄模式下可用页面为 0–5（含游戏页），其他模式自动跳过游戏页（仅 0–4）。
+    手柄模式下可用页面为全部 8 页（0–7，含第 5 页游戏中心），其他模式自动跳过游戏页（0–4、6、7 共 7 页）。
   - **游戏页（手柄模式且第 6 页）双击编码器**：v5.3 改为**切换当前游戏**（`DiRT Rally 2.0 → 欧卡2 → CS2 → DiRT`，写入 NVS `gameSel` 并上报 `GAME:SEL=n`），不再翻页。
   - **普通页长按编码器 ≥ 0.65 秒**：打开屏幕**系统菜单**；在菜单里选“显示页面” → 旋转选择可用页面 → 短按确认（同样写入 NVS 并上报 `DISP:PAGE=n`）；长按返回不切换。
-    手柄模式下列表有 6 项（含“游戏模式”），其他模式只有 5 项，无法选中游戏页。
+    手柄模式下列表有 8 项（含“游戏模式”），其他模式只有 7 项，无法选中游戏页。
   - **游戏页长按编码器 ≥ 0.65 秒**：v5.3 改为**退出游戏页**，自动回到最近一次普通页（`lastNormalPage`，上报 `DISP:PAGE=n`），不打开系统菜单；回到普通页后长按即可打开系统菜单。重新进入游戏页可在手柄模式下双击循环页面或菜单“显示页面”选择。
   - **短按编码器**：执行原来的配置动作，但会先等待约 0.32 秒双击窗口（期间没有第二下才执行）；长按会取消挂起的单击动作。
     菜单内短按立即确认 / 执行、长按立即返回 / 取消，不做双击判定；菜单内编码器不产生 HID 输出。
-  - 串口命令：`DISP page=next` / `DISP page=prev`（跳过当前模式下不可用的页面），或直接 `DISP page=0..5` / `status|pc|weather|anim|net|game`
+  - 串口命令：`DISP page=next` / `DISP page=prev`（跳过当前模式下不可用的页面），或直接 `DISP page=0..7` / `status|pc|weather|anim|net|game|music|clock`
     （`DISP` 命令不上报 `DISP:PAGE` 事件，配置工具通过 `DISP?` 刷新）；`page=game` / `page=5` 仅在**手柄模式**下有效，
     其他模式返回 `ERR:game only in gamepad`。
-  - 配置工具“屏幕显示”卡片可选择 0–5 页（5 游戏模式旧固件置灰、真实设备非手柄模式时拒绝应用），并监听 `DISP:PAGE` 事件同步当前页。
+  - 配置工具“屏幕显示”卡片可选择 0–7 页（游戏模式旧固件置灰、真实设备非手柄模式时拒绝应用），并监听 `DISP:PAGE` 事件同步当前页。
 - **手柄模式自动显示游戏页**：模式开关拨到 GAMEPAD 时屏幕自动切到「游戏模式」（不写入 NVS）；手柄模式下仍可双击 / 菜单切到其他页面再切回；
   离开手柄模式时若正在游戏页，自动回到进入前的普通页。游戏页在宏模式 / 键盘映射模式下不会出现。
 - **8 秒自动轮播**：默认关闭；可在系统菜单“自动轮播”、配置工具“屏幕显示”卡片勾选，或发 `DISP auto=1` 开启。
-  开启后每 8 秒自动切到下一个可用页面（普通模式 5 页循环；手柄模式含游戏页 6 页循环，如只想看游戏仪表请关闭自动轮播）；
+  开启后每 8 秒自动切到下一个可用页面（普通模式 7 页循环；手柄模式含游戏页 8 页循环，如只想看游戏仪表请关闭自动轮播）；
   **二进制推流动画期间或系统菜单打开期间暂停**；自动切页不写回 NVS（固定切页才持久化）。
 - **背光亮度 0–100**：默认 80，可在系统菜单“背光亮度”编辑（旋转 ±5 实时预览，短按保存，长按取消并恢复原值），
   也可用配置工具滑杆或 `DISP bright=60` 调整；调到 0 时背光 PWM 占空比为 0，屏幕可能完全看不见。
   `BLK` 直接接 3V3 且 `TFT_BL_PIN=-1` 时不可调光。
-- **设置保存**：NVS `"macropad"` 命名空间的 `dispPage`（0–4 普通页；游戏页不写入，进入手柄模式自动显示）、`dispAuto`（bool）、`dispBright`（0–100）、v5.3 `animPreset`（内置动画 0–4，默认 0）、`gameSel`（游戏中心当前游戏 0–2，默认 0=DiRT）；
-  `FACTORY` / 菜单“恢复出厂设置”会清除并回到默认值（第 0 页、亮度 80、不自动轮播、代码雨、DiRT）。
-- **状态查看**：串口发 `DISP?`，返回是否检测到屏幕（`present`）、当前页 / 页名（`status|pc|weather|anim|net|game`）、自动轮播、亮度、
-  离屏画布与 PSRAM、是否收到电脑状态 / 天气 / 自定义动画、推流状态、收帧数与丢帧数、`game`（当前所选游戏遥测是否新鲜）、v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，
+- **设置保存**：NVS `"macropad"` 命名空间的 `dispPage`（普通页；游戏页不写入，进入手柄模式自动显示）、`dispAuto`（bool）、`dispBright`（0–100）、v5.3 `animPreset`（内置动画 0–14，默认 0）、`gameSel`（游戏中心当前游戏 0–2，默认 0=DiRT）、v5.8.2 `bootStyle`（开机动画风格 0–3，默认 0）；
+  `FACTORY` / 菜单“恢复出厂设置”会清除并回到默认值（第 0 页、亮度 80、不自动轮播、代码雨、DiRT、经典霓虹开机动画）。
+- **状态查看**：串口发 `DISP?`，返回是否检测到屏幕（`present`）、当前页 / 页名（`status|pc|weather|anim|net|game|music|clock`）、自动轮播、亮度、
+  离屏画布与 PSRAM、是否收到电脑状态 / 天气 / 自定义动画、推流状态、收帧数与丢帧数、`game`（当前所选游戏遥测是否新鲜）、v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，v5.8 追加天气 / 音乐 / 时钟样式字段，
   以及 `wifi`（`off|noconfig|connecting|connected|failed`）、`wx`、`menu`（系统菜单是否打开）、`tz`、`time`（本地时间，未校时为空串）。完整字段见第 8 节。
 
 ### 5.2 设备端 WiFi、在线天气与 NTP 校时（v5.0.0+）
@@ -750,8 +781,10 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
    修改城市 / 经纬度 / 天气开关 / 间隔会立即重新获取天气；修改时区且已连接时重新 NTP 校时）。
 8. 其余按钮：**“重新连接”**（`WIFI connect`，强制重连已保存网络；WiFi 总开关关闭时会同时打开）、
    **“立即刷新天气”**（`WIFI refresh`）、**“清除 WiFi 配置”**（`WIFI reset`，清除已保存的 SSID 与密码并关闭射频，其它设置不变）、**“刷新”**（读取 `WIFI?`）。
-9. 卡片下方实时显示 WiFi 状态 / IP / RSSI / 时间同步 / 天气来源 / 错误信息（连接设备时每 5 秒轮询一次，表单有未保存修改时暂停刷新，
-   避免覆盖正在填写的内容）；SSID / 密码 / 城市 / 时区含 `;` 或回车换行时会被拒绝。
+9. 卡片下方实时显示 WiFi 状态 / IP / RSSI / 时间同步 / 天气来源 / 错误信息与**当前开机动画风格**（连接设备时每 5 秒轮询一次，表单有未保存修改时暂停刷新，
+   避免覆盖正在填写的内容）。
+   - **v5.8.2 十六进制凭据**：固件带 `wifi-hex` 能力位（或演示模式）时，配置工具把 SSID / 密码 / 城市 / 时区编码为 UTF-8 十六进制，通过 `WIFI ssid_hex=...;pass_hex=...;city_hex=...;tz_hex=...` 发送，
+     所以**密码 / SSID 含 `;`、`=` 或首尾空格都能正常保存**（仍不允许 NUL / 回车 / 换行）；连接 v5.8.1 及更早固件时自动回退明文 `ssid/pass/city/tz`，明文模式仍拒绝 `;` 与回车换行并去掉首尾空白。
 
 > 首次保存后，SSID 与密码保存在 NVS（`wifiOn` / `wifiSsid` / `wifiPass`），**之后每次上电自动连接，不需要重新配置**。
 > 换了路由器或密码时，在配置工具里重新填写并保存即可。恢复出厂（`FACTORY` 或菜单“恢复出厂设置”）会清除 WiFi 配置。
@@ -759,14 +792,17 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
 #### NVS 键
 
 `"macropad"` 命名空间：`wifiOn`（默认 `true`）、`wifiSsid`（默认空）、`wifiPass`（默认空）、`wxOn`（默认 `true`）、
-`wxCity`、`wxLat`、`wxLon`、`wxInterval`（5–120，默认 15）、`tz`（默认 `CST-8`）。`WIFI?` 可查看 `enabled/configured/state/...`，不含密码。
+`wxCity`、`wxLat`、`wxLon`、`wxInterval`（5–120，默认 15）、`tz`（默认 `CST-8`）；v5.8.2 新增 `bootStyle`（0–3）、`bootCount`、`crashStreak`（后两者为诊断计数）。
+`WIFI?` 可查看 `enabled/configured/state/bootStyle/bootStyleName/wxFetching/...`，不含密码。
 
 #### 连接与重试行为
 
 - 非阻塞状态机（主循环里的 `wifiTick`）：上电后若已保存 SSID 且 `wifiOn=true` 自动开始连接；无 SSID 或总开关关闭时射频关闭（`state` 为 `off` / `noconfig`）。
 - 单次连接超时 **25 秒**；失败后每 **15 秒**自动重试；已连接期间掉线 **2 秒**后重连（连续失败同样按 15 秒间隔）。
 - `WIFI?` 的 `state`：`off`（关闭）/ `noconfig`（未配置）/ `connecting`（连接中）/ `connected`（已连接）/ `failed`（连接失败，等待重试）；
-  另返回 `connects` / `failures` / `disconnects` 计数与 `err`（最近一次天气错误）。
+  另返回 `connects` / `failures` / `disconnects` 计数、`err`（最近一次天气错误）、`wxFetching`（v5.8.2：后台任务正在获取天气）、`bootStyle` / `bootStyleName`。
+- **安全启动（v5.8.2）**：连续 3 次异常重启（panic / 看门狗 / 掉电）后，本次上电**跳过 WiFi 初始化**（`state=off`，`safeMode=true`），保证按键 / HID 可用；
+  在系统菜单把「WiFi」切到开、发 `WIFI on=1` / `WIFI connect` 或重新保存 WiFi 凭据即可退出安全启动并恢复联网；稳定运行 60 秒后连续异常计数自动清零。
 - 修改 SSID / 密码 / 开关后立即重连；`WIFI connect` 立即重连；`WIFI reset` 清除 SSID / 密码并断开。
 - 仅支持 **2.4GHz** 普通家用路由器（WPA/WPA2/WPA3-PSK 或开放网络）；不支持 5GHz-only 网络与企业级认证（802.1X），设备需能正常获取 DHCP / DNS 并访问外网。
 
@@ -788,8 +824,10 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
   欧洲 AQI（0–500）与 PM2.5（µg/m³，0–2000）；空气质量请求失败时只把 `aqi` / `pm25` 记为 `-1`（页面显示 `--`），不影响天气主体。
 - 刷新时机：WiFi 连上后立即拉取一次；之后按 `wxInterval` 分钟周期刷新；失败 **30 秒后重试**（`err` 记录错误如 `wx connect` / `wx http 404` / `geo connect` / `city not found` / `wx parse`）；
   系统菜单“立即刷新天气”、配置工具“立即刷新天气”、`WIFI refresh` 或 `WIFI ...;refresh=1` 可强制立即刷新（需 `wifiOn`、`wxOn`、已保存 SSID 且当前已连接）。
-- 天气刷新在主循环内**同步执行**：一次刷新最多依次发起 3 个 HTTP 请求（地理编码 6 秒、天气 6 秒、空气质量 5 秒超时），期间按键 / 屏幕 / 串口处理会有短暂延迟；
-  二进制推流（`ANIMSTREAM`）期间跳过天气刷新，避免阻塞推流导致 3 秒超时。
+- **v5.8.2 异步获取**：刷新在独立 FreeRTOS 任务 `weatherTaskMain`（core 0，9KB 栈）中**异步执行**（最多依次 3 个 HTTP 请求：地理编码 6 秒、天气 6 秒、空气质量 5 秒超时），主循环不再等待网络，
+  按键 / 屏幕 / 串口 / 动画全程流畅；获取期间 `WIFI?` 的 `wxFetching` 为 `true`。若中途修改城市 / 经纬度 / 间隔，旧请求结果会按代次丢弃，只采用最新配置的结果；
+  二进制推流（`ANIMSTREAM`）期间或手柄模式停在游戏页时不发起新请求（已有结果仍正常应用），离开后继续。
+- **重启诊断与安全模式（v5.8.2）**：启动后 15 秒内未喂狗会触发任务看门狗 panic 重启并计入异常；连续 3 次异常重启时本次跳过 WiFi（见上），方便在联网异常导致崩溃时仍能通过 USB 救机 / 改配置（配置工具“设备与诊断”显示 `resetReason` / `bootCount` / `crashStreak` / `safeMode`）。
 - **天气来源**：设备端在线获取成功后 `source` 为 `wifi`，天气页显示绿色的“WiFi 在线”；`pc-agent.py` 推送的 `WEA` 会覆盖天气数据并把 `source` 改为 `pc`，
   天气页显示青色的“电脑推送”，直到下一次设备端 WiFi 天气刷新才恢复为 `wifi`。两者二选一即可，也可同时使用（以后写入者为准）。
 
@@ -808,45 +846,59 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
   主菜单底栏提示 `短按确认 长按返回`，子页面底栏提示 `短按切换 长按返回`。列表一次显示 6 行，随光标滚动。
 - 按键声音开启时，菜单短按 / 长按有蜂鸣提示音（长按 1500Hz 与短按区分）。
 
-#### 菜单项（共 19 项，按顺序；v5.4 在“内置动画”后新增 6 项时钟工具）
+#### 菜单项（共 26 项，按顺序；v5.8.1 起为 26 项，v5.8.2 起第 7 项改为切换开机动画风格）
 
 | 序号 | 菜单项 | 操作 |
 | --- | --- | --- |
-| 1 | 显示页面 | 短按进入子页面：旋转在可用页面间选择——普通模式 0 设备状态 / 1 电脑状态 / 2 天气 / 3 动画 / 4 网络信息；**手柄模式额外有 5 游戏模式（共 6 项）**；短按确认（写入 NVS 普通页并上报 `DISP:PAGE=n`；游戏页不写 NVS）/ 长按返回不切换 |
+| 1 | 显示页面 | 短按进入子页面：旋转在可用页面间选择——普通模式为 0 设备状态 / 1 电脑状态 / 2 天气 / 3 动态屏保 / 4 网络信息 / 6 音乐中心 / 7 时钟中心（共 7 项）；**手柄模式额外有 5 游戏模式（共 8 项）**；短按确认（写入 NVS 普通页并上报 `DISP:PAGE=n`；游戏页不写 NVS）/ 长按返回不切换 |
 | 2 | 自动轮播 | 短按切换开 / 关（写入 NVS，重置轮播计时，toast 提示） |
 | 3 | 背光亮度 | 短按进入编辑：旋转每次 ±5（0–100）并**实时预览**；短按保存（写入 NVS）；长按取消并恢复进入前的亮度 |
-| 4 | WiFi 开关 | 短按切换 `wifiOn`（写入 NVS）；关闭立即断开射频，开启立即按已保存配置连接；toast 提示 |
+| 4 | WiFi 开关 | 短按切换 `wifiOn`（写入 NVS）；关闭立即断开射频，开启立即按已保存配置连接；**安全启动时开启会退出安全模式**；toast 提示 |
 | 5 | 在线天气 | 短按切换 `wxOn`（写入 NVS）；开启后立即重新获取天气 |
-| 6 | 立即刷新天气 | 短按触发一次立即刷新；若在线天气关闭 / WiFi 关闭 / 未配置 SSID / WiFi 未连接，会用 toast 提示对应原因（`在线天气已关闭` / `WiFi 已关闭` / `请先在配置工具设置WiFi` / `WiFi 未连接，无法刷新`） |
-| 7 | 开机动画 | 短按切换 `bootAnim`（开 / 关，写入 NVS） |
-| 8 | 按键声音 | 短按切换按键蜂鸣（与 `SOUND 0/1` 同一设置） |
-| 9 | LED 指示灯 | 短按切换 `ledOn`（开 / 关，写入 NVS，立即应用到当前模式 LED） |
-| 10 | 内置动画（v5.3.0 / v5.7.0 扩展） | 右侧显示当前预设简称；短按循环切换 15 个内置动画（v5.7.0 起 5 种语言编译动画 + 5 个新视觉动画），写入 NVS `animPreset`，同时清除自定义帧并立即生效；toast 显示“已选择: 名称”；动态屏保页长按打开分页选择器 |
-| 11 | 时钟样式（v5.4.0） | 短按循环切换 4 种（极简数字 / 霓虹卡片 / 模拟表盘 / 大字秒数），写入 NVS `clockStyle`；时钟页立即重绘 |
-| 12 | 计时蜂鸣（v5.4.0） | 短按开关 NVS `clockBeep`；秒表 / 倒计时运行时按秒蜂鸣（整分 2400Hz、最后 3 秒 2500Hz、结束 3000Hz 长鸣） |
-| 13 | 秒表（v5.4.0） | 短按开始 / 暂停；右侧显示累计 `mm:ss.d`（≥1 小时 `H:MM:SS`） |
-| 14 | 秒表归零（v5.4.0） | 短按停止并清零秒表 |
-| 15 | 倒计时（v5.4.0） | 短按开始 / 暂停；右侧显示剩余 `mm:ss`；剩余为 0 时再次开始会按设定时长重新开始 |
-| 16 | 倒计时时长（v5.4.0） | 短按进入编辑：旋转 ±1 分钟（1–180，实时预览剩余），短按保存 NVS `cdMin`，长按取消 |
-| 11 | 清除自定义动画 | 显示“执行”/“--”；短按清除已收到的自定义动画帧（等同 `ANIMCLEAR`），无自定义帧时 toast 提示“没有自定义动画”；清除后播放当前所选内置动画 |
-| 12 | 恢复出厂设置 | 短按进入确认框：旋转在“取消 / 确定”间切换，**默认停在“取消”**；短按执行当前选项，长按取消返回。选“确定”会执行 `prefs.clear()` 清除全部 NVS 配置（按键 / 映射 / 自定义 / 声音 / 屏幕 / WiFi / 在线天气 / 开机动画 / LED 开关 / `animPreset` / `gameSel`）并重启 |
-| 13 | 退出菜单 | 短按退出菜单回到普通页面（重置自动轮播计时） |
+| 6 | 天气样式（v5.8.0） | 右侧显示当前样式简称；短按循环 晴空卡片 → 动态天空 → 气象仪表 → 雷达回波（NVS `wxStyle`，天气页立即重绘） |
+| 7 | 立即刷新天气 | 短按触发一次立即刷新（v5.8.2 起在后台异步任务中执行，不阻塞界面）；若在线天气关闭 / WiFi 关闭 / 未配置 SSID / WiFi 未连接，会用 toast 提示对应原因 |
+| 8 | 开机动画（v5.8.2 改为风格切换） | 右侧显示当前风格简称（经典 / 极简 / 终端 / 像素）；短按循环切换 4 种风格（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块，写入 NVS `bootStyle`），toast 显示“开机动画: 风格名”；**动画固定播放、不可关闭**，下次开机生效 |
+| 9 | 按键声音 | 短按切换按键蜂鸣（与 `SOUND 0/1` 同一设置） |
+| 10 | LED 指示灯 | 短按切换 `ledOn`（开 / 关，写入 NVS，立即应用到当前模式 LED） |
+| 11 | 动态屏保（v5.3.0 / v5.7.0 扩展） | 右侧显示当前预设简称；短按循环切换 15 个内置动画（v5.7.0 起 5 种语言编译动画 + 5 个新视觉动画），写入 NVS `animPreset`，同时清除自定义帧并立即生效；toast 显示“已选择: 名称”；动态屏保页长按打开分页选择器 |
+| 12 | 表盘样式（v5.4.0 / v5.8.0 扩展） | 右侧显示当前表盘简称；短按循环切换 7 种表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟），写入 NVS `clockStyle`；时钟页立即重绘 |
+| 13 | 计时蜂鸣（v5.4.0 / v5.8.1 增强） | 短按开关 NVS `clockBeep`；秒表 / 倒计时运行时按秒蜂鸣（普通秒清脆短滴、最后 10 秒双连滴 / 最后 3 秒三连急滴，详见 v5.8.1 变更） |
+| 14 | 秒表（v5.4.0） | 短按进入全屏秒表界面并开始；右侧显示累计 `mm:ss.d`（≥1 小时 `H:MM:SS`） |
+| 15 | 秒表归零（v5.4.0） | 短按停止并清零秒表 |
+| 16 | 倒计时（v5.4.0 / v5.5.0） | 短按进入倒计时独立全屏界面；右侧显示剩余 `mm:ss`（结束时显示报警剩余秒数） |
+| 17 | 倒计时时长（v5.4.0 / v5.8.1 分:秒） | 短按进入双字段编辑：旋转调 分（0–180）/ 秒（0–59），短按在分→秒间切换并保存（总时长 00:01–180:00，写入 NVS `cdSec`），长按取消恢复原剩余时间 |
+| 18 | 清空倒计时（v5.8.1） | 短按停止运行 / 停止报警并恢复设定时长，toast 提示“倒计时已清空” |
+| 19 | 倒计时动画（v5.8.1） | 右侧显示当前倒计时动画名；短按循环 4 种（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报），写入 NVS `cdStyle` |
+| 20 | 报警音效（v5.8.1） | 右侧显示当前报警音名；短按循环 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），写入 NVS `cdAlarm` |
+| 21 | 结束报警（v5.8.1） | 短按开关倒计时结束报警（NVS `cdAlarmOn`，默认开，独立于计时蜂鸣）；关闭时立即停止正在播放的报警 |
+| 22 | 日历样式（v5.8.1） | 右侧显示当前日历样式名；短按循环 5 种（跟随表盘 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字），写入 NVS `clockInfo` |
+| 23 | 播放器样式（v5.5.0 / v5.8.0 扩展） | 右侧显示当前播放器样式名；短按循环 6 种（流光唱片 / 沉浸歌词 / 霓虹电台 / 频谱舞台 / 复古磁带 / 声波星球），写入 NVS `musicStyle` |
+| 24 | 清除自定义动画 | 显示“执行”/“--”；短按清除已收到的自定义动画帧（等同 `ANIMCLEAR`），无自定义帧时 toast 提示“没有自定义动画”；清除后播放当前所选内置动画 |
+| 25 | 恢复出厂设置 | 短按进入确认框：旋转在“取消 / 确定”间切换，**默认停在“取消”**；短按执行当前选项，长按取消返回。选“确定”会执行 `prefs.clear()` 清除全部 NVS 配置（按键 / 映射 / 自定义 / 声音 / 屏幕 / WiFi / 在线天气 / 开机动画风格 `bootStyle` / LED 开关 / `animPreset` / `gameSel` / 时钟 / 音乐样式 / 诊断计数）并重启 |
+| 26 | 退出菜单 | 短按退出菜单回到普通页面（重置自动轮播计时） |
 
 - 退出菜单（或长按返回）后，若当前页是动画页且已有自定义帧，会重新推送整帧。
 - 在确认框中选“取消”或长按返回，都会回到主菜单并停在“恢复出厂设置”项。
+- 设备概览 / 主机监控 / 天气 / 网络信息长按进入的是对应**快捷设置**（如天气页首项为“天气样式”），末项「全部设置」进入上述完整 26 项菜单。
 
-#### 约 5 秒开机动画
+#### 开机动画（4 种风格 · 固定播放，v5.8.2）
 
-- 默认开启（`bootAnim=true`），总时长 **5000ms**；开机先显示中文启动画面，再由 `bootAnimation()` 同步驱动：
-  - **LED 节奏**：两颗 LED 交替 → 同时闪 → 加快交替 → 长亮 + 快速交替 → 常亮收尾（每 20ms 更新一步）；遵守“LED 指示灯”开关（`ledOn=false` 时两颗 LED 保持熄灭）。
-  - **蜂鸣器旋律**：18 个音符（200ms–4700ms 之间依次发声，频率 784–2093Hz，末音 220ms）；旋律在开机动画开启时总会播放。
-  - **屏幕进度条**：0–100% 进度条 + 中文阶段文字，每 60ms 或阶段切换时刷新：`LED 指示灯自检`（0–1.2s）→ `蜂鸣器自检`（1.2–2.4s）→ `加载配置`（2.4–3.6s）→ `准备就绪`（3.6–5s）；结束时两颗 LED 短亮后熄灭。
-- 在系统菜单把“开机动画”设为关（`bootAnim=false`）后，开机只显示“跳过开机动画”约 350ms 即进入正常界面；`FACTORY` / 恢复出厂会恢复默认开启。
-- USB HID 在开机动画开始前就已初始化，电脑可在动画期间完成枚举；WiFi 在开机动画结束后才开始连接。
+- 开机动画**始终播放、不可关闭**（v5.8.2 移除了“跳过开机动画”和 `bootAnim` 开关；旧 NVS 键 `bootAnim` 会被忽略）。时长与风格由 NVS `bootStyle` 决定，可在系统菜单第 8 项「开机动画」、`BOOT style=0..3|next|prev` 或配置工具切换：
+
+  | 编号 | 风格（NVS / `BOOT?`） | 简称（菜单） | 时长 | 画面与旋律 |
+  | --- | --- | --- | --- | --- |
+  | 0 | 经典霓虹（默认） | 经典 | 5000ms | 深蓝渐变 + 星点粒子 + 旋转霓虹环 + `ESP32-S3` 徽标 + 阶段文字 + 流光进度条；18 音旋律（200–4700ms，784–2093Hz） |
+  | 1 | 极简脉冲 | 极简 | 3200ms | 深蓝底 + 呼吸 / 扩散脉冲光环 + 细进度线；5 音轻提示旋律 |
+  | 2 | 终端启动 | 终端 | 3600ms | 黑绿终端 / BIOS 启动日志逐行打出 + 进度；7 音节奏 |
+  | 3 | 像素方块 | 像素 | 3200ms | 紫色渐变底 + 像素字 `S3` + 跳动方块粒子 + 分段进度条；8 音节奏 |
+
+- 4 种风格共用随进度变化的 **LED 节奏**（两颗 LED 交替 → 同闪 → 加快 → 收尾；遵守 `ledOn=false` 时两颗 LED 保持熄灭）；结束前 150ms 进度到 100%，随后两颗 LED 短亮 100ms 再熄灭。
+- 开机动画期间 USB HID 已完成初始化，电脑可在动画期间枚举设备；WiFi 在开机动画结束后才开始连接；看门狗在开机动画结束后启用。
+- 调试信息：启动时串口输出 `[BOOT] reset=... bootCount=... crashStreak=... safeMode=...` 与 `Boot animation: style N (风格名)`。
 
 ### 5.4 游戏中心（仅手柄模式：DiRT Rally 2.0 / 欧卡2 / CS2，v5.1.0 / v5.3.0）
 
-「游戏模式」是屏幕第 6 页（页面编号 5，页名 `game`，标题栏显示 `6/6`），**只在模式开关处于手柄（GAMEPAD）档位时存在**。
+「游戏模式」是屏幕第 6 页（页面编号 5，页名 `game`，页码显示 `6/8`），**只在模式开关处于手柄（GAMEPAD）档位时存在**。
 v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Truck Simulator 2）、CS2 三个游戏之间切换：
 
 - 拨到手柄档位（GPIO9 接 GND、GPIO8 悬空）时，屏幕自动切到游戏页（显示上次选择的游戏，NVS `gameSel`，默认 DiRT）。
@@ -854,7 +906,7 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - **游戏页内长按编码器 ≥0.65 秒**：退出游戏页，自动回到最近一次普通页（`lastNormalPage`，上报 `DISP:PAGE=n`），**不打开系统菜单**；普通页长按仍打开系统菜单。
 - 手柄模式下在普通页双击仍按页切换（可循环回到游戏页），也可用系统菜单“显示页面”选择游戏页；游戏页本身不写入 NVS `dispPage`。
 - 离开手柄模式（切到宏按键或键盘映射）时，若当前在游戏页，自动回到进入手柄模式前的普通页（`dispPage`）。
-- 其他模式下：菜单“显示页面”只有 5 项（无游戏模式），双击切页 / 自动轮播 / `DISP page=next|prev` 均跳过游戏页；
+- 其他模式下：菜单“显示页面”只有 7 项（无游戏模式），双击切页 / 自动轮播 / `DISP page=next|prev` 均跳过游戏页；
   `DISP page=game` 或 `page=5` 返回 `ERR:game only in gamepad`。`DISP game=ets2|cs2|dirt|next|0..2` 可选择游戏预设（保存 `gameSel`）。
 
 #### 数据来源：DiRT Rally 2.0 UDP 遥测
@@ -930,9 +982,9 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
 - 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.3.0）
+### 5.5 电脑端伴侣 pc-agent.py（v5.8.2）
 
-`pc-tool/pc-agent.py`（v5.3.0）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+`pc-tool/pc-agent.py`（v5.8.2）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
 v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
 设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
@@ -986,13 +1038,13 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
 | `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
 | `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
-| `--version` | — | 显示 `pc-agent.py 5.3.0` |
+| `--version` | — | 显示 `pc-agent.py 5.8.2` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
 
 **握手与固件要求**：启动时先发 `PING` 等 `PONG`，再发 `INFO?`；要求 `protocol >= 3` 且 `caps` 含 `display`
-（即 **v4.0.0+ 固件**；v5.0.0 固件为 `protocol 4`，v5.1.0 / v5.2.0 固件为 `protocol 5`，**v5.3.0 固件为 `protocol 6`**）。旧固件会明确提示需要升级并以**退出码 2** 退出。本脚本随 v5.3.0 提供。
+（即 **v4.0.0+ 固件**；v5.0.0 固件为 `protocol 4`，v5.1.0 / v5.2.0 为 `protocol 5`，v5.3.0 / v5.3.1 为 `6`，v5.4.0 为 `7`，v5.5.0 为 `8`，v5.6.0 为 `9`，v5.6.1 ~ v5.8.1 为 `10`，**v5.8.2 为 `protocol 11`**）。旧固件会明确提示需要升级并以**退出码 2** 退出。本脚本随 v5.8.2 提供。
 脚本会自动适配固件版本：连接 v4.0.0 固件（`protocol 3`、无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段
 （省略 `wind` / `aqi` / `pm25`，因为 v4 对未知字段返回 `ERR:unknown field`）；连接 v5.x 固件时才带上风速 / AQI / PM2.5。
 ESP32-S3 原生 USB（TinyUSB CDC）只有在主机 **DTR=1** 时才会回传串口数据，脚本对原生 USB（VID `0x303A`）自动置 `DTR=True`；
@@ -1083,8 +1135,8 @@ python pc-tool/pc-agent.py --yield-port
 - 插 USB → 设备作为键盘/手柄工作。
 - 三个模式由模式开关决定：宏按键 / 手柄 / 键盘映射。
 - 蜂鸣器、编码器、双击/长按都照常工作。
-- 接了屏幕会播放约 5 秒开机动画；之后编码器**双击**切页、**长按**（≥ 0.65 秒）打开系统菜单，可切换页面、自动轮播、背光亮度、
-  WiFi / 在线天气开关、立即刷新天气、开机动画、按键声音、LED 指示灯，或清除自定义动画 / 恢复出厂设置（见 5.3）。
+- 接了屏幕会先播放开机动画（4 种风格可选，默认经典霓虹约 5 秒，见 5.3）；之后编码器**双击**切页、**长按**（≥ 0.65 秒）打开系统菜单，可切换页面、自动轮播、背光亮度、
+  WiFi / 在线天气开关、天气样式、立即刷新天气、开机动画风格、按键声音、LED 指示灯、动态屏保 / 表盘 / 倒计时 / 播放器样式，或清除自定义动画 / 恢复出厂设置（见 5.3）。
 - 模式开关拨到**手柄档位**时屏幕自动显示「游戏模式」：没开游戏时是等待启动动画，收到 DiRT Rally 2.0 UDP 遥测后显示档位 / 时速 / RPM / 刹车 / 油门仪表（见 5.4）。
 
 **不需要打开任何网页；不配置 WiFi 也能完全离线使用（游戏仪表需要 WiFi 接收 UDP 遥测）。**
@@ -1118,14 +1170,18 @@ python pc-tool/pc-agent.py --yield-port
    - 也可以直接双击本地 `pc-tool/config-tool.html`；如果浏览器提示
      不支持 Web Serial，可在该目录执行 `python -m http.server 8000`，
      然后访问 `http://localhost:8000/config-tool.html`。
-   - **选择界面版本**：在线工具默认是 `v5.3.0` 界面（对应 5.x 固件）。
+   - **选择界面版本**：在线工具默认是 `v5.8.2` 界面（对应 5.x 固件）。
      如果设备烧录的是 `v4.0.0`（带屏幕、无 WiFi）、`v3.0.0`（无屏幕）或 `v2.0-usb` 原始固件，在标题下方的 **“界面版本”** 下拉框切到对应版本，
      页面会在同一链接内载入归档的旧版界面（地址栏出现 `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新后保持）；
-     切回 `v5.3.0` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
-   - 也可以用 `v5.3.0` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
-     点 **“切换到对应界面”** 按钮即可。连接 v5.0.0 固件（无 `game-mode` 能力位）时第 5 页「游戏模式」选项自动置灰；
+     切回 `v5.8.2` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
+   - 也可以用 `v5.8.2` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
+     点 **“切换到对应界面”** 按钮即可。连接 v5.8.1 及更早固件时自动隐藏“开机动画样式”下拉框、WiFi 凭据回退明文、诊断 / USB 身份 / 异步天气相关项按能力位降级显示；
+     连接 v5.2.0 及更早固件时游戏中心与内置动画切换按 `caps` 降级；
      连接 v4.0.0 固件时“WiFi 与在线数据”卡片自动隐藏、屏幕卡片按 4 页显示；
      v3 及更早固件下“屏幕显示”与“WiFi 与在线数据”卡片都自动隐藏。
+   - **网页烧录工具**（v5.8.2，可选）：如果设备是全新的 / 想直接烧写 Release 固件，用 Chrome / Edge 打开
+     `https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html`（或本地 `pc-tool/flasher.html`），
+     先关闭配置工具 / 串口监视器 / `pc-agent.py`，点击“使用最新 Release 固件”下载 `-merged.bin`，再点“连接并烧录”选择设备串口即可从 `0x0` 写入（约 1–2 分钟）。
 2. 点击右上角 **“连接设备”**。
 3. 在弹窗里选择带 USB 标识的 `COMx`，**不要选 `COM1`**。
 4. 连接成功后右上角会显示“已连接 USB”。
@@ -1202,7 +1258,7 @@ python pc-tool/pc-agent.py --yield-port
 如果你想把配置功能合并进自己的 Windows 辅助程序，可以直接发文本命令。
 串口参数：**115200, 8N1**，每条命令以 `\n` 结尾。
 
-> 固件 `INFO?` 返回的 `protocol` 当前为 **6**（v5.3.0；新增 `ANIM preset=`、`DISP ...;game=`、`INFO?`/`DISP?` 多游戏与内置动画字段）；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
+> 固件 `INFO?` 返回的 `protocol` 当前为 **11**（v5.8.2：新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
 > 每条文本命令回 `OK` / `ERR:原因` / `JSON:{...}` 之一；设备也可能主动上报事件行（见下文）。
 
 ### 读取命令
@@ -1212,7 +1268,7 @@ python pc-tool/pc-agent.py --yield-port
 | `PING` | `PONG`（兼容旧辅助程序） |
 | `GETMODE` | `MODE:MACRO` / `MODE:GAMEPAD` / `MODE:KEYBOARD` |
 | `MODE?` | `JSON:{"mode":"macro"}` |
-| `STATUS?` | 模式、运行时间、内存、按键状态/计数、版本；v5.2.0 另含 `pin8` / `pin9`（模式开关两脚原始电平：`0` = 拉低激活，`1` = 上拉释放；正常：宏 `0,1` / 键盘映射 `1,1` / 手柄 `1,0`） |
+| `STATUS?` | 模式、运行时间、内存、按键状态/计数、版本；v5.2.0 另含 `pin8` / `pin9`（模式开关两脚原始电平：`0` = 拉低激活，`1` = 上拉释放；正常：宏 `0,1` / 键盘映射 `1,1` / 手柄 `1,0`）；v5.8.2 追加 `resetReason` / `bootCount` / `crashStreak` / `safeMode`（见下文「重启诊断字段」） |
 | `BTN?` | `JSON:{"pressed":[...],"counts":[...]}` |
 | `MACRO?macro` | 宏按键 10 个功能 + 编码器配置 |
 | `MACRO?gamepad` | 手柄模式编码器配置 + `btnMap`（10 个按键对应的按钮号） |
@@ -1223,12 +1279,13 @@ python pc-tool/pc-agent.py --yield-port
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
 | `LOCK?` | `JSON:{"lock":true}`（v3.0.0+） |
-| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，**v5.3.0 为 6**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 `caps` 追加 `game-hub` / `game-ets2` / `game-cs2` / `anim-presets`，并新增 `games[]`（`{id,key,name}`）与 `animPresets[]`（`{id,name}`） |
+| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，v5.3.0 为 6，v5.4.0 为 7，v5.5.0 为 8，v5.6.0 为 9，v5.6.1 ~ v5.8.1 为 10，**v5.8.2 为 11**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 追加 `games[]` / `animPresets[]`；v5.4.0+ 的 `display.pages` 为 8（v5.8.2 仍为 8）并陆续追加天气 / 音乐 / 时钟样式数组（`weatherStyles[]` / `musicStyles[]` / `clockStyles[]` / `countdownStyles[]` / `alarmSounds[]` / `clockInfoStyles[]`）；**v5.8.2 追加 `serial` / `manufacturer` / `product` / `resetReason` / `bootCount` / `crashStreak` / `safeMode` / `bootAnim`（固定 `true`）/ `bootStyle` / `bootStyleName` / `bootStyles[]`**，`caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather` |
+| `BOOT?` | v5.8.2：开机动画风格 JSON `{"style":0,"styleName":"经典霓虹","alwaysOn":true,"styles":[{"id":0,"name":"经典霓虹"},…]}` |
 | `HELP?` | 一行命令帮助 |
-| `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`；v5.1.0 的 `pages` 为 6 并新增 `game`，`pageName` 可为 `game`；v5.3.0 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，`game` 表示**当前所选游戏**遥测是否新鲜 |
+| `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`；v5.1.0 的 `pages` 为 6 并新增 `game`，`pageName` 可为 `game`；v5.3.0 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，`game` 表示**当前所选游戏**遥测是否新鲜；v5.4.0+ `pages` 为 8，`pageName` 可为 `music` / `clock`，并追加 `music/musicBridge/musicTitle/musicStyle/musicStyleName/clockStyle/clockStyleName/clockBeep/swRunning/swMs/cdRunning/cdRemainSec/cdSetSec/cdSetMin/cdStyle/cdStyleName/cdAlarmName/cdAlarmActive/clockTool`；v5.8.0 追加 `wxStyle/wxStyleName` |
 | `PC?` | 最近一次电脑状态 JSON（v4.0.0+）：`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age` |
 | `WEA?` | 最近一次天气 JSON（v4.0.0+）：`valid/city/desc/temp/tmin/tmax/hum/code/age`；v5.0.0 另含 `wind/aqi/pm25/source` |
-| `WIFI?` | WiFi / 在线天气 / NTP / 系统开关状态 JSON（v5.0.0+）：`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`（**永不回传密码**） |
+| `WIFI?` | WiFi / 在线天气 / NTP / 系统开关状态 JSON（v5.0.0+）：`enabled/configured/state/ssid/ip/rssi/city/lat/lon/wx/wxInterval/tz/timeSynced/time/weather/source/weatherAge/err/led/bootAnim/connects/failures/disconnects/wxFetches/wxFails`（**永不回传密码**）；v5.8.2 追加 `bootStyle/bootStyleName/wxFetching`（`bootAnim` 固定 `true`） |
 | `PERF?` | v5.6.1 性能诊断 JSON：`frames/frameAvgUs/frameMaxUs/pushes/pushAvgUs/pushMaxUs/loopMaxUs/heap/minHeap/psramSize/psramFree/canvasPsram/hidGuards/uptime`（推屏帧数、整帧与纯推屏耗时、loop 最长耗时、堆与 PSRAM、画布是否在 PSRAM、v5.6.2 追加 `hidGuards` 空闲 HID 释放守护执行次数、运行秒数） |
 | `PERF reset` | v5.6.1：清零性能统计（v5.6.2 起同时清零 `hidGuards`），回复 `OK` |
 
@@ -1237,9 +1294,9 @@ python pc-tool/pc-agent.py --yield-port
 | 字段 | 含义 |
 | --- | --- |
 | `present` | 屏幕驱动是否初始化成功（没接屏幕 / 初始化失败为 `false`，其余功能仍正常） |
-| `page` / `pageName` | 当前页 0–5 / `status`、`pc`、`weather`、`anim`、`net`、`game`（v5.1.0 起 `game` 仅手柄模式会出现；v5.0.0 为 0–4；v4.0.0 为 0–3 无 `net`） |
+| `page` / `pageName` | 当前页 0–7 / `status`、`pc`、`weather`、`anim`、`net`、`game`、`music`、`clock`（v5.4.0+；v5.1.0 起 `game` 仅手柄模式会出现；v5.0.0 为 0–4；v4.0.0 为 0–3 无 `net`） |
 | `auto` / `bright` | 是否开启 8 秒自动轮播 / 背光亮度 0–100 |
-| `width` / `height` / `pages` | 固定为 `160` / `128` / `6`（v5.1.0；v5.0.0 为 `5`，v4.0.0 为 `4`） |
+| `width` / `height` / `pages` | 固定为 `160` / `128` / `8`（v5.4.0+；v5.1.0 为 `6`、v5.0.0 为 `5`、v4.0.0 为 `4`） |
 | `sprite` / `psram` | 是否成功分配离屏画布 / 是否检测到 PSRAM |
 | `pc` / `weather` / `anim` | 是否已收到电脑状态 / 天气 / 自定义动画帧（`weather` 在 v5 也包含设备端在线天气） |
 | `stream` | 当前是否处于二进制推帧模式 |
@@ -1248,6 +1305,10 @@ python pc-tool/pc-agent.py --yield-port
 | `gameSel` / `gameName` | v5.3.0：游戏中心当前游戏编号 0–2 / 键名 `dirt`、`ets2`、`cs2` |
 | `gameDirt` / `gameEts2` / `gameCs2` | v5.3.0：三个游戏各自是否在超时内收到有效遥测（与当前选择无关） |
 | `animPreset` / `animName` | 当前内置动画预设（v5.7.0 起 0–14）/ 中文名（如 `JS 编译 07`） |
+| `wxStyle` / `wxStyleName` | v5.8.0：天气样式 0–3 / 中文名 |
+| `musicStyle` / `musicStyleName` / `music` / `musicBridge` / `musicTitle` | v5.4.0+：播放器样式 0–5 / 中文名 / 是否收到音乐遥测 / 音乐桥是否在线 / 当前歌名 |
+| `clockStyle` / `clockStyleName` / `clockBeep` / `clockTool` | 表盘样式 0–6 / 中文名 / 计时蜂鸣开关 / `none`、`stopwatch`、`countdown` |
+| `swRunning` / `swMs` / `cdRunning` / `cdRemainSec` / `cdSetSec` / `cdSetMin` / `cdStyle` / `cdStyleName` / `cdAlarmName` / `cdAlarmActive` | 秒表运行 / 毫秒累计、倒计时运行 / 剩余秒 / 设定秒 / 设定分 / 动画样式 / 动画名 / 报警音名 / 是否正在报警 |
 | `wifi` | v5.0.0：WiFi 状态 `off`（关闭）/ `noconfig`（未配置）/ `connecting` / `connected` / `failed` |
 | `wx` | v5.0.0：在线天气开关 `wxOn` 是否开启 |
 | `menu` | v5.0.0：屏幕系统菜单（含子页面）当前是否打开 |
@@ -1266,9 +1327,20 @@ python pc-tool/pc-agent.py --yield-port
 | `tz` / `timeSynced` / `time` | POSIX 时区规则 / 是否已 NTP 校时 / 本地时间字符串（未同步为空串） |
 | `weather` / `source` / `weatherAge` | 是否有天气数据 / 最近来源 `wifi` 或 `pc` / 距上次更新的秒数（无数据为 0） |
 | `err` | 最近一次在线天气失败原因（成功或未尝试时为空串） |
-| `led` / `bootAnim` | LED 指示灯开关 `ledOn` / 开机动画开关 `bootAnim` |
+| `led` / `bootAnim` | LED 指示灯开关 `ledOn` / 兼容字段，v5.8.2 起固定为 `true`（开机动画始终播放） |
+| `bootStyle` / `bootStyleName` | v5.8.2：开机动画风格 0–3 / 中文名（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块） |
+| `wxFetching` | v5.8.2：后台天气任务当前是否正在获取（异步请求进行中为 `true`） |
 | `connects` / `failures` / `disconnects` | WiFi 累计连接成功 / 失败 / 掉线次数 |
 | `wxFetches` / `wxFails` | 在线天气累计成功 / 连续失败次数（成功后 `wxFails` 清零） |
+
+**重启诊断字段（v5.8.2，`INFO?` / `STATUS?` 均包含）**：
+
+| 字段 | 含义 |
+| --- | --- |
+| `resetReason` | 最近一次复位原因：`poweron` / `ext` / `sw` / `panic` / `int_wdt` / `task_wdt` / `wdt` / `deepsleep` / `brownout` / `sdio` / `unknown` |
+| `bootCount` | 累计启动次数（NVS `bootCount`，每次启动 +1） |
+| `crashStreak` | 连续异常重启次数（NVS `crashStreak`；`panic` / `int_wdt` / `task_wdt` / `wdt` / `brownout` 计入，稳定运行 60 秒后清零） |
+| `safeMode` | 本次启动是否为安全模式（连续异常 ≥3 次触发：跳过 WiFi 初始化，直到用户手动开启 WiFi / 修改凭据 / 重新连接） |
 
 `PC?` / `WEA?` 的 `age` 为距上次写入的秒数（未收到数据时 `valid:false`、`age:0`）。
 `WEA?` 的 `source` 为 `wifi`（设备在线获取）或 `pc`（`pc-agent.py` 或串口 `WEA` 写入）；`wind`（km/h）、`aqi`（欧洲 AQI）、`pm25`（µg/m³）未知时为 `-1`。
@@ -1294,17 +1366,18 @@ python pc-tool/pc-agent.py --yield-port
 | `SOUND 1` / `SOUND 0` | 开/关蜂鸣器 |
 | `SOUNDTEST` | 测试蜂鸣器 |
 | `LOCK 1` / `LOCK 0` | 锁定 / 解锁 HID 输出：锁定期间不往电脑发送任何按键，但事件与蜂鸣照常（v3.0.0+）；v5.6.2 起仅当 DTR 持续 ≥4s 的配置工具连接断开 / 掉线时自动解锁，`pc-agent --yield-port` 的短 DTR 脉冲不会误清锁定 |
-| `DISP page=0..5\|status\|pc\|weather\|anim\|net\|game\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|prev\|0..2]` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS（`dispPage` 只保存普通页 0–4，游戏页不写入）；未知字段返回 `ERR:unknown field`；非法页返回 `ERR:bad page`；v5.1.0 起支持 `game` / `5`，但**仅手柄模式可用**（其他模式返回 `ERR:game only in gamepad`），`next` / `prev` 自动跳过当前模式下不可用的页面（v4.0.0+）。v5.3.0 的 `game=` 选择游戏中心当前游戏（`dirt/ets2/cs2/next/prev/0..2`，写入 NVS `gameSel`；非法值返回 `ERR:bad game`） |
+| `DISP page=0..7\|status\|pc\|weather\|anim\|net\|game\|music\|clock\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|prev\|0..2]` | 设置屏幕当前页 / 8 秒自动轮播 / 背光亮度（`bright` 也可写作 `brightness`）；可只传其中部分字段，设置写入 NVS（`dispPage` 只保存普通页，游戏页不写入）；未知字段返回 `ERR:unknown field`；非法页返回 `ERR:bad page`；v5.1.0 起支持 `game` / `5`，但**仅手柄模式可用**（其他模式返回 `ERR:game only in gamepad`），`next` / `prev` 自动跳过当前模式下不可用的页面（v4.0.0+）。v5.4.0 起支持 `music`（6）/ `clock`（7）；v5.3.0 的 `game=` 选择游戏中心当前游戏（`dirt/ets2/cs2/next/prev/0..2`，写入 NVS `gameSel`；非法值返回 `ERR:bad game`） |
 | `PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..` | 写入电脑状态并显示到 PC 页；`cpu`/`mem` 必填（0–100），`gpu` 为 -1 或 0–100，温度 -999 或 -100–200，`up`/`down` 0–1000000，`clock` 0–10000（v4.0.0+） |
 | `WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..][;source=pc]` | 写入天气并显示到 WEATHER 页（来源标为 `pc`，覆盖在线天气）；`temp` 必填（-90–70），`hum` 为 -1 或 0–100，`code` 为 WMO 天气代码 0–99；v5.0.0 可选 `wind`（-1–300 km/h）、`aqi`（-1–500）、`pm25`（-1–2000），`city` 按 11 列、`desc` 按 15 列 UTF-8 截断（v4.0.0+） |
-| `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=0\|1` | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；可只传部分字段；`on`/`ssid`/`pass` 变化立即重连，`city`/`lat`/`lon`/`wx`/`wxinterval` 变化立即重新获取天气，`tz` 变化且已连接时重新校时；`refresh=1` 立即刷新天气）；字段别名与错误见 8.2（v5.0.0+） |
+| `WIFI on=0\|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0\|1;wxinterval=5..120;tz=..;refresh=0\|1`（v5.8.2 另支持 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`） | 保存并应用 WiFi / 在线天气 / 时区配置（写入 NVS；可只传部分字段；`on`/`ssid`/`pass` 变化立即重连，`city`/`lat`/`lon`/`wx`/`wxinterval` 变化立即重新获取天气（异步任务），`tz` 变化且已连接时重新校时；`refresh=1` 立即刷新天气）；`ssid_hex` / `pass_hex` / `city_hex` / `tz_hex` 为 UTF-8 字节的偶数长度十六进制串（不能含 NUL / CR / LF，解码后上限 32 / 64 / 32 / 40 字节），可表示含 `;`、`=`、首尾空格的凭据；同一字段同时出现明文与十六进制时按出现顺序以靠后的为准（建议只发其中一种）；字段别名与错误见 8.2（v5.0.0+） |
 | `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset` | 扫描附近网络（阻塞约 2–4 秒，返回 JSON，最多 24 个）/ 强制重连已保存网络（无 SSID 返回 `ERR:no ssid`）/ 立即刷新在线天气 / 清除已保存 SSID 与密码并关闭射频；均回复 `OK`（scan 为 JSON）（v5.0.0+，见 8.2） |
 | `ANIM preset=0..14\|next\|prev` | v5.7.0：选择内置动画预设（0 代码雨 01 / 1 C++ 编译 02 / 2 霓虹示波 03 / 3 黑洞视界 04 / 4 霓虹弹球 05 / 5 智能之眼 06 / 6 JS 编译 07 / 7 PHP 编译 08 / 8 Java 编译 09 / 9 Python 编译 10 / 10 极光流带 11 / 11 星际穿梭 12 / 12 赛博隧道 13 / 13 霓虹立方 14 / 14 心跳脉冲 15），写入 NVS `animPreset`，同时清除自定义帧让所选内置动画立即显示；未知字段返回 `ERR:unknown field`，非法预设 `ERR:bad preset` |
 | `WX style=0..3\|next\|prev` / `WX?` | v5.8.0：切换天气样式（0 晴空卡片 / 1 动态天空 / 2 气象仪表 / 3 雷达回波），写入 NVS `wxStyle`；`WX?` 返回当前天气与样式字段（`style` / `styleName`）；非法样式返回 `ERR:bad style` |
 | `CLOCK ...`（v5.8.1 扩展） | `sec=1..10800` / `mmss=MM:SS` / `min=1..180` 设置倒计时总时长；`cd=reset\|clear` 清空重置；`cdstyle=0..3\|next\|prev` 倒计时动画；`alarm=0..5\|next\|prev\|stop\|test` 选择 / 停止 / 试听报警音；`alarm_en=0\|1` 结束报警开关；`info=0..4\|next\|prev` 日历样式 |
+| `BOOT style=0..3\|next\|prev` | v5.8.2：切换开机动画风格（0 经典霓虹 / 1 极简脉冲 / 2 终端启动 / 3 像素方块），写入 NVS `bootStyle`，下次开机生效；开机动画始终播放、不可关闭；未知字段 `ERR:unknown field`，缺少 `style` 为 `ERR:missing style`，非法值为 `ERR:bad style`；`BOOT?` 查询当前风格与可用风格列表 |
 | `ANIMSTREAM` | 自动切到动画页并持久化；回复 `OK` 后进入二进制推帧模式（见 8.1；固件无屏幕 / 画布时返回 `ERR:no display` / `ERR:no anim buffer`）（v4.0.0+） |
 | `ANIMCLEAR` | 清除已收到的自定义动画帧，动画页回到当前所选内置动画（v4.0.0+；v5.3 起为 `animPreset` 对应动画） |
-| `FACTORY` | 恢复出厂并重启（执行 `prefs.clear()` 清空全部配置：按键、映射、自定义、声音、`dispPage` / `dispAuto` / `dispBright` 以及 v5 的 WiFi / 在线天气 / 时区 / `ledOn` / `bootAnim`） |
+| `FACTORY` | 恢复出厂并重启（执行 `prefs.clear()` 清空全部配置：按键、映射、自定义、声音、`dispPage` / `dispAuto` / `dispBright` 以及 v5 的 WiFi / 在线天气 / 时区 / `ledOn` / v5.8.2 的 `bootStyle` / `bootCount` / `crashStreak` 等） |
 
 返回约定：
 
@@ -1314,7 +1387,7 @@ python pc-tool/pc-agent.py --yield-port
 - 事件：
   - `SOUND:...`、`BTN_ACTION ...`、`BRIGHTNESS:n`、`WHEEL:n`（旧辅助程序使用的这几类输出保持原样）
   - `DISP:PAGE=n`：v4.0.0 在长按编码器切页时上报；v5.0.0 在屏幕系统菜单“显示页面”里短按确认时上报（`n` 为 0–4）；
-    **v5.1.0 起编码器双击切页也会上报**（菜单确认同样上报），普通模式 `n` 为 0–4，手柄模式可为 0–5（游戏页）；
+    **v5.1.0 起编码器双击切页也会上报**（菜单确认同样上报），普通模式跳过游戏页，手柄模式可为 0–7（含第 5 页游戏中心）；
     v5.3.0 游戏页长按退出回到最近普通页时也上报 `DISP:PAGE=n`（`DISP` 命令、自动轮播与配置工具设置页面都不上报；配置工具通过 `DISP?` 刷新）
   - `GAME:SEL=n`：v5.3.0 游戏页内双击编码器切换游戏时上报（`0`=DiRT Rally 2.0，`1`=欧卡2，`2`=CS2）
 
@@ -1349,6 +1422,14 @@ python pc-tool/pc-agent.py --yield-port
 > **v5.6.1 追加**：`protocol` 升为 **`10`**，`caps` 追加 `perf-stats`；新增 `PERF?` / `PERF reset` 性能诊断命令。其余命令与字段与 v5.6.0 完全一致（`protocol 9` 新增 `MUSIC?` 的 `level/beat/audioActive/spectrum[16]` 与 `music-spectrum` 能力位保持不变）。
 >
 > **v5.6.2 追加**：`protocol` 保持 **`10`**，无新增命令 / 能力位；`PERF?` 追加 `hidGuards` 字段（`PERF reset` 同时清零）；`LOCK` 自动解锁改为仅对 DTR 持续 ≥4s 的连接断开生效；其余命令与字段与 v5.6.1 完全一致。
+>
+> **v5.7.0 ~ v5.8.1 追加（均保持 `protocol 10`）**：`ANIM preset` 扩展到 0–14、`animPresets[]` 15 项；新增 `WX style=` / `WX?` / `weatherStyles[]`；`MUSIC style` 支持 0–5、`CLOCK style` 支持 0–6，`clockStyles[]` / `musicStyles[]` 扩展；`CLOCK` 新增秒表 / 倒计时工具命令，v5.8.1 追加 `sec=` / `mmss=` / `cd=` / `cdstyle=` / `alarm=` / `alarm_en=` / `info=` 及 `countdownStyles[]`（4）/ `alarmSounds[]`（6）/ `clockInfoStyles[]`（5）；`DISP?` / `WIFI?` 追加对应样式字段。
+>
+> **v5.8.2 追加**：`protocol` 升为 **`11`**（向后兼容，旧字段全部保留）：
+> - 新增 `BOOT?`（当前开机动画风格 + `alwaysOn:true` + `styles[]`）与 `BOOT style=0..3|next|prev`（写 NVS `bootStyle`）；`INFO?` / `WIFI?` 追加 `bootStyle` / `bootStyleName`，`INFO?` 追加 `bootStyles[]` 与 `bootAnim:true`（兼容字段）；
+> - `INFO?` 追加 `serial` / `manufacturer` / `product`（USB 身份）；`INFO?` 与 `STATUS?` 追加 `resetReason` / `bootCount` / `crashStreak` / `safeMode`；`WIFI?` 追加 `wxFetching`；
+> - `WIFI` 新增 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`（UTF-8 十六进制，非法值返回 `ERR:bad ssid_hex` / `bad pass_hex` / `bad city_hex` / `bad tz_hex`），旧明文字段兼容；
+> - `caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`；`CONFIG_VERSION` 保持 5，NVS 新增 `bootStyle` / `bootCount` / `crashStreak`，移除 `bootAnim` 开关（旧键被忽略）。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 
@@ -1372,28 +1453,41 @@ python pc-tool/pc-agent.py --yield-port
 
 #### `WIFI ...` 参数与校验
 
-命令格式：`WIFI key=value;key=value;...`（`key=value` 以 `;` 分隔，值不能包含 `;`，首尾空白会被去掉）。
+命令格式：`WIFI key=value;key=value;...`（`key=value` 以 `;` 分隔）。
 可只传需要修改的字段；没有配置字段（例如只有 `refresh=1`）时不会写 NVS。
+
+> **v5.8.2 十六进制凭据**：明文 `ssid` / `pass` / `city` / `tz` 仍兼容，但明文值里不能出现 `;`（分号）且 `tz` 会去掉首尾空白；
+> 若 SSID / 密码 / 城市 / 时区包含 `;`、`=` 或首尾空格，请改用对应的十六进制字段 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex`：
+> 值为 UTF-8 字节的偶数长度十六进制串（如 `pass_hex=6120623b63` 表示 `a b;c`），解码后不能含 NUL（`0x00`；配置工具另外禁止回车 / 换行），
+> 长度上限分别为 32 / 64 / 32 / 40 **字节**（按解码后的 UTF-8 字节计，不是字符数）。十六进制字段与明文字段一样遵守
+> “`pass` 键出现才更新密码、省略保留原密码”的规则；同一字段两种写法同时出现时按命令中的顺序后者覆盖前者。
+> 注意：十六进制字段的值本身不能带空格 / 分号（键值解析会裁掉首尾空白），需要空格 / 分号请编码进十六进制。
 
 | 字段（别名） | 取值 / 限制 | 说明 |
 | --- | --- | --- |
-| `on`（`enabled` / `wifi`） | `1/0`、`true/false`、`on/off` | WiFi 总开关 `wifiOn`；关闭立即断开射频，开启立即连接 |
+| `on`（`enabled` / `wifi`） | `1/0`、`true/false`、`on/off` | WiFi 总开关 `wifiOn`；关闭立即断开射频，开启立即连接；安全模式下开启会退出安全启动 |
 | `ssid` | 最多 32 字节，可为空串 | 网络名称；为空时视为未配置（射频关闭，`state:"noconfig"`） |
+| `ssid_hex` | v5.8.2：偶数长度十六进制，解码后 ≤32 字节，可为空串 | 同 `ssid`，可含分号 / 等号 / 首尾空格；非法返回 `ERR:bad ssid_hex` |
 | `pass`（`password`） | 最多 64 字节，可为空串 | **只有出现 `pass` 键（即使为空）才更新密码**；空密码 = 开放网络；省略 `pass` 保留已保存密码 |
+| `pass_hex` | v5.8.2：偶数长度十六进制，解码后 ≤64 字节，可为空串 | 同 `pass`（出现即更新密码，`pass_hex=` 空串 = 开放网络）；非法返回 `ERR:bad pass_hex` |
 | `city` | 最多 32 字节，可为空串 | 天气城市名（地理编码 + 显示）；为空且无经纬度时显示“当前位置” |
+| `city_hex` | v5.8.2：偶数长度十六进制，解码后 ≤32 字节，可为空串 | 同 `city`；非法返回 `ERR:bad city_hex` |
 | `lat` / `lon` | 严格十进制，纬度 -90..90、经度 -180..180；空串表示清除 | 二者都非空时直接按坐标查询；只填一个会导致天气报错 `latlon incomplete` |
 | `wx`（`weather`） | `1/0`、`true/false`、`on/off` | 在线天气开关 `wxOn` |
 | `wxinterval`（`interval`） | 整数 5–120 | 在线天气刷新间隔（分钟） |
 | `tz` | 1–40 字节（去掉首尾空白后） | POSIX 时区规则，默认 `CST-8`（北京时间） |
+| `tz_hex` | v5.8.2：偶数长度十六进制，解码后 1–40 字节 | 同 `tz`（不去空白）；非法返回 `ERR:bad tz_hex` |
 | `refresh` | `1/0`、`true/false`、`on/off` | `refresh=1` 等同 `WIFI refresh`，立即请求刷新在线天气 |
 
 - 校验失败返回：`ERR:empty`（没有任何 `key=value`）、`ERR:bad on` / `bad wx` / `bad refresh`、`ERR:ssid too long`、`ERR:pass too long`、
-  `ERR:city too long`、`ERR:bad lat` / `bad lon`、`ERR:bad interval`、`ERR:bad tz`、`ERR:unknown field`。任一字段失败整条命令不生效。
+  `ERR:city too long`、`ERR:bad ssid_hex` / `bad pass_hex` / `bad city_hex` / `bad tz_hex`、`ERR:bad lat` / `bad lon`、`ERR:bad interval`、`ERR:bad tz`、`ERR:unknown field`。任一字段失败整条命令不生效。
+- 十六进制解码限制：空串允许（表示清空），奇数长度 / 非十六进制字符（含被键值解析裁掉的空格）/ 解码后含 NUL（`0x00`）或超过字节上限均返回 `ERR:bad *_hex`。
+- 明文兼容说明：`ssid` / `pass` / `city` 的值不能包含 `;`（否则会被当成分隔符切分），首尾空白与 `tz` 的空格会被键值解析去掉；`;` 与首尾空格请用十六进制字段。
 - 成功回复 `OK`，写入 NVS 并立即应用：
-  - `on` / `ssid` / `pass` 变化，或 `on=0` / `ssid=` 为空：立即重连或断开射频；
-  - `city` / `lat` / `lon` 变化：清空地理编码缓存并立即重新获取天气；`wx` 打开或 `wxinterval` 变化：重新计时并尽快获取；
-  - `tz` 变化且当前已连接：重新启动 NTP 校时；
-  - `refresh=1`：设置强制刷新标志（真正拉取需 WiFi 已连接且在线天气开启）。
+  - `on` / `ssid`（含 `ssid_hex`）/ `pass`（含 `pass_hex`）变化，或 `on=0` / `ssid=` 为空：立即重连或断开射频；安全启动下满足其一即退出安全模式；
+  - `city`（含 `city_hex`）/ `lat` / `lon` 变化：清空地理编码缓存、递增配置代次（丢弃进行中的旧天气结果）并立即重新获取天气；`wx` 打开或 `wxinterval` 变化：重新计时并尽快获取；
+  - `tz`（含 `tz_hex`）变化且当前已连接：重新启动 NTP 校时；
+  - `refresh=1`：设置强制刷新标志（真正拉取需 WiFi 已连接且在线天气开启，天气由后台任务异步获取）。
 - `WIFI?` 永不回传密码；`pass=` 只能由上位机显式发送。
 
 ```text
@@ -1494,14 +1588,16 @@ JSON:{"networks":[{"ssid":"MyWiFi","rssi":-52,"enc":1},{"ssid":"Guest","rssi":-7
 | 电脑状态 / 动画页一直显示等待提示 | 没运行 `pc-agent.py`，或数据未推送 | 运行 `python pc-tool/pc-agent.py`（GIF 加 `--gif`，见 5.5）；天气页可改用设备端在线 WiFi（见下） |
 | 屏幕不显示 WiFi / 天气 / 时间，NET 页提示未配置 | 还没在配置工具填写 WiFi，或连接失败 | “设备 / 备份”页“WiFi 与在线数据”卡片填 SSID / 密码并点“保存并应用 WiFi”；发 `WIFI?` 看 `state` 与 `err`（见 5.2） |
 | WiFi 保存后一直连不上 | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 重新扫描选择网络并核对密码；看 `WIFI?` 的 `state` / `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
-| 在线天气 / AQI 不更新 | WiFi 未连上、在线天气开关关闭，或正在推 GIF | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；系统菜单“在线天气”打开；失败 30 秒后自动重试；推流期间暂停刷新 |
+| 在线天气 / AQI 不更新 | WiFi 未连上、在线天气开关关闭，或正在推 GIF | 确认 `WIFI?` 的 `state` 为 `connected` 且 `wx` 为 `true`；系统菜单“在线天气”打开；失败 30 秒后自动重试；推流期间暂停发起新刷新（v5.8.2 起天气在后台任务获取，不阻塞界面） |
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh` / 配置工具按钮），或停掉带 `--city/--lat/--lon` 的 `pc-agent.py` |
 | 时间显示 `--` / `WIFI?` 的 `timeSynced:false` | NTP 尚未同步（刚连上 WiFi），或 `tz` 不是合法 POSIX 规则 | 等几秒后重发 `WIFI?`；确认 `tz` 为 `CST-8` 这类 POSIX 写法（不是 `UTC+8`） |
-| 开机动画想跳过 / 想关掉 | 默认约 5 秒（LED + 蜂鸣器 + 进度条） | 系统菜单把“开机动画”设为关（或 `bootAnim=false`）；`FACTORY` / 恢复出厂会恢复默认开启 |
-| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0+ 固件（当前 v5.2.0）并把“界面版本”切到 `v5.2.0` |
+| 开机动画想跳过 / 想关掉 | v5.8.2 起开机动画**固定播放、不可关闭** | 只能换风格不能关：系统菜单第 8 项「开机动画」/ `BOOT style=0..3` 在经典霓虹（5s）/ 极简脉冲（3.2s）/ 终端启动（3.6s）/ 像素方块（3.2s）间切换；旧 NVS `bootAnim` 开关已移除并被忽略 |
+| 设备反复重启 / WiFi 连不上导致重启 | 连续 3 次异常重启（panic / 看门狗 / 掉电）后进入安全启动 | `INFO?` / `STATUS?` 看 `resetReason` / `crashStreak` / `safeMode`；安全启动时跳过 WiFi，默认仍可当键盘 / 手柄用并可用配置工具改配置；在菜单打开「WiFi 开关」、发 `WIFI on=1` / `WIFI connect` 或重新保存 WiFi 凭据即可退出；稳定运行 60 秒后异常计数清零。若仍反复重启，看串口启动日志 `[BOOT] reset=...` 定位 |
+| 串口设备名变成 `ESP32-S3 MacroPad`、序列号 `MP-xxxxxxxxxxxx` | v5.8.2 设置 USB 产品名 / 厂商名 / 序列号 | 正常现象；设备管理器与 `INFO?` 的 `product` / `manufacturer` / `serial` 一致 |
+| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0+ 固件（当前 v5.8.2）并把“界面版本”切到 `v5.8.2` |
 | 配置工具总连不上 / 串口被 `pc-agent.py` 占用 | 常规模式独占串口 | 改用 `pc-agent.py --yield-port`（推送后释放串口），或运行 `install-autostart.ps1` 安装默认共享串口的开机自启（见 5.5）；GIF 推流不能共享 |
 | `pc-agent.py` 开机没有自动运行 | 未安装自启 / Python 路径或依赖变化 / 启动失败 | 重新运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`，查看 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`；`-Remove` 卸载 |
-| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.2.0）；`INFO?` 需含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.8.2）；`INFO?` 需含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具或串口监视器占着 COM 口 | 关闭占用程序；用 `--list-ports` 确认端口，`--port COMx` 指定 |
 | 电脑状态页 CPU / GPU 温度显示 `--` | Windows 上 psutil 无 CPU 温度；GPU 非 NVIDIA 或缺 `nvidia-smi` | 正常现象，其余数据不受影响 |
 | 推 GIF 很慢 / 几乎不动 | 板子走 CH340/CP2102 等 UART 口，115200 带宽不足 | 改用板子的原生 USB 口（VID `0x303A`，`pc-agent.py` 自动优先） |
@@ -1574,7 +1670,7 @@ A：分两类数据来源：
 **Q：`pc-agent.py` 报错“固件过旧”或直接退出（退出码 2）？**
 
 A：`pc-agent.py` 启动时会发 `PING` + `INFO?`，要求 `protocol >= 3` 且 `caps` 含 `display`，即 **v4.0.0+ 固件**。
-请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.2.0），并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Partition Scheme = Huge APP`。
+请烧录 `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino`（v5.8.2）或用网页烧录工具写入 Release 的 `-merged.bin`，并确认已安装 LovyanGFX 库、`PSRAM = OPI PSRAM`、`Partition Scheme = Huge APP`。
 旧固件无法接收 `DISP` / `PC` / `WEA` / `ANIMSTREAM` 命令，配置工具请切到对应的旧界面版本。
 
 **Q：`pc-agent.py` 报 `PermissionError` / 串口被占用？**
@@ -1725,14 +1821,16 @@ A：按顺序检查：
 A：v5.0.0 起长按编码器中间按键 **≥ 0.65 秒**打开系统菜单（v4 是长按直接切页）；**v5.1.0 起新增编码器双击切换页面**：
 正常状态下**双击**（两次短按间隔 ≤ 0.32 秒）切到下一个可用显示页面，写入 NVS 并上报 `DISP:PAGE=n`；手柄模式下包含第 6 页游戏模式，其他模式跳过游戏页。
 **单击**仍执行原配置的编码器动作，但需要等待约 0.32 秒双击判定结束后才触发；**长按 ≥ 0.65 秒**打开菜单且优先于单 / 双击。
-菜单内：旋转移动 / 调值，短按确认 / 进入（立即响应），长按返回 / 取消 / 退出。可切换显示页面（普通 5 页；手柄模式额外有游戏模式）、自动轮播、
-背光亮度（±5 实时预览，短按保存、长按取消）、WiFi 开关、在线天气、立即刷新天气、开机动画、按键声音、LED 指示灯、清除自定义动画、恢复出厂设置。
+菜单内：旋转移动 / 调值，短按确认 / 进入（立即响应），长按返回 / 取消 / 退出。可切换显示页面（普通 7 页；手柄模式额外有游戏模式共 8 页）、自动轮播、
+背光亮度（±5 实时预览，短按保存、长按取消）、WiFi 开关、在线天气、天气样式、立即刷新天气、开机动画风格（4 种）、按键声音、LED 指示灯、动态屏保、表盘 / 倒计时 / 播放器样式、清除自定义动画、恢复出厂设置。
 菜单打开时暂停自动轮播，编码器旋转 / 按下只操作菜单、不输出 HID。详见 5.3。
 
 **Q：开机动画怎么关掉？关掉后还能恢复吗？**
 
-A：开机动画默认开启（约 5 秒：LED 节奏 + 18 音蜂鸣器旋律 + 中文进度条）。长按编码器打开系统菜单，把“开机动画”切到关（写入 NVS `bootAnim=false`），
-下次开机只显示“跳过开机动画”约 350ms；在菜单里再打开即可恢复。恢复出厂设置会把它恢复为默认开启。
+A：v5.8.2 起开机动画**始终播放、不可关闭**（旧 `bootAnim` 开关与“跳过开机动画”已移除），但提供 4 种可切换风格：
+`0` 经典霓虹（约 5 秒，LED 节奏 + 18 音旋律 + 中文进度条）、`1` 极简脉冲（3.2 秒，5 音）、`2` 终端启动（3.6 秒，7 音，BIOS 日志风格）、`3` 像素方块（3.2 秒，8 音）。
+长按编码器打开系统菜单第 8 项「开机动画」循环切换，或发 `BOOT style=0..3|next|prev`、在配置工具“屏幕显示”里选择，写入 NVS `bootStyle`，下次开机生效；
+恢复出厂设置会回到默认的经典霓虹。
 
 **Q：自定义 GIF 动画断电后还在吗？**
 
