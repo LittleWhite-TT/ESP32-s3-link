@@ -163,6 +163,15 @@
  *   - 桌面助手 Assistant：设备内置 HTTP 服务（端口 80）：手机 / 电脑网页遥控页面 / 亮度、发送中文通知（屏幕弹窗 + 蜂鸣）、
  *     番茄钟、待办清单（LittleFS 持久化）、快捷文本（USB HID 键盘输入 ASCII）
  *   - INFO? 追加 fs / ota / profiles / assistant 相关字段与能力位：ota / littlefs / anim-store / profiles / assistant
+ *
+ * v5.9.1 变更要点（桌面助手通知弹窗修复与重设计，protocol 12 不变）：
+ *   - 修复通知 / OTA 浮层频闪：浮层改为在 uiPush() 里先合成进离屏画布 ui，再整帧一次 pushSprite 推屏，
+ *     不再在推帧之后直接刷 tft 被下一帧擦掉；自定义动画帧（displayPushAnimFrame 直接 pushImage）仍叠加到 tft
+ *   - assistantDisplayTick() 只负责在通知出现 / 滑入滑出动画期间 / 到期、OTA 状态或进度变化时请求重绘
+ *   - 通知弹窗重新设计：居中深蓝卡片（投影 / 顶部高光 / 双层主题色描边 / 左侧发光竖条），
+ *     呼吸圆点 + “通知” + ASSISTANT 标题行、分隔线、最多 3 行自动换行正文、底部剩余时间进度条；
+ *     滑入 220ms ease-out / 滑出 180ms ease-in 动画，卡片高度随行数自适应
+ *   - OTA 进度浮层同步换新外观（标题 + 百分比 + 渐变进度条 + 提示），完成 / 失败状态共用同一套卡片样式
  */
 
 #include <Preferences.h>
@@ -192,7 +201,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.9.0"
+#define FW_VERSION "5.9.1"
 #define FW_BUILD   "2026-12-21"
 #define FW_PROTOCOL 12
 
@@ -1016,7 +1025,11 @@ bool assistantRoutesRegistered = false;
 bool assistantWifiPrev = false;
 char assistantNotice[160] = "";
 uint32_t assistantNoticeUntil = 0;
+uint32_t assistantNoticeStart = 0;
+uint32_t assistantNoticeDurMs = 4000;
 uint32_t assistantNoticeLastDraw = 0;
+const uint32_t ASSISTANT_SLIDE_IN_MS = 220;
+const uint32_t ASSISTANT_SLIDE_OUT_MS = 180;
 bool assistantPomoRunning = false;
 bool assistantPomoPaused = false;
 uint8_t assistantPomoPhase = 0;                   // 0 专注 / 1 休息
@@ -2137,7 +2150,9 @@ void showAssistantNotice(const String& textIn, bool beep, uint32_t durationMs) {
     t = t.substring(0, cut);
   }
   strlcpy(assistantNotice, t.c_str(), sizeof(assistantNotice));
-  assistantNoticeUntil = millis() + durationMs;
+  assistantNoticeStart = millis();
+  assistantNoticeDurMs = durationMs ? durationMs : 4000UL;
+  assistantNoticeUntil = assistantNoticeStart + assistantNoticeDurMs;
   assistantNoticeLastDraw = 0;
   if (beep) tone(BUZZER_PIN, 2200, 130);
   disp.dirty = true;
@@ -2468,36 +2483,81 @@ void assistantTick(uint32_t now) {
     }
   }
 }
+static inline bool assistantNoticeActive(uint32_t now) {
+  return assistantNotice[0] && (int32_t)(assistantNoticeUntil - now) > 0;
+}
+static inline bool assistantOverlaySliding(uint32_t now) {
+  if (!assistantNoticeActive(now)) return false;
+  const uint32_t elapsed = now - assistantNoticeStart;
+  const uint32_t remain = (uint32_t)(assistantNoticeUntil - now);
+  return elapsed < ASSISTANT_SLIDE_IN_MS || remain < ASSISTANT_SLIDE_OUT_MS;
+}
+static inline bool assistantOverlayAnimating(uint32_t now) {
+  if (assistantOverlaySliding(now)) return true;
+  if (otaState == OTA_DOWNLOADING) return true;
+  if (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) return true;
+  if (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500) return true;
+  return false;
+}
+
+// v5.9.1：浮层已改为合成进离屏画布（随页面整帧一次推送），这里只负责请求重绘：
+// 通知出现 / 滑入滑出动画期间 / 到期时标记 dirty，页面重绘时自动带上浮层，不再直接刷 tft 造成频闪。
 void assistantDisplayTick(uint32_t now) {
   if (!disp.present) return;
-  if (assistantNotice[0] && (int32_t)(assistantNoticeUntil - now) > 0) {
-    if (!assistantNoticeLastDraw || (uint32_t)(now - assistantNoticeLastDraw) >= 120) {
-      assistantNoticeLastDraw = now;
-      assistantOverlayPush(&tft);
+  static bool noticeShown = false;
+  static bool otaOverlayShown = false;
+  static int otaOverlayProgress = -1;
+  static OtaState otaOverlayState = OTA_IDLE;
+  const bool noticeAlive = assistantNoticeActive(now);
+  if (noticeAlive) {
+    const uint32_t elapsed = now - assistantNoticeStart;
+    const uint32_t remain = (uint32_t)(assistantNoticeUntil - now);
+    const bool animating = elapsed < ASSISTANT_SLIDE_IN_MS || remain < ASSISTANT_SLIDE_OUT_MS;
+    bool wantRedraw = false;
+    if (!noticeShown) {
+      noticeShown = true;
+      wantRedraw = true;
+    } else if (animating && (uint32_t)(now - assistantNoticeLastDraw) >= 33UL) {
+      wantRedraw = true;
     }
-  } else if (assistantNotice[0]) {
-    assistantNotice[0] = '\0';
+    if (wantRedraw) {
+      assistantNoticeLastDraw = now;
+      disp.dirty = true;
+      disp.lastDraw = 0;
+      menuNeedsRedraw = true;
+      if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
+    }
+  } else if (noticeShown || assistantNotice[0]) {
+    noticeShown = false;
+    if (assistantNotice[0]) assistantNotice[0] = '\0';
     assistantNoticeLastDraw = 0;
     disp.dirty = true;
     disp.lastDraw = 0;
     menuNeedsRedraw = true;
     if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
   }
-  static bool otaOverlayShown = false;
-  bool otaShow = (otaState == OTA_DOWNLOADING) ||
-                 (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) ||
-                 (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500);
+  const bool otaShow = (otaState == OTA_DOWNLOADING) ||
+                       (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) ||
+                       (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500);
   if (otaShow) {
-    otaOverlayShown = true;
-    if (!assistantLastOtaDraw || (uint32_t)(now - assistantLastOtaDraw) >= 150) {
-      assistantLastOtaDraw = now;
-      assistantOverlayPush(&tft);
+    const int prog = (otaState == OTA_DOWNLOADING) ? otaProgress : -1;
+    if (!otaOverlayShown || otaOverlayProgress != prog || otaOverlayState != otaState) {
+      otaOverlayShown = true;
+      otaOverlayProgress = prog;
+      otaOverlayState = otaState;
+      disp.dirty = true;
+      disp.lastDraw = 0;
+      menuNeedsRedraw = true;
+      if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
     }
   } else if (otaOverlayShown) {
     otaOverlayShown = false;
+    otaOverlayProgress = -1;
+    otaOverlayState = OTA_IDLE;
     disp.dirty = true;
     disp.lastDraw = 0;
     menuNeedsRedraw = true;
+    if (disp.page == DPAGE_ANIM && animHasFrame) animFrameDirty = true;
   }
 }
 
@@ -4109,10 +4169,11 @@ void cmdPerfQuery() {
 
 static void uiPush() {
   if (!disp.canvasReady) return;
+  // v5.9.1：通知 / OTA 浮层先画进离屏画布，再整帧一次推屏——不再“推帧→直接刷 tft→下一帧又擦掉”造成频闪
+  assistantOverlayPush(ui);
   const uint32_t t0 = micros();
   canvas.pushSprite(0, 0);
   perfNotePush((uint32_t)(micros() - t0));
-  assistantOverlayPush(&tft);   // v5.9.0：通知 / OTA 进度浮层叠加在所有页面上
 }
 
 // v5.2 主题辅助：RGB565 插值（t=0 -> a，t=255 -> b）
@@ -4513,7 +4574,7 @@ static void drawOverlayToast(uint32_t now) {
   drawOverlayToastOn(ui, now);
 }
 
-// ================= v5.9.0 助手通知 / OTA 进度浮层（直接画在 tft 上） =================
+// ================= v5.9.0 助手通知 / OTA 进度浮层（v5.9.1：画进离屏画布，随整帧推送，无频闪） =================
 static void overlayWrapText(lgfx::LovyanGFX* g, const char* text, int maxW, char lines[][64], int& lineCount, int maxLines) {
   lineCount = 0;
   char cur[64] = "";
@@ -4565,64 +4626,138 @@ static void overlayWrapText(lgfx::LovyanGFX* g, const char* text, int maxW, char
   if (lineCount == 0) { strlcpy(lines[0], "", 64); lineCount = 1; }
 }
 
+// 浮层卡片通用底：投影 + 深蓝主体 + 顶部高光 + 主题色双层描边 + 左侧发光竖条
+static void overlayDrawCard(lgfx::LovyanGFX* g, int x, int y, int w, int h, uint16_t accent, uint16_t body, uint16_t bodyHi, uint16_t shadow) {
+  g->fillRoundRect(x + 2, y + 3, w, h, 11, shadow);
+  g->fillRoundRect(x, y, w, h, 11, body);
+  g->fillRoundRect(x + 3, y + 1, w - 6, 2, 1, bodyHi);
+  g->drawRoundRect(x, y, w, h, 11, blend565(accent, body, 110));
+  g->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 10, blend565(accent, body, 55));
+  g->fillRoundRect(x + 4, y + 10, 3, h - 20, 1, accent);
+  g->fillRoundRect(x + 4, y + 10, 1, h - 20, 1, blend565(accent, C_TEXT, 110));
+}
+
+// 画到指定目标：uiPush() 里传入画布 ui（随整帧推送，无频闪）；自定义动画帧直接推 tft 时传入 &tft
 static void assistantOverlayPush(lgfx::LovyanGFX* g) {
   if (!g) return;
   const uint32_t now = millis();
+  const uint16_t body = rgb565(13, 21, 44);
+  const uint16_t bodyHi = rgb565(30, 48, 88);
+  const uint16_t shadow = rgb565(2, 4, 10);
+  const uint16_t lineCol = rgb565(30, 44, 78);
+
   // OTA 进度 / 结果浮层优先
-  bool otaShow = (otaState == OTA_DOWNLOADING) ||
-                 (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) ||
-                 (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500);
+  const bool otaShow = (otaState == OTA_DOWNLOADING) ||
+                       (otaState == OTA_ERROR && (uint32_t)(now - otaErrorAt) < 5000) ||
+                       (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) < 1500);
   if (otaShow) {
-    const uint16_t boxBg = rgb565(10, 16, 34);
-    const int x = 12, y = 34, w = 136, h = 58;
-    g->fillRoundRect(x, y, w, h, 8, boxBg);
-    g->drawRoundRect(x, y, w, h, 8, C_CYAN);
+    const uint16_t accent = (otaState == OTA_ERROR) ? rgb565(255, 110, 120) : C_CYAN;
+    const int w = 146, h = 66, x = (TFT_WIDTH - w) / 2, y = (TFT_HEIGHT - h) / 2;
+    overlayDrawCard(g, x, y, w, h, accent, body, bodyHi, shadow);
     g->setFont(cnFont());
     g->setTextSize(1.0f);
     g->setTextDatum(lgfx::textdatum_t::top_left);
-    g->setTextColor(C_TEXT, boxBg);
     if (otaState == OTA_DOWNLOADING) {
+      g->setTextColor(accent, body);
       char lb[48];
       snprintf(lb, sizeof(lb), "OTA 升级 %s", otaTargetTag[0] ? otaTargetTag : "");
-      g->drawString(lb, x + 8, y + 7);
-      const int bw = w - 16;
-      g->fillRoundRect(x + 8, y + 27, bw, 8, 4, rgb565(32, 44, 78));
-      int fw = (int)((long)bw * (otaProgress < 0 ? 0 : (otaProgress > 100 ? 100 : otaProgress)) / 100);
-      if (fw > 0) g->fillRoundRect(x + 8, y + 27, fw, 8, 4, C_CYAN);
-      char pb[24];
-      snprintf(pb, sizeof(pb), "%d%% 请勿断电", otaProgress);
-      g->drawString(pb, x + 8, y + 40);
+      g->drawString(lb, x + 13, y + 8);
+      int p = otaProgress < 0 ? 0 : (otaProgress > 100 ? 100 : otaProgress);
+      char pb[12];
+      snprintf(pb, sizeof(pb), "%d%%", p);
+      g->setTextDatum(lgfx::textdatum_t::top_right);
+      g->setTextColor(C_TEXT, body);
+      g->drawString(pb, x + w - 10, y + 8);
+      g->setTextDatum(lgfx::textdatum_t::top_left);
+      const int bx = x + 13, bw = w - 25, by = y + 31, bh = 8;
+      g->fillRoundRect(bx, by, bw, bh, 4, rgb565(26, 38, 70));
+      int fw = (bw * p) / 100;
+      if (fw > 0) {
+        if (fw < bh) fw = bh;
+        g->fillRoundRect(bx, by, fw, bh, 4, accent);
+        g->fillRoundRect(bx + 2, by + 1, fw - 4, 2, 1, blend565(accent, C_TEXT, 120));
+      }
+      g->setFont(&lgfx::fonts::Font0);
+      g->setTextColor(C_DIM, body);
+      g->drawString("DOWNLOADING - DO NOT POWER OFF", bx, y + 46);
     } else if (otaState == OTA_DONE) {
-      g->drawString("OTA 完成", x + 8, y + 10);
-      g->drawString("正在重启...", x + 8, y + 30);
+      g->setTextColor(C_GREEN, body);
+      g->drawString("OTA 完成", x + 13, y + 10);
+      g->setTextColor(C_DIM, body);
+      g->drawString("校验通过，正在重启...", x + 13, y + 34);
     } else {
-      g->setTextColor(rgb565(255, 140, 140), boxBg);
-      g->drawString("OTA 失败", x + 8, y + 7);
+      g->setTextColor(accent, body);
+      g->drawString("OTA 失败", x + 13, y + 8);
       char eb[64];
-      fitUtf8(eb, sizeof(eb), otaMsg[0] ? otaMsg : "unknown", 18, true);
-      g->setTextColor(C_TEXT, boxBg);
-      g->drawString(eb, x + 8, y + 26);
-      g->drawString("详见 OTA? 或串口日志", x + 8, y + 42);
+      fitUtf8(eb, sizeof(eb), otaMsg[0] ? otaMsg : "unknown", 20, true);
+      g->setTextColor(C_TEXT, body);
+      g->drawString(eb, x + 13, y + 26);
+      g->setTextColor(C_DIM, body);
+      g->drawString("详见 OTA? 或串口日志", x + 13, y + 44);
     }
     return;
   }
-  if (!assistantNotice[0] || (int32_t)(assistantNoticeUntil - now) <= 0) return;
-  const uint16_t boxBg = rgb565(8, 14, 30);
-  const int x = 8, w = 144, maxW = w - 16;
-  char lines[2][64];
+  if (!assistantNotice[0]) return;
+  const int32_t remainS = (int32_t)(assistantNoticeUntil - now);
+  if (remainS <= 0) return;
+  const uint32_t dur = assistantNoticeDurMs ? assistantNoticeDurMs : 4000UL;
+  const uint32_t remain = (uint32_t)remainS;
+  const uint32_t elapsed = (remain < dur) ? (dur - remain) : 0UL;
+  const uint16_t accent = C_CYAN;
+  const uint16_t accent2 = rgb565(150, 228, 255);
+
+  char lines[3][64];
   int nLines = 0;
   g->setFont(cnFont());
   g->setTextSize(1.0f);
-  overlayWrapText(g, assistantNotice, maxW, lines, nLines, 2);
-  const int h = 12 + nLines * 16;
-  const int y = (TFT_HEIGHT - h) / 2;
-  g->fillRoundRect(x, y, w, h, 8, boxBg);
-  g->drawRoundRect(x, y, w, h, 8, C_CYAN);
-  g->fillCircle(x + 10, y + 10, 2, C_CYAN);
+  const int w = 148, x = (TFT_WIDTH - w) / 2;
+  const int tx = x + 13, maxW = w - 24;
+  overlayWrapText(g, assistantNotice, maxW, lines, nLines, 3);
+  const int h = 42 + nLines * 16;
+  // 滑入（ease-out cubic，从上方落入）/ 滑出（ease-in，向上收起）
+  int oy = 0;
+  if (elapsed < ASSISTANT_SLIDE_IN_MS) {
+    const float u = (float)elapsed / (float)ASSISTANT_SLIDE_IN_MS;
+    const float inv = 1.0f - u;
+    oy -= (int)(inv * inv * inv * (float)(h + 12));
+  }
+  if (remain < ASSISTANT_SLIDE_OUT_MS) {
+    const float u = 1.0f - (float)remain / (float)ASSISTANT_SLIDE_OUT_MS;
+    oy -= (int)(u * u * (float)(h + 12));
+  }
+  const int y = (TFT_HEIGHT - h) / 2 + oy;
+  if (y + h < 0 || y > TFT_HEIGHT) return;
+  overlayDrawCard(g, x, y, w, h, accent, body, bodyHi, shadow);
+  // 标题行：呼吸圆点 + “通知” + 右侧 ASSISTANT
+  const bool pulse = ((now / 240UL) & 1U) != 0;
+  if (pulse) g->drawCircle(tx + 2, y + 13, 4, blend565(accent, body, 130));
+  g->fillCircle(tx + 2, y + 13, pulse ? 3 : 2, accent);
   g->setTextDatum(lgfx::textdatum_t::top_left);
-  g->setTextColor(C_TEXT, boxBg);
+  g->setTextColor(accent, body);
+  g->drawString("通知", tx + 9, y + 7);
+  g->setFont(&lgfx::fonts::Font0);
+  g->setTextSize(1.0f);
+  g->setTextDatum(lgfx::textdatum_t::top_right);
+  g->setTextColor(blend565(accent, body, 160), body);
+  g->drawString("ASSISTANT", x + w - 10, y + 9);
+  // 分隔线
+  g->fillRect(tx, y + 24, w - 23, 1, lineCol);
+  // 正文（最多 3 行）
+  g->setFont(cnFont());
+  g->setTextSize(1.0f);
+  g->setTextDatum(lgfx::textdatum_t::top_left);
+  g->setTextColor(C_TEXT, body);
   for (int i = 0; i < nLines; i++) {
-    g->drawString(lines[i], x + 8, y + 5 + i * 16);
+    g->drawString(lines[i], tx, y + 29 + i * 16);
+  }
+  // 底部剩余时间进度条
+  const int bx = tx, bw = w - 24, by = y + h - 9;
+  g->fillRoundRect(bx, by, bw, 3, 1, rgb565(26, 38, 70));
+  int fw = (int)((long)bw * (long)(remain > dur ? dur : remain) / (long)dur);
+  if (fw > 0) {
+    if (fw < 3) fw = 3;
+    g->fillRoundRect(bx, by, fw, 3, 1, accent);
+    g->fillRect(bx + fw - 1, by, 1, 3, accent2);
   }
 }
 
@@ -10495,7 +10630,7 @@ void displayTick(uint32_t now) {
   // 提示到期后 +150ms 内再补绘一次恢复默认底栏，不再无脑 120ms 轮询
   if (uiMode != UI_NORMAL) {
     const bool toastAlive = menuToast[0] && (int32_t)(menuToastUntil + 150UL - now) > 0;
-    const bool slideTick = overlaySliding && (uint32_t)(now - disp.lastDraw) >= 30UL;
+    const bool slideTick = (overlaySliding || assistantOverlaySliding(now)) && (uint32_t)(now - disp.lastDraw) >= 30UL;
     if (menuNeedsRedraw || (toastAlive && (uint32_t)(now - disp.lastDraw) >= 120UL) || slideTick) {
       disp.lastDraw = now;
       disp.dirty = false;
@@ -10518,8 +10653,8 @@ void displayTick(uint32_t now) {
       displayPushAnimFrame();
       return;
     }
-    if (animHasFrame) {                 // 保持最后一帧自定义画面；弹窗入场动画期间补推几帧
-      if (overlaySliding && (uint32_t)(now - disp.lastDraw) >= 30UL) {
+    if (animHasFrame) {                 // 保持最后一帧自定义画面；弹窗 / 通知 / OTA 浮层动画期间补推几帧
+      if ((overlaySliding || assistantOverlayAnimating(now)) && (uint32_t)(now - disp.lastDraw) >= 30UL) {
         disp.lastDraw = now;
         displayPushAnimFrame();
       }

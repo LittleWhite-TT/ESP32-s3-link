@@ -4,6 +4,11 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.9.1 更新（桌面助手通知弹窗修复与重设计）**：
+① **修复通知 / OTA 浮层频闪**：v5.9.0 在 `uiPush()` 推完页面帧后又直接往屏幕刷浮层，且 `assistantDisplayTick()` 每 120ms 再刷一次，页面帧（静态页保活、天气 / 音乐 / 时钟等 20–30fps 页面）不停把浮层擦掉再重画，形成明显频闪。v5.9.1 改为在 `uiPush()` 中先把浮层画进离屏画布 `ui`，再整帧一次 `pushSprite()` 推屏；`assistantDisplayTick()` 只负责在通知出现、滑入 / 滑出动画期间、到期以及 OTA 状态变化时请求重绘；自定义动画帧仍把浮层直接叠加到屏幕。
+② **通知弹窗重新设计**：居中深蓝卡片（投影 + 顶部高光 + 双层主题色描边 + 左侧发光竖条），标题行呼吸圆点 + “通知” + 右侧 `ASSISTANT` + 分隔线，正文按宽度自动换行最多 3 行，底部剩余时间进度条带亮色进度头，卡片高度随行数自适应；滑入 220ms（ease-out）/ 滑出 180ms（ease-in）动画；OTA 进度浮层同步换新（标题 + 百分比 + 渐变进度条 + 提示）。
+③ **版本 / 协议**：固件 / 配置工具 / `pc-agent.py` 升级到 **v5.9.1**，串口 **protocol 12** 不变，向后兼容 v5.9.0；v5.9.0 的自定义 8MB 分区、OTA 无线升级 / 回滚、离线动画、情景配置、HTTP 桌面助手与完整配置备份全部保留。
+
 **v5.9.0 更新（补短板 + 桌面小助手）**：
 ① **8MB 分区重划 + OTA 无线升级 + 回滚**：自定义 `partitions.csv`（双 OTA 槽 `app0` / `app1` 各 2.625MB + LittleFS `spiffs` 2.625MB + coredump，适配 8MB / 16MB Flash 模组）；`OTA?` / `OTA check` / `OTA update [tag=vX.Y.Z]` 由独立任务从 Pages / raw 镜像清单下载应用固件写入备用分区，屏幕实时显示进度并自动重启；`otaPending` 待验证，连续异常重启自动回滚到另一分区，稳定运行 60 秒后确认有效；配置工具新增 OTA 卡片（检查更新 / 指定版本 / 进度）。
 ② **LittleFS 离线资源（自定义动画断电不丢）**：`ANIMSTREAM save=1;fps=N` 按帧写入 `/anim/custom.anim`；动画页重启 / 断电后自动从 Flash 逐帧循环播放；`FS?` / `ANIMSTORE?` / `ANIMCLEAR` 查询 / 清除；配置工具 GIF 推流卡片新增“保存到设备”开关与离线动画状态 / 清除按钮。
@@ -83,13 +88,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.9.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.9.1-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.9.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.9.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.0-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.0.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.1-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.1.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -111,7 +116,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.9.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.9.1 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -427,12 +432,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.9.0.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.9.0-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.9.1.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.9.1-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.0-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.1-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录

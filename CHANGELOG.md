@@ -842,3 +842,26 @@
 - `pc-agent.py` v5.9.0：版本号、`--no-scene-watch` / `--scene-interval` 参数、前台程序监听与 `SCENE` 上报；`python -m py_compile` 通过。
 - 网页烧录器：工具标题更新到 v5.9.0，版本选择（v5.9.0 / v5.8.2 / 历史回填版本）保持不变；CI 工作流 FQBN 更新为自定义分区 + 8M，合并镜像参数 `--flash_size 8MB`。
 - 说明：OTA 下载 / 回滚、LittleFS 离线动画、情景自动切换、HTTP 助手与真机烧录尚未在硬件上逐项验证；需要 8MB / 16MB Flash 模组（N8R8 / N16R8），从 v5.8.2 升级必须整包烧录一次（分区表变化，不能用 OTA 从旧分区直接切到新布局）。
+
+---
+
+## v5.9.1 — 2026-12-21（桌面助手通知弹窗修复与重设计：消除频闪 + 新卡片外观）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.9.1；`FW_PROTOCOL` 保持 **12**，`CONFIG_VERSION` 保持 5，串口协议与 v5.9.0 完全兼容。
+
+### 修复
+
+- **通知弹窗频闪**：v5.9.0 在 `uiPush()` 的 `canvas.pushSprite()` 之后调用 `assistantOverlayPush(&tft)` 直接刷屏，且 `assistantDisplayTick()` 每 120ms 也直接刷一次；页面帧（静态页保活、天气 / 音乐 / 时钟等 20–30fps 动画页）会把浮层擦掉，随后又被直接重画，形成明显频闪。v5.9.1 改为在 `uiPush()` 中先把浮层画进离屏画布 `ui`（`assistantOverlayPush(ui)`），再整帧一次 `pushSprite()` 推屏；自定义动画帧（`displayPushAnimFrame()` 直接 `pushImage`）仍把浮层叠加到 `&tft`。
+- `assistantDisplayTick()` 不再直接绘制浮层，只负责在通知出现、滑入 / 滑出动画期间（约 30fps 限速）、通知到期，以及 OTA 状态 / 进度变化时标记 `disp.dirty` / `menuNeedsRedraw` / `animFrameDirty` 请求重绘，由页面重绘统一带上浮层。
+
+### 通知弹窗重设计
+
+- 居中卡片（宽 148px）：深蓝主体 + 投影 + 顶部高光 + 主题色双层描边 + 左侧发光竖条；标题行呼吸圆点 + “通知” + 右侧 `ASSISTANT` + 分隔线；正文按宽度自动换行最多 3 行（16px 行高）；底部剩余时间进度条带亮色进度头；卡片高度随行数自适应（`42 + 行数 × 16`）。
+- 动画：滑入 220ms（ease-out cubic，从上方落入）/ 滑出 180ms（ease-in，向上收起）；`showAssistantNotice()` 记录 `assistantNoticeStart` / `assistantNoticeDurMs`（默认 4000ms）。
+- OTA 进度浮层同步换新外观：标题 + 百分比 + 渐变进度条 + `DOWNLOADING - DO NOT POWER OFF` 提示，完成 / 失败状态共用同一套卡片样式。
+
+### 版本 / 工具 / 测试
+
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,678,976 字节**（占 2.625MB OTA 槽约 64%），全局变量 **100,332 字节（30%）**；固件二进制 SHA-256 `9ad0a766c1bb774f36faa0eb9038ff5413ba34cab4bebea81370bca30357af5b`。
+- 真机验证（HTTP 助手 `http://192.168.1.247/`，静默通知 `beep` 省略）：静态页（主机监控）空闲 1.2s 仅 3 帧，通知显示 4.4s 期间 21 帧（均 16.4ms / 最大 17.5ms）；天气页空闲 27fps，通知 2.3s 期间 63 帧（均 12.8ms / 最大 14.1ms），无卡顿 / 崩溃；NVS 保留（WiFi 配置与页面偏好不变）。
+- 配置工具 v5.9.1：`TOOL_VERSION` / 界面版本默认 `v5.9.1`，演示模式 `5.9.1-demo` / protocol 12；网页烧录工具标题同步到 v5.9.1；`pc-agent.py` v5.9.1 版本号与文档字符串升级，逻辑不变。
