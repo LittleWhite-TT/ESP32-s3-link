@@ -793,7 +793,7 @@
 ### GitHub Actions 自动编译发布 + 网页烧录工具
 
 - `.github/workflows/build.yml`：push `main` / PR / `workflow_dispatch` / `v*` 标签时在 `ubuntu-latest` 安装 `esp32:esp32@3.3.11` 与 `LovyanGFX@1.2.28`，以 `USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=huge_app` 编译固件并上传 artifact；推送 `v*` 标签时用 `python3 -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_freq 80m --flash_size 4MB` 在 `0x0` / `0x8000` / `0x10000` 合并 bootloader + 分区表 + 应用，生成 `ESP32-S3-MacroPad-v5.8.2.bin`、`ESP32-S3-MacroPad-v5.8.2-merged.bin` 与 `SHA256SUMS.txt`，用 `softprops/action-gh-release@v2` 自动创建 Release（说明取自本文件对应 `## v5.8.2` 小节）。
-- `pc-tool/flasher.html`：单文件网页烧录器（Web Serial + 本地打包的 `pc-tool/vendor/esptool-js.js` 0.5.6），自动从 GitHub API 读取最新 Release 的 `-merged.bin`（带下载进度）或选择本地 `.bin`，校验芯片为 ESP32-S3 后从 `0x0` 烧录，带进度条 / 日志与校验和显示；在线地址 `https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html`。
+- `pc-tool/flasher.html`：网页烧录器（Web Serial + 本地打包的 `pc-tool/vendor/esptool-js.js` 0.5.6 经典脚本，`file://` 双击与 GitHub Pages 均可运行），自动从 GitHub API 读取最新 Release 的 `-merged.bin`（带下载进度）或选择本地 `.bin`，校验芯片为 ESP32-S3 后从 `0x0` 烧录，带进度条 / 日志与校验和显示；在线地址 `https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html`。
 
 ### 版本 / 工具 / 测试
 

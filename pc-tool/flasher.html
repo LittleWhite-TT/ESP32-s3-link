@@ -214,8 +214,13 @@
 </div>
 <div class="toast" id="toast"></div>
 
-<script type="module">
-import { ESPLoader, Transport } from './vendor/esptool-js.js';
+<!-- vendor/esptool-js.js 是经典脚本（挂载 window.esptooljs），file:// 直接双击与 GitHub Pages 均可运行 -->
+<script src="./vendor/esptool-js.js"></script>
+<script>
+const { ESPLoader, Transport } = window.esptooljs || {};
+if (!ESPLoader || !Transport) {
+  console.error('esptool-js 未加载：请确认 vendor/esptool-js.js 与 flasher.html 在同一目录结构下');
+}
 
 const REPO = 'LittleWhite-TT/ESP32-s3-link';
 const API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;

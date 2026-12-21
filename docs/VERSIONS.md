@@ -143,8 +143,8 @@ git checkout v2.0-usb
 - 设备内的配置存储在 NVS 里，版本升级会**自动迁移**，不会因为刷了新版而清空按键配置。
 - **v5.x 编译要求**：ESP32-S3 3.3.x 开发板包、**LovyanGFX** 库、`PSRAM = OPI PSRAM`（命令行 `PSRAM=opi`），
   以及 **`Partition Scheme = Huge APP (3MB No OTA/1MB SPIFFS)`**（命令行 `PartitionScheme=huge_app`）。
-  v5.2.0 固件编译约 1,378,427 字节（占 3MB 分区的 43%），全局变量 92,796 字节（28%）；
-  默认 1.25MB 应用分区上限 1,310,720 字节，会报 `Sketch too big`（约 105%）。
+  v5.8.2 固件编译 **1,482,271 字节**（占 3MB 分区的 47%），全局变量 95,660 字节（29%）；
+  默认 1.25MB 应用分区上限 1,310,720 字节，会报 `Sketch too big`（约 113%）。
 - **从 v5.2.0 回滚到 v5.1.0 / v5.0.0**：`git checkout v5.1.0`（或 `v5.0.0`）后重新烧录对应固件；`CONFIG_VERSION 5` 与 NVS 键完全兼容（v5.1 / v5.2 未新增键）。
   注意 v5.0.0 的 `pc-agent.py` 在部分 ESP32-S3 原生 USB 上需要 DTR=1 才能收到回复（v5.1.0 已修复），v5.2.0 的 pc-agent 可继续配合旧固件使用；
   v5.0.0 / v5.1.0 的配置工具没有“本地 GIF 推流”卡片，可用 v5.2.0 工具（向后兼容）或 pc-agent `--gif`。
