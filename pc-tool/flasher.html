@@ -223,7 +223,16 @@ if (!ESPLoader || !Transport) {
 }
 
 const REPO = 'LittleWhite-TT/ESP32-s3-link';
+const PAGES_BASE = 'https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/firmware/';
+const RAW_BASE = `https://raw.githubusercontent.com/${REPO}/firmware-dist/firmware/`;
 const API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
+// 最新固件清单：优先同源（GitHub Pages / 本地仓库目录），其次 Pages 绝对地址与 raw 镜像（均带 CORS 头），
+// 全部不可用时才回退到 GitHub API（api.github.com 在部分网络环境下可能无法访问）。
+const MANIFEST_SOURCES = [
+  { url: './firmware/latest.json', base: './firmware/' },
+  { url: PAGES_BASE + 'latest.json', base: PAGES_BASE },
+  { url: RAW_BASE + 'latest.json', base: RAW_BASE }
+];
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -284,7 +293,26 @@ function logLine(text, cls) {
 }
 function logClear() { ui.logBox.textContent = ''; }
 
-// ---------- 固件来源：GitHub Release ----------
+// ---------- 固件来源：镜像清单（优先）+ GitHub Release API（回退） ----------
+function uniq(list) { return list.filter((x, i) => !!x && list.indexOf(x) === i); }
+function releaseDownloadUrl(tag, name) {
+  return `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+}
+// 由 CI 生成的 firmware/latest.json（Pages 同源镜像与 firmware-dist 分支内容一致）
+function parseManifest(j, base) {
+  if (!j || !j.tag || !j.merged || !j.merged.name) return null;
+  const tag = j.tag;
+  const m = j.merged;
+  const path = m.path || `${tag}/${m.name}`;
+  const urls = uniq([base + path, PAGES_BASE + path, RAW_BASE + path]);
+  const a = j.app && j.app.name ? j.app : null;
+  return {
+    tag, name: j.name || tag, htmlUrl: j.html_url || `https://github.com/${REPO}/releases/tag/${encodeURIComponent(tag)}`,
+    publishedAt: j.published_at || '', body: '', source: base,
+    asset: { name: m.name, urls, url: urls[0], fallbackUrl: releaseDownloadUrl(tag, m.name), size: m.size || 0, sha256: m.sha256 || '' },
+    appAsset: a ? { name: a.name, url: releaseDownloadUrl(tag, a.name), size: a.size || 0 } : null
+  };
+}
 function parseRelease(j) {
   const assets = Array.isArray(j.assets) ? j.assets : [];
   const isFw = (a, suffix) => new RegExp(`ESP32-S3-MacroPad-v[0-9A-Za-z._-]+${suffix}$`).test(a.name || '');
@@ -293,12 +321,12 @@ function parseRelease(j) {
   if (!merged) return null;
   const tag = j.tag_name || '';
   // raw.githubusercontent.com 带 Access-Control-Allow-Origin: *，浏览器可跨域下载并显示进度；
-  // GitHub Release 下载地址不带 CORS 头，仅作为 fallbackUrl 打开手动下载。
-  const mirrorUrl = (name) => `https://raw.githubusercontent.com/${REPO}/firmware-dist/firmware/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+  // GitHub Release 下载地址不带 CORS 头，仅作为 fallbackUrl 供手动下载。
+  const urls = tag ? uniq([RAW_BASE + encodeURIComponent(tag) + '/' + encodeURIComponent(merged.name), PAGES_BASE + encodeURIComponent(tag) + '/' + encodeURIComponent(merged.name)]) : [];
   return {
     tag, name: j.name || tag || '', htmlUrl: j.html_url || `https://github.com/${REPO}/releases`,
-    publishedAt: j.published_at || '', body: j.body || '',
-    asset: { name: merged.name, url: tag ? mirrorUrl(merged.name) : merged.browser_download_url, fallbackUrl: merged.browser_download_url, size: merged.size || 0, digest: merged.digest || '' },
+    publishedAt: j.published_at || '', body: j.body || '', source: 'api',
+    asset: { name: merged.name, urls, url: urls[0] || merged.browser_download_url, fallbackUrl: merged.browser_download_url, size: merged.size || 0, sha256: '' },
     appAsset: app ? { name: app.name, url: app.browser_download_url, size: app.size || 0 } : null
   };
 }
@@ -309,14 +337,15 @@ function renderReleaseCard() {
     ui.relTag.textContent = `最新固件 ${r.tag}`;
     ui.relMeta.innerHTML = `发布：${fmtDate(r.publishedAt)} · 全量镜像：<code>${escapeHtml(r.asset.name)}</code>（${fmtBytes(r.asset.size)}）` +
       (r.appAsset ? `<br>单独应用固件：<code>${escapeHtml(r.appAsset.name)}</code>（${fmtBytes(r.appAsset.size)}）` : '') +
-      `<br><a href="${escapeAttr(r.htmlUrl)}" target="_blank" rel="noopener">查看 Release 说明</a>`;
+      `<br><a href="${escapeAttr(r.htmlUrl)}" target="_blank" rel="noopener">查看 Release 说明</a>` +
+      (r.asset.sha256 ? `<br><span class="muted">SHA-256：<code>${escapeHtml(r.asset.sha256.slice(0, 16))}…</code>（下载后自动校验）</span>` : '');
     ui.relErr.hidden = true;
     ui.btnUseRelease.disabled = state.releaseLoading || state.flashing;
   } else {
     ui.relTag.className = 'tag muted';
-    ui.relTag.textContent = state.releaseLoading ? '正在获取最新 Release…' : '未找到可用的 Release 固件';
-    ui.relMeta.textContent = state.releaseLoading ? '请求 api.github.com …'
-      : (state.releaseError ? '无法从 GitHub API 获取最新 Release。' : 'Release 中未找到 *-merged.bin 资源。');
+    ui.relTag.textContent = state.releaseLoading ? '正在获取最新固件…' : '未找到可用的固件信息';
+    ui.relMeta.textContent = state.releaseLoading ? '读取 firmware/latest.json 清单…'
+      : '无法获取最新固件信息（清单与 GitHub API 均不可用）。';
     if (state.releaseError) { ui.relErr.hidden = false; ui.relErr.textContent = state.releaseError; }
     ui.btnUseRelease.disabled = true;
   }
@@ -326,26 +355,49 @@ function escapeHtml(s) {
 }
 function escapeAttr(s) { return escapeHtml(s).replace(/\s+/g, ' '); }
 
+async function fetchJsonWithTimeout(url, opts, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetch(url, Object.assign({ cache: 'no-store', signal: ctl.signal }, opts || {}));
+  } finally { clearTimeout(timer); }
+}
 async function loadLatestRelease() {
   if (state.releaseLoading) return;
   state.releaseLoading = true;
   state.releaseError = '';
   renderReleaseCard();
+  const errors = [];
   try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 15000);
-    let resp;
-    try {
-      resp = await fetch(API_LATEST, { headers: { 'Accept': 'application/vnd.github+json' }, cache: 'no-store', signal: ctl.signal });
-    } finally { clearTimeout(timer); }
-    if (!resp.ok) throw new Error(`GitHub API 返回 HTTP ${resp.status}${resp.status === 403 ? '（可能触发未认证请求限流）' : ''}`);
-    const j = await resp.json();
-    const parsed = parseRelease(j);
-    if (!parsed) throw new Error('该 Release 中没有找到 *-merged.bin（可能仍在构建中，请稍后刷新）');
-    state.release = parsed;
+    let found = null;
+    for (const src of MANIFEST_SOURCES) {
+      if (found) break;
+      try {
+        const resp = await fetchJsonWithTimeout(src.url, {}, 5000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const parsed = parseManifest(await resp.json(), src.base);
+        if (!parsed) throw new Error('清单缺少 merged 字段');
+        found = parsed;
+      } catch (e) {
+        const msg = (e && e.name === 'AbortError') ? '请求超时' : (e && e.message ? e.message : '网络错误');
+        errors.push(`${src.url} → ${msg}`);
+      }
+    }
+    if (!found) {
+      // 回退：GitHub Releases API（没有任何镜像清单时的兜底）
+      const resp = await fetchJsonWithTimeout(API_LATEST, { headers: { 'Accept': 'application/vnd.github+json' } }, 8000);
+      if (!resp.ok) throw new Error(`GitHub API HTTP ${resp.status}${resp.status === 403 ? '（可能触发未认证请求限流）' : ''}`);
+      const parsed = parseRelease(await resp.json());
+      if (!parsed) throw new Error('Release 中没有找到 *-merged.bin');
+      found = parsed;
+    }
+    state.release = found;
+    if (found.source && found.source !== 'api') logLine(`[固件] 已读取最新版本 ${found.tag}（来源：${found.source}latest.json）`, 'info');
+    else logLine(`[固件] 已读取最新版本 ${found.tag}（来源：GitHub API）`, 'info');
   } catch (e) {
     state.release = null;
-    state.releaseError = e && e.message ? e.message : '网络请求失败';
+    const main = (e && e.message) ? e.message : '网络请求失败';
+    state.releaseError = (main + (errors.length ? '；' + errors.join('；') : '')).slice(0, 300);
   } finally {
     state.releaseLoading = false;
     renderReleaseCard();
@@ -400,32 +452,61 @@ async function downloadReleaseFirmware() {
   const ctl = new AbortController();
   state.downloadAbort = ctl;
   try {
-    const target = r.asset.url;
-    let resp = await fetch(target, { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const total = Number(resp.headers.get('content-length')) || r.asset.size || 0;
-    const chunks = [];
-    let got = 0;
-    if (resp.body && resp.body.getReader) {
-      const reader = resp.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        got += value.length;
-        setProgress(total ? got / total : 0, got, total);
-        ui.dlMeta.textContent = `正在下载 ${r.asset.name} … ${fmtBytes(got)}${total ? ' / ' + fmtBytes(total) : ''}`;
+    const targets = (r.asset.urls && r.asset.urls.length) ? r.asset.urls : [r.asset.url].filter(Boolean);
+    let bytes = null;
+    let lastErr = null;
+    for (const target of targets) {
+      try {
+        logLine(`[下载] 地址：${target}`, 'info');
+        const resp = await fetch(target, { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const total = Number(resp.headers.get('content-length')) || r.asset.size || 0;
+        const chunks = [];
+        let got = 0;
+        if (resp.body && resp.body.getReader) {
+          const reader = resp.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            got += value.length;
+            setProgress(total ? got / total : 0, got, total);
+            ui.dlMeta.textContent = `正在下载 ${r.asset.name} … ${fmtBytes(got)}${total ? ' / ' + fmtBytes(total) : ''}`;
+          }
+        } else {
+          const buf = await resp.arrayBuffer();
+          chunks.push(new Uint8Array(buf));
+          got = buf.byteLength;
+          setProgress(1, got, got);
+        }
+        const arr = new Uint8Array(got);
+        let off = 0;
+        for (const c of chunks) { arr.set(c, off); off += c.length; }
+        if (!arr.length) throw new Error('下载到的文件为空');
+        bytes = arr;
+        break;
+      } catch (e) {
+        if (e && e.name === 'AbortError') throw e;
+        lastErr = e;
+        logLine(`[下载] 该地址失败：${e && e.message ? e.message : e}`, 'info');
+        setProgress(0, 0, 0);
+        ui.dlMeta.textContent = '正在尝试下一个下载地址…';
       }
-    } else {
-      const buf = await resp.arrayBuffer();
-      chunks.push(new Uint8Array(buf));
-      got = buf.byteLength;
-      setProgress(1, got, got);
     }
-    const bytes = new Uint8Array(got);
-    let off = 0;
-    for (const c of chunks) { bytes.set(c, off); off += c.length; }
-    if (!bytes.length) throw new Error('下载到的文件为空');
+    if (!bytes) throw lastErr || new Error('所有下载地址均不可用');
+    if (r.asset.sha256 && window.crypto && crypto.subtle) {
+      let hex = '';
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      } catch (_) { hex = ''; }
+      if (hex) {
+        if (hex !== String(r.asset.sha256).toLowerCase()) {
+          throw new Error(`SHA-256 校验失败（期望 ${String(r.asset.sha256).slice(0, 12)}…，实际 ${hex.slice(0, 12)}…），文件可能损坏，请重试`);
+        }
+        logLine(`[校验] SHA-256 一致：${hex}`, 'ok');
+      }
+    }
     selectFirmware({ bytes, name: r.asset.name, source: 'release', size: bytes.length, merged: true });
     ui.dlMeta.textContent = `已下载 ${r.asset.name}（${fmtBytes(bytes.length)}）`;
     logLine(`[下载] 完成：${fmtBytes(bytes.length)}`, 'ok');
