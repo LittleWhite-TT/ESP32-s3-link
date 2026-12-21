@@ -1049,6 +1049,12 @@ const KEY_OPTIONS = (() => {
 })();
 
 // ===================== 状态 =====================
+const BOOT_STYLE_FALLBACK = [
+  { id: 0, name: '经典霓虹' },
+  { id: 1, name: '极简脉冲' },
+  { id: 2, name: '终端启动' },
+  { id: 3, name: '像素方块' }
+];
 const state = {
   connected: false,
   mode: 'none',
@@ -1138,12 +1144,6 @@ const GIF_MAX_FILE_BYTES = 4 * 1024 * 1024;   // GIF 最大 4 MB
 const IMG_MAX_DIM = 1000;                     // 单边最大 1000px
 const IMG_MAX_AREA = 1000 * 1000;             // 像素面积最大 1,000,000
 const ANIM_END_BYTES = new Uint8Array([0xA5, 0x5A, 0x00]);
-const BOOT_STYLE_FALLBACK = [
-  { id: 0, name: '经典霓虹' },
-  { id: 1, name: '极简脉冲' },
-  { id: 2, name: '终端启动' },
-  { id: 3, name: '像素方块' }
-];
 const ANIM_PRESET_FALLBACK = [
   { id: 0, name: '代码雨 01' },
   { id: 1, name: 'C++ 编译 02' },
