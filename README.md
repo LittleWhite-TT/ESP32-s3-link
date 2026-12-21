@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.9.3 更新（HID 锁定提示 + 输入 / pc-agent 稳定性加固）**：
+① **HID 锁定不再静默“失灵”**：配置工具连接设备时会自动 `LOCK 1`（防止配置时误打字），此时实体按键 / 旋钮旋转 / 摇杆脉冲都会被抑制。v5.9.3 起被锁定时屏幕会弹出“HID 已锁定，请在配置工具里解锁”提示（2.5 秒节流、不蜂鸣），不会再让人误以为旋钮或按键坏了；点配置工具顶部「解锁并开始使用」或断开设备即可恢复。
+② **编码器解码加固**：正交解码表 `ENC_QUAD_TABLE` 移入 DRAM，ISR 运行期间不再访问 Flash（避免 NVS / LittleFS 擦写时取表异常）。
+③ **pc-agent 崩溃自恢复**：`--yield-port` 共享串口后台循环外层加入异常捕获与自动重启（2 秒后恢复），未捕获异常与线程异常写入 `pc-agent.log`（含 traceback）；以前 pc-agent 意外退出后不会自动重启，ETS2 / CS2 遥测、音乐、情景切换、电脑状态就全部停摆（DiRT 是游戏直接 UDP 发设备，所以只有它还能用）——现在会自动恢复。
+④ **版本 / 协议**：固件 / 配置工具 / `pc-agent.py` 升级到 **v5.9.3**，串口 **protocol 12** 不变，向后兼容 v5.9.2。
+
 **v5.9.2 更新（动态屏保 GIF / 离线动画流畅度修复）**：
 ① **修复“保存到设备”的 GIF 离线播放卡顿**：v5.9.0 的离线播放每帧都要 LittleFS 打开 / 定位 / 读 40KB（约 25ms）再推屏（约 9ms），而且帧间隔按“当前时间 + 周期”计算，读帧耗时全部叠加进间隔（10fps 实际只有约 7fps 且忽快忽慢）。v5.9.2 在播放前把整段离线动画一次缓存到 PSRAM（最多 60 帧 ≈ 2.4MB），直接从 PSRAM 推帧，并按固定节拍调度（落后超过 2 个周期才重新对齐）；无 PSRAM 时回退逐帧读 Flash。
 ② **修复保存到设备时只存下一半帧**：原先每收完一帧就同步写 LittleFS（单帧阻塞 100~800ms），期间 USB 接收队列溢出导致 10 帧 GIF 经常只存下 5~6 帧。v5.9.2 改为先把帧缓存在 PSRAM（最多 60 帧），收到结束帧后一次性写入 `/anim/custom.anim`；上传期间主循环不再被 Flash 写阻塞。
@@ -94,13 +100,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.9.2-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.9.3-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.9.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.9.3** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.2-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.2.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.3-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.3.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -122,7 +128,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.9.2 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.9.3 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -438,12 +444,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.9.2.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.9.2-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.9.3.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.9.3-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.2-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.9.3-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录

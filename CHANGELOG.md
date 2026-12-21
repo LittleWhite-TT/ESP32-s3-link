@@ -884,3 +884,25 @@
 - 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,680,192 字节**（占 2.625MB OTA 槽约 64%），全局变量 **103,676 字节（31%）**；固件二进制 SHA-256 `2955aef3ffad84ed5304cdc402efcfd781126fd8b07ea45a7ad00e02cf88565c`。
 - 真机验证（串口 + HTTP 助手）：内置动画页 30.7fps（1.5s 46 帧）；实时推流 8fps 连续 5 轮 20/20 帧全部收到（约 7.2–7.6fps、loopMax ≤ 177ms、无丢帧）；保存 10 帧 @10fps 10/10 帧写入成功，离线播放 3s 正好 30 帧（10.0fps，平均 9.3ms/帧、loopMax 11ms），保存 @15fps 播放 45 帧/3s（15.0fps）；离线播放期间叠加通知弹窗正常（滑入滑出约 30fps 补推）；WiFi（`Lolisi` 已连接、深圳）与 NVS 配置保留，天气 HTTPS 刷新正常（空闲堆约 97KB）。测试后已清除测试用离线动画。
 - 配置工具 v5.9.2：`TOOL_VERSION` / 界面版本默认 `v5.9.2`，演示模式 `5.9.2-demo` / protocol 12；GIF 卡片说明与实时推流节奏更新，保存等待 `waitDeviceOk` 提高到 9s；网页烧录工具标题同步到 v5.9.2；`pc-agent.py` v5.9.2 版本号与 `--fps` 上限（8）更新，`python -m py_compile` 通过。
+
+---
+
+## v5.9.3 — 2026-12-21（HID 锁定提示 + 编码器 / pc-agent 稳定性加固）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.9.3；`FW_PROTOCOL` 保持 **12**，`CONFIG_VERSION` 保持 5，串口协议与 v5.9.2 完全兼容。
+
+### 修复 / 改进
+
+- **HID 锁定时不再静默“失灵”**：配置工具连接设备后会自动发送 `LOCK 1`（避免配置时按键输入误打到电脑），此时实体按键、编码器旋转 / 按下、摇杆脉冲的 HID 输出都会被 `hidLocked` 抑制。v5.9.3 起在 `executeAction` / `executeKeyCombo` / `tapConsumer` / `executeEncAction` / `gamepadAxisPulse` 被锁定拦下时调用 `hidLockedHint()`，通过通知浮层在屏幕弹出“HID 已锁定，请在配置工具里解锁”（2.5 秒节流、不蜂鸣）；在配置工具点「解锁并开始使用」或断开设备即可恢复。
+- **编码器正交解码表放入 DRAM**：`ENC_QUAD_TABLE` 标记 `DRAM_ATTR`，ISR 运行期间不再从 Flash 取表（避免 NVS / LittleFS 擦写、Flash cache 关闭窗口内访问异常）。
+- **pc-agent 崩溃自动恢复**：
+  - `main()` 中 `--yield-port` 共享串口循环外层改为无限重试：捕获 `BaseException`（`KeyboardInterrupt` / `SystemExit` 除外）后把 traceback 写入 `pc-agent.log`，2 秒后重新进入循环；`run_yield_loop` 单次推送的异常捕获范围扩大到全部 `Exception`，不会因一次发送异常退出。
+  - 安装 `sys.excepthook` 与 `threading.excepthook`，未捕获异常与线程异常写入日志，便于定位。
+  - 背景：v5.9.0+ 的 ETS2 / CS2 遥测由 pc-agent 后台游戏桥通过 WiFi UDP 20779 转发；pc-agent 进程一旦退出（如被外部结束 / 意外异常），ETS2 / CS2 遥测、音乐、情景切换、电脑状态全部停摆，而 DiRT Rally 2.0 是游戏自身直接 UDP 发到设备 20778，所以会表现为“只有尘埃拉力能正常响应”。v5.9.3 自动恢复后即使异常也能自愈并留下日志。
+- **使用说明补充**：ETS2 / CS2 游戏中心必须 pc-agent 正在运行（`install-autostart.ps1` 已装开机自启）；DiRT 不需要 pc-agent。
+
+### 版本 / 工具 / 测试
+
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,680,512 字节**（占 2.625MB OTA 槽约 64%），全局变量 **103,692 字节（31%）**；固件二进制 SHA-256 `056b5f1eff82ba390b513c80e348e049525871614beec3564331a1636c4c154b`。
+- 真机验证：烧录 v5.9.3 后 `INFO?` 5.9.3 / protocol 12、WiFi（`Lolisi` 已连接、深圳）与按键 / 编码器配置保留；重启 pc-agent 5.9.3 后日志显示连接固件 v5.9.3、游戏遥测桥 + CS2 GSI 监听 + 音乐模式正常；向 `127.0.0.1:3052` 注入模拟 CS2 GSI 心跳后设备 `DISP?` 返回 `gameCs2:true`、`gameSel:2`，直接向设备 UDP 20779 发送 ETS2 遥测包时 `gameEts2:true`（确认设备端与 pc-agent 的 ETS2 / CS2 链路均正常，之前无数据是因为 pc-agent 进程已不在运行）。
+- 配置工具 v5.9.3：`TOOL_VERSION` / 界面版本默认 `v5.9.3`，演示模式 `5.9.3-demo` / protocol 12；网页烧录工具标题同步到 v5.9.3；`pc-agent.py` v5.9.3 版本号更新，`python -m py_compile` 通过。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.9.2 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.9.3 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -84,7 +84,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.9.2"
+AGENT_VERSION = "5.9.3"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -181,6 +181,16 @@ def warn(msg):
         except Exception:
             pass
     _file_log(line)
+
+
+def _log_exception(prefix, exc):
+    """v5.9.3：把未捕获异常 / 线程异常写入日志文件，便于定位（pythonw 无控制台时也不会静默消失）。"""
+    try:
+        import traceback as _tb
+        tb = "".join(_tb.format_exception(type(exc), exc, exc.__traceback__)).rstrip()
+        _file_log(time.strftime("[%H:%M:%S] ") + prefix + ": " + tb)
+    except Exception:
+        pass
 
 
 def die(msg, code=2):
@@ -3083,7 +3093,7 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
             if pending_scene:
                 agent.send_scene(link, pending_scene)
                 pending_scene = None
-        except (DeviceError, serial.SerialException, OSError) as exc:
+        except Exception as exc:
             warn(f"通信中断: {exc}（{retry_delay:.0f}s 后重试）")
             time.sleep(retry_delay)
         finally:
@@ -3127,17 +3137,33 @@ def main(argv=None):
     env_port = (os.environ.get("MACROPAD_PORT") or "").strip()
     explicit_port = args.port or env_port or None
     retry_delay = 2.0
+    # v5.9.3：未捕获异常 / 线程异常写入日志；yield-port 后台循环崩溃后自动重启（开机自启没有人工重启）
+    try:
+        sys.excepthook = lambda et, ev, tb: _log_exception("未捕获异常", ev if isinstance(ev, BaseException) else Exception(ev))
+    except Exception:
+        pass
+    try:
+        threading.excepthook = lambda a: _log_exception("线程异常", a.exc_value if isinstance(getattr(a, "exc_value", None), BaseException) else Exception(str(a.exc_value)))
+    except Exception:
+        pass
     if args.yield_port and not args.once:
-        try:
-            return run_yield_loop(agent, args, explicit_port, retry_delay)
-        except KeyboardInterrupt:
-            if sys.stdout:
-                try:
-                    sys.stdout.write("\n")
-                except Exception:
-                    pass
-            log("已停止")
-            return 0
+        while True:
+            try:
+                return run_yield_loop(agent, args, explicit_port, retry_delay)
+            except KeyboardInterrupt:
+                if sys.stdout:
+                    try:
+                        sys.stdout.write("\n")
+                    except Exception:
+                        pass
+                log("已停止")
+                return 0
+            except SystemExit:
+                raise
+            except BaseException as exc:
+                _log_exception(f"后台循环异常（{type(exc).__name__}: {exc}），2 秒后自动恢复", exc)
+                time.sleep(2.0)
+                continue
     link = None
     try:
         while True:

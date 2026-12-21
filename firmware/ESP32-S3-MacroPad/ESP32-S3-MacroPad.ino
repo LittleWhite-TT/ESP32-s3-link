@@ -181,6 +181,11 @@
  *   - 修复实时推流丢帧 / 卡顿：USB CDC RX 缓冲从默认 256B 扩到 24KB，ANIMSTREAM 负载改为 4KB 批量读取（Serial.read(buf,n)），
  *     实测 5~8fps 推流全程不掉帧（更高帧率受 USB 串口实时带宽限制；配置工具 / pc-agent 已把实时推流节奏限制为 ≤8fps 并保证帧间空闲）
  *   - 通知 / OTA 浮层在离线动画播放期间同样按 ~30fps 补推滑入滑出动画；v5.9.1 的通知弹窗合成进离屏画布修复保持不变
+ *
+ * v5.9.3 变更要点（HID 锁定提示 + 输入稳定性加固，protocol 12 不变）：
+ *   - HID 锁定（配置工具连接后自动 LOCK 1）期间按实体按键 / 旋钮 / 摇杆脉冲被抑制时，屏幕弹窗提示“HID 已锁定，请在配置工具里解锁”
+ *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
+ *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  */
 
 #include <Preferences.h>
@@ -210,7 +215,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.9.2"
+#define FW_VERSION "5.9.3"
 #define FW_BUILD   "2026-12-21"
 #define FW_PROTOCOL 12
 
@@ -218,6 +223,7 @@
 void displayApplyBrightness();
 void displaySaveSettings();
 static void assistantOverlayPush(lgfx::LovyanGFX* g);
+void showAssistantNotice(const String& textIn, bool beep, uint32_t durationMs);
 static const char* gameSelKeyName(int sel);
 static const char* gameSelTitle(int sel);
 void cmdDispQuery();
@@ -1327,8 +1333,18 @@ static uint8_t asciiToHid(uint8_t key, uint8_t& extraMods) {
   }
 }
 
+// v5.9.3：HID 锁定时（配置工具连接后自动 LOCK 1）按键 / 旋钮动作会被抑制，这是为了避免配置时误打字；
+// 以前完全静默，容易误以为“旋钮 / 按键失灵”。这里在屏幕上弹出提示（2.5 秒节流，不蜂鸣）。
+uint32_t hidLockedHintAt = 0;
+void hidLockedHint() {
+  const uint32_t now = millis();
+  if ((uint32_t)(now - hidLockedHintAt) < 2500UL) return;
+  hidLockedHintAt = now;
+  showAssistantNotice("HID 已锁定，请在配置工具里解锁", false, 1800);
+}
+
 void executeKeyCombo(uint8_t mods, uint8_t key) {
-  if (hidLocked) return;
+  if (hidLocked) { hidLockedHint(); return; }
   if (key != 0) {
     uint8_t extra = 0;
     key = asciiToHid(key, extra);
@@ -1345,7 +1361,7 @@ void executeKeyCombo(uint8_t mods, uint8_t key) {
 
 // 多媒体键：按下后同样保持 HID_HOLD_MS，避免 press/release 两个报文被合并。
 void tapConsumer(uint16_t code) {
-  if (hidLocked) return;
+  if (hidLocked) { hidLockedHint(); return; }
   Consumer.press(code);
   delay(HID_HOLD_MS);
   hidReleaseConsumer();
@@ -1358,7 +1374,7 @@ void executeCustomMacro(int index) {
 }
 
 void executeAction(int action) {
-  if (hidLocked) return;
+  if (hidLocked) { hidLockedHint(); return; }
   if (action >= CUSTOM_ACTION_BASE && action < CUSTOM_ACTION_BASE + CUSTOM_MACRO_MAX) {
     executeCustomMacro(action - CUSTOM_ACTION_BASE);
     return;
@@ -2609,7 +2625,7 @@ void assistantDisplayTick(uint32_t now) {
 }
 
 // ================= 旋转编码器硬件层 =================
-static const int8_t ENC_QUAD_TABLE[16] = {
+static const int8_t ENC_QUAD_TABLE[16] DRAM_ATTR = {
    0, -1,  1,  0,
    1,  0,  0, -1,
   -1,  0,  0,  1,
@@ -2666,7 +2682,7 @@ void applyAxis(AxisKind kind, int8_t value) {
 }
 
 void gamepadAxisPulse(AxisKind kind, int8_t value, uint32_t holdMs) {
-  if (hidLocked) return;
+  if (hidLocked) { hidLockedHint(); return; }
   applyAxis(kind, value);
   axisPulse.kind = kind;
   axisPulse.value = value;
@@ -2702,7 +2718,7 @@ void executeEncAction(int action, int direction) {
     return;
   }
 
-  if (hidLocked) return;
+  if (hidLocked) { hidLockedHint(); return; }
 
   switch (action) {
     case 0:
