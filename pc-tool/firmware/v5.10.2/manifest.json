@@ -1,0 +1,19 @@
+{
+  "tag": "v5.10.2",
+  "name": "v5.10.2",
+  "published_at": "2026-12-22T13:53:31Z",
+  "html_url": "https://github.com/LittleWhite-TT/ESP32-s3-link/releases/tag/v5.10.2",
+  "merged": {
+    "name": "ESP32-S3-MacroPad-v5.10.2-merged.bin",
+    "path": "v5.10.2/ESP32-S3-MacroPad-v5.10.2-merged.bin",
+    "size": 1765104,
+    "sha256": "63974cdadff08bd828ad9ac9a6bbdbf93ee07efc72e1322be032cb07101efdde"
+  },
+  "app": {
+    "name": "ESP32-S3-MacroPad-v5.10.2.bin",
+    "path": "v5.10.2/ESP32-S3-MacroPad-v5.10.2.bin",
+    "size": 1699568,
+    "sha256": "ddadc83a0bb8a980693cc5db270a5c5d9d2e77dbe2829172bcfa60851edfd721"
+  },
+  "sha256sums": "v5.10.2/SHA256SUMS.txt"
+}
