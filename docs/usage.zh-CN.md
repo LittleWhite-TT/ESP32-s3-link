@@ -1,6 +1,8 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.10.0）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.10.1）
 
-本目录是“增高架按键项目”的最新版本（**v5.10.0**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+本目录是“增高架按键项目”的最新版本（**v5.10.1**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.10.1 修复了 v5.10.0 无法编译的问题（补齐 `struct AnimStoreHeader;` 前向声明），并修复 `pc-agent.py` 对 v5.10.x 固件的兼容问题（`INFO?` 响应超过 4096 字节被截断 / 清空，日志一直提示「INFO? 没有返回 JSON」；单行上限已提到 65536 字节，握手失败时会清空残留回复并重试），同时新增 **pc-tool/pc-agent-switch.pyw「MacroPad 助手开关」**：随时启动 / 暂停电脑端伴侣 `pc-agent.py`（状态实时显示、可勾选开机自动启动、一键打开日志；`install-autostart.ps1` 会自动安装并在开始菜单 / 桌面创建快捷方式）。
+
 v5.10.0 完成界面与动画重设计：**游戏中心**三个游戏（DiRT 2.0 / 欧卡2 / CS2）各支持 3 套仪表样式，且每个参数可单独显示 / 隐藏（游戏页三连击编码器进入专属设置页，长按返回仪表盘）；**主机监控 / 网络信息**各新增 3 套仪表板（共 4 套）；**音乐中心**新增 3 套样式（共 9 套）并可分别隐藏歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间；**时钟中心**长按进入多媒体菜单，用大卡片直接选择秒表 / 倒计时独立模块；**代码编译动画**重做为全屏无限滚动语法高亮源码 + 光标，**极光流带**重做为分层帘幕 + 雪山剪影 + 湖面倒影；**修复保存到设备的离线 GIF 播放画面撕裂**（配置工具保存上传节奏限制 ≤8fps 且帧间 ≥40ms，固件接收缓冲与显示帧缓冲解耦）；配置工具拆分标签页并新增跨标签页快速查找与“页面样式与参数显隐”面板。串口 **protocol 13**，串口命令向后兼容，详见 [CHANGELOG.md](../CHANGELOG.md)。
 
 v5.9.3 修复了“配置工具连接后按键 / 旋钮像失灵一样没反应”：配置工具连接会发 `LOCK 1` 锁定 HID（防误打字），现在被锁定时屏幕会弹出“HID 已锁定，请在配置工具里解锁”提示（不蜂鸣）；编码器解码表移入 DRAM；`pc-agent.py` 共享串口后台循环增加异常捕获与自动重启（意外退出后会自动恢复，ETS2 / CS2 遥测、音乐、情景切换不再停摆）。另外注意：**ETS2 / CS2 遥测必须 pc-agent 正在运行**（由它通过 UDP 20779 转发），DiRT Rally 2.0 是游戏直接 UDP 发到设备 20778，不依赖 pc-agent。
@@ -999,9 +1001,9 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
 - 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.9.3）
+### 5.5 电脑端伴侣 pc-agent.py（v5.10.1）
 
-`pc-tool/pc-agent.py`（v5.9.3）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+`pc-tool/pc-agent.py`（v5.10.1）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
 v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
 设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
@@ -1055,7 +1057,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
 | `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
 | `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
-| `--version` | — | 显示 `pc-agent.py 5.9.3` |
+| `--version` | — | 显示 `pc-agent.py 5.10.1` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
@@ -1126,7 +1128,8 @@ python pc-tool/pc-agent.py --yield-port
    - 把 `pc-agent.py` 复制到 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.py`（不依赖仓库 / 临时目录）；
    - 在“启动”文件夹生成 `MacroPadPC-Agent.vbs`，登录 Windows 后自动用 `pythonw.exe` 隐藏运行
      `pc-agent.py --yield-port --interval 1 --log-file "%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log"`；
-   - 检查 `python` / `pythonw` 与 `pyserial` / `psutil` 依赖，并立即启动一次。
+   - 检查 `python` / `pythonw` 与 `pyserial` / `psutil` 依赖，并立即启动一次；
+   - v5.10.1 起同时安装「MacroPad 助手开关」`pc-agent-switch.pyw`，并在开始菜单与桌面创建快捷方式（**随时启动 / 暂停 pc-agent.py**：打开开关点一下即可，状态实时显示，可勾选「开机自动启动」、点「打开日志」；命令行：`python pc-tool/pc-agent-switch.pyw --status | --start | --pause | --toggle`）。暂停后设备仍可作键盘 / 手柄使用，只是电脑状态、音乐、ETS2 / CS2 遥测与情景切换暂停更新（DiRT 由游戏直发设备，不受影响）。
 3. 查看运行日志 / 确认状态：
 
    ```powershell

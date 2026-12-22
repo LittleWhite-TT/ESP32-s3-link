@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.10.0 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.10.1 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -84,7 +84,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.10.0"
+AGENT_VERSION = "5.10.1"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -314,7 +314,10 @@ class Link:
                 raise DeviceError(f"串口读取失败: {exc}")
             if chunk:
                 self.buf.extend(chunk)
-                if len(self.buf) > 4096 and b"\n" not in self.buf:
+                # v5.10.1：单行上限 4096 → 65536。v5.10.0 固件 INFO? 的 JSON 已约 4173 字节（protocol 13 新增
+                # pcStyles / netStyles / gameGaugeStyles / gameSettings / musicVis 等字段），旧上限会在收到换行前
+                # 清空缓冲，导致握手报 “INFO? 没有返回 JSON”、pc-agent 一直等待设备。
+                if len(self.buf) > 65536 and b"\n" not in self.buf:
                     self.buf.clear()
 
     def wait_response(self, timeout):
@@ -466,7 +469,17 @@ def handshake(ser):
             link.drain_input()
         if not pong:
             raise HandshakeError("PING 没有返回 PONG（可能不是 MacroPad 串口，或设备未运行）")
-        resp = link.command("INFO?", timeout=1.5)
+        # v5.10.1：INFO? 响应已超过 4KB，等待时间放宽到 3 秒；并清掉残留回复后最多尝试 4 次。
+        # 暂停 → 立即启动 pc-agent 时，设备串口发送队列里可能还留着上一条连接未发完的回复（OK / 事件），
+        # 或者 INFO? 因队列暂时放不下而被固件丢弃；直接读到的第一行可能不是 JSON 或等到超时。
+        # 清空残留并重试即可稳定连接，不必等下一轮 10 秒重连。
+        resp = None
+        for info_try in range(4):
+            link.drain_input()
+            resp = link.command("INFO?", timeout=3.0)
+            if resp and resp.startswith("JSON:"):
+                break
+            time.sleep(0.25 * (info_try + 1))
         if not resp or not resp.startswith("JSON:"):
             raise HandshakeError("INFO? 没有返回 JSON")
         try:

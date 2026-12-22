@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.10.1 更新（修复 v5.10.0 编译失败 + pc-agent 助手开关）**：
+① **修复 v5.10.0 无法编译**：v5.10.0 在 `gameGaugeStyleNameCn()` 等位置新增了函数定义，Arduino 预处理器把自动生成的函数原型统一插到了文件前部，导致 `bool animStoreReadHeader(AnimStoreHeader& hdr);` 出现在 `struct AnimStoreHeader` 定义之前（`'AnimStoreHeader' was not declared in this scope`），GitHub Actions 构建失败、也没有生成 Release。v5.10.1 在文件前部补上 `struct AnimStoreHeader;` 前向声明，问题解决；v5.10.0 的全部功能保持不变（串口 **protocol 13**）。
+② **修复 pc-agent 无法连接 v5.10.x 固件**：v5.10.0 的 `INFO?` 响应（protocol 13 新增字段）单行达到约 4173 字节，超过 pc-agent 串口读取里 4096 字节的“单行上限”，握手被清空缓冲 → 日志一直刷「INFO? 没有返回 JSON」。v5.10.1 把单行上限提高到 65536 字节、`INFO?` 等待放宽到 3 秒，并在握手失败时清空残留回复后最多重试 4 次（避免暂停 → 立即启动时受上一条连接残留回复影响），pc-agent 正常连接固件 v5.10.1。
+③ **新增 `pc-tool/pc-agent-switch.pyw`「MacroPad 助手开关」**：一个桌面小开关，随时**启动 / 暂停**电脑端伴侣 `pc-agent.py`（运行中 / 已暂停状态实时显示，可勾选「开机自动启动」、一键打开日志）；`install-autostart.ps1` 现在会同时安装这个开关，并在**开始菜单**与**桌面**创建「MacroPad 助手开关」快捷方式（也可用 `--status` / `--start` / `--pause` / `--toggle` 命令行调用）。
+④ **版本**：固件 / 配置工具 / `pc-agent.py` 升级到 **v5.10.1**（protocol 13 不变）；网页烧录工具同步到 v5.10.1。
+
 **v5.10.0 更新（界面 / 动画重设计 + 多仪表板 + 离线 GIF 撕裂修复）**：
 ① **游戏中心**：DiRT 2.0 / 欧卡2 / CS2 各 3 套仪表样式（经典 / 大字聚焦 / 赛博条带），每个参数可单独显示 / 隐藏；游戏页内**三连击编码器**进入该游戏专属设置页（旋转选择、短按切换、长按返回仪表盘）。
 ② **主机监控 / 网络信息**各新增 3 套仪表板（共 4 套）；**音乐中心**新增 3 套样式（共 9 套）并支持歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间独立显隐；**时钟中心**长按打开多媒体菜单，用大卡片直接进入秒表 / 倒计时独立模块（不再混在设置列表里）。
@@ -108,13 +114,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.10.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.10.1-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.10.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.10.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.3-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.3.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.1-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.3.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -136,7 +142,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.10.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.10.1 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 
@@ -210,7 +216,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   **短按**执行原配置动作（会延后约 0.3 秒等待双击判定）。8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
 - **电脑端伴侣 `pc-agent.py`（v5.9.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（实时推流 1–8 fps，最多 10 帧）；v5.9.0 默认监听前台窗口并发送 `SCENE <exe>` 驱动设备情景配置自动切换（`--no-scene-watch` 关闭、`--scene-interval` 调整间隔）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
   后台游戏 / 音乐桥（默认开启，`--no-game-bridge` 关闭）：ETS2 共享内存 + CS2 GSI HTTP（自动写入 `gamestate_integration_macropad.cfg`，端口 3052）→ 设备 UDP `20779`；SMTC 音乐信息 + 网易云 LRC 同步歌词 → UDP `20780`（酷狗 20.1.x 的 SMTC 时间轴恒为 0，v5.5 起额外通过只读内存时间轴读取播放位置 / 总时长，歌词随进度滚动）。v5.5 起 pc-agent 从串口 `WIFI?` 自动读取设备当前 IP 并用于 UDP 发送，同时在 IP 变化时自动更新 DiRT Rally 2.0 `hardware_settings_config.xml` 的 `<udp ... port="20778">` 目标地址（每 20 秒复核，设备换 IP 不再需要手动改游戏配置）。
-  附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行）。
+  附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行），并安装 **「MacroPad 助手开关」**（`pc-tool/pc-agent-switch.pyw`，开始菜单 / 桌面快捷方式，随时启动 / 暂停 pc-agent.py）。
   游戏遥测桥是独立线程，配置工具占用串口时仍能通过 WiFi 更新游戏页；不运行 pc-agent 时 DiRT 直连、设备端 WiFi 天气与内置动画照常工作。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空；WiFi / 在线天气 / 屏幕 / 系统开关也保存在 NVS。
 - **网页配置工具**：单文件 HTML，用 Chrome / Edge 的 Web Serial 直接读写设备；v5.9.0 起新增 OTA 升级、情景配置 Profiles / Scenes、离线动画保存与清除、桌面助手入口与完整配置备份导入，并保留 v5.8.2 的开机动画样式、重启诊断、WiFi 十六进制凭据、USB 身份与异步天气状态；另有独立的网页烧录工具 `pc-tool/flasher.html`（支持选择任意已发布版本）。
@@ -453,7 +459,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 | 文件 | 用途 |
 | --- | --- |
 | `ESP32-S3-MacroPad-v5.9.3.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.9.3-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.10.1-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
@@ -506,6 +512,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 > 运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1` 可一键安装开机自启（复制到
 > `%LOCALAPPDATA%\ESP32-S3-MacroPad\`，在启动文件夹生成隐藏窗口的 `MacroPadPC-Agent.vbs`，默认带 `--yield-port --log-file`）；
 > 加 `-Exclusive` 为独占串口模式，加 `-Remove` 停止并移除自启；日志在 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`。
+> **v5.10.1 起**：安装后会生成「MacroPad 助手开关」快捷方式（开始菜单 / 桌面），打开即可随时**启动 / 暂停** pc-agent.py，并可勾选「开机自动启动」或打开日志；命令行用法 `python pc-tool/pc-agent-switch.pyw --status | --start | --pause | --toggle`。
 
 **依赖（Python 3.9+）：**
 
@@ -555,6 +562,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052
 - **串口是独占的**：常规模式下运行 `pc-agent.py` 时请关闭配置工具网页和 Arduino 串口监视器；反之亦然。
   v5.1.0 新增 **`--yield-port`**：每次推送后关闭串口休眠到下次推送，配置工具可随时连接，配置工具断开后脚本自动恢复；推 GIF（`--gif`）时不能用该选项。
 - **开机自启**：`powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`（默认 `--yield-port`、`--log-file`、隐藏窗口；`-Remove` 卸载；`-Exclusive` 独占串口）。
+- **随时启动 / 暂停（v5.10.1）**：运行 `pc-tool/pc-agent-switch.pyw`（或打开开始菜单 / 桌面的「MacroPad 助手开关」），点开关即可暂停 / 启动 pc-agent.py；勾选「开机自动启动」可开关登录自启。暂停后设备仍可作键盘 / 手柄使用，只是电脑状态、音乐、ETS2 / CS2 遥测、情景切换暂停更新（DiRT 由游戏直发设备，不受影响）。
 - 设备固件必须是 **v4.0.0+**（`INFO?` 含 `protocol>=3` 与 `display` 能力位；v5.0.0 为 `protocol=4`，v5.1.0 / v5.2.0 为 `protocol=5`，v5.3.0 ~ v5.6.1 依次为 `6 ~ 10`，**v5.8.2 为 `protocol=11`**）；旧固件会明确提示需要升级并退出。
   ESP32-S3 原生 USB（TinyUSB CDC）需要主机置 DTR=1 才会发送串口回复，脚本已自动处理（UART 桥保持 DTR/RTS 为低避免复位）。
 - `pc-agent.py` v5.3.0 的 `WEA` 追加可选 `wind` / `aqi` / `pm25` 字段（Open-Meteo 空气质量接口失败时仅这两项为 `-1`，不影响天气主体）；连接 v4.0.0 固件时会自动省略这三个字段（v4 对未知字段返回 `ERR:unknown field`）；`--version` 显示 `pc-agent.py 5.3.0`。

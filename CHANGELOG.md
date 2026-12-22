@@ -942,3 +942,32 @@
 - `MUSIC` 支持 `style=0..8|next|prev` 与 `vis=0..63`（可只改其一）；`MUSIC?` 追加 `vis`。
 - 配置工具演示模式同步到 `5.10.0-demo` / protocol 13 及全部新字段；`pc-agent.py` 版本号更新到 5.10.0（遥测协议不变）。
 - `README.md`、`docs/usage.zh-CN.md`、`docs/wiring.zh-CN.md`、`docs/VERSIONS.md` 同步更新。
+
+---
+
+## v5.10.1 — 2026-12-22（修复 v5.10.0 编译失败 + pc-agent 助手开关）
+
+> 固件、配置工具、`pc-agent.py`、网页烧录工具升到 v5.10.1；`FW_PROTOCOL` 保持 **13**，`CONFIG_VERSION` 保持 5，NVS 与串口协议完全兼容 v5.10.0。
+
+### 修复
+
+- **v5.10.0 在 GitHub Actions / Arduino 下无法编译**：v5.10.0 在新位置（`gameGaugeStyleNameCn()` 等）新增了函数定义，Arduino 预处理器把自动生成的函数原型统一插到文件前部，使 `bool animStoreReadHeader(AnimStoreHeader& hdr);` 出现在 `struct AnimStoreHeader { ... };` 定义之前，报 `'AnimStoreHeader' was not declared in this scope` / `'animStoreReadHeader' cannot be used as a function`，导致 v5.10.0 tag 的 CI 构建失败、没有生成 Release 资产。v5.10.1 在文件前部（`pcStyleNameCn` 声明附近）补上 `struct AnimStoreHeader;` 前向声明，编译恢复；v5.10.0 的全部功能（protocol 13、多仪表板、游戏三连击设置、时钟中心、离线 GIF 撕裂修复、配置工具布局重做等）保持不变。
+
+- **pc-agent 无法连接 v5.10.0 固件（`INFO?` 响应超过 4KB）**：v5.10.0 的 `INFO?` 新增 `pcStyles` / `netStyles` / `gameGaugeStyles` / `gameSettings` / `musicVis` 等字段后，JSON 单行长度从约 3KB 增到 **4173 字节**；`pc-agent.py` 的 `Link.read_line()` 有个「缓冲区超过 4096 字节且还没收到换行就清空」的保护，导致握手时 `INFO?` 永远读不到完整 JSON，日志一直刷「等待设备… INFO? 没有返回 JSON」，电脑状态 / 音乐 / 游戏遥测全部不工作。v5.10.1 把单行上限提高到 65536 字节，并把 `INFO?` 等待时间放宽到 3 秒；握手读取 `INFO?` 时若首行不是 JSON 或超时，会先清空串口残留回复再重试（最多 4 次），避免暂停 → 立即启动时因设备发送队列里上一条连接的残留回复而误报「INFO? 没有返回 JSON」。重新安装后 pc-agent v5.10.1 正常连接固件 v5.10.1（protocol 13）。
+
+### 新功能
+
+- **MacroPad 助手开关 `pc-tool/pc-agent-switch.pyw`（v5.10.1）**：桌面小窗口（tkinter，无黑框），随时**启动 / 暂停**电脑端伴侣 `pc-agent.py`：
+  - 实时显示「运行中（PID）/ 已暂停」状态与绿 / 灰指示灯，点胶囊开关即启动或暂停（暂停后设备仍可作键盘 / 手柄使用，仅电脑状态、音乐律动、ETS2 / CS2 遥测、情景自动切换暂停更新；DiRT 由游戏直发设备不受影响）；
+  - 「开机自动启动」复选框：开启 / 关闭登录自启（写入 / 删除启动文件夹 `MacroPadPC-Agent.vbs`，沿用 `pc-agent-launch.json` 记录的 pythonw 路径与启动参数，兼容 `-Exclusive`）；
+  - 「打开日志」按钮：直接用系统默认程序打开 `pc-agent.log`；
+  - 命令行模式：`--status`（JSON）/ `--start` / `--pause` / `--toggle` / `--enable-autostart` / `--disable-autostart`；
+  - `install-autostart.ps1` 现在会同时复制 `pc-agent-switch.pyw`、写入 `pc-agent-launch.json`，并在**开始菜单**与**桌面**创建「MacroPad 助手开关」快捷方式（`-Remove` 时一并移除快捷方式）。
+
+### 版本 / 工具 / 测试
+
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,699,487 字节**（占 2.625MB OTA 槽约 65%），全局变量 **103,708 字节（31%）**。
+- 真机验证：从 v5.9.3 升级到 v5.10.1（保留 NVS 配置），`INFO?` 5.10.1 / protocol 13、WiFi（`Lolisi` 已连接、深圳）与按键 / 编码器配置保留。
+- 复现 / 修复验证：用 pyserial 实测 v5.10.1 固件 `INFO?` 响应单行 4173 字节；修复前 pc-agent 日志反复出现 `INFO? 没有返回 JSON`，修复后日志出现 `已连接 COM8 · 固件 v5.10.1 (build 2026-12-22, protocol 13)`。
+- 助手开关验证：`--status` 显示运行中 → `--pause` 结束进程 → `--status` 已暂停 → `--start` 自动重启并连接设备（日志出现 `已连接 COM8 · 固件 v5.10.1`）；`--disable-autostart` / `--enable-autostart` 可正常开关启动项；连续 6 轮「暂停 → 立即启动」均在数秒内重新连接 COM8。
+- 配置工具 v5.10.1：`TOOL_VERSION` / 界面版本默认 `v5.10.1`，演示模式 `5.10.1-demo` / protocol 13；网页烧录工具标题同步到 v5.10.1；`pc-agent.py` v5.10.1 版本号更新，`python -m py_compile` 通过。

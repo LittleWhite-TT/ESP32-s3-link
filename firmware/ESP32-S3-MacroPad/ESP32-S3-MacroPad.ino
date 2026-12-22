@@ -215,7 +215,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.0"
+#define FW_VERSION "5.10.1"
 #define FW_BUILD   "2026-12-22"
 #define FW_PROTOCOL 13
 
@@ -677,6 +677,9 @@ uint8_t  pcStyle = 0;                 // NVS pcStyle
 uint8_t  netStyle = 0;                // NVS netStyle
 const char* pcStyleNameCn(int style);
 const char* netStyleNameCn(int style);
+// v5.10.1：前向声明离线动画文件头结构，确保 Arduino 自动生成的函数原型（animStoreReadHeader 等）
+// 出现在结构体定义之前时也能编译（v5.10.0 在 Arduino 预处理器 + esp32 core 3.3.11 下编译失败）
+struct AnimStoreHeader;
 
 // 屏幕系统菜单状态机：常态 / 主菜单(含页面快捷设置) / 子页面选择 / 数值编辑 / 确认框 / v5.5 动态屏保选择器 /
 // v5.10.0 时钟多媒体中心 / 游戏专属设置
