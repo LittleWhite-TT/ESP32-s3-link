@@ -1,0 +1,2 @@
+dbac1955fabcbf49152962d90fd2ebf65c3a76b8b64ddcb85ee33dd0d37894a0  ESP32-S3-MacroPad-v5.10.1-merged.bin
+f8ac519d87c205a46cfe7a15a2c44b50b744548321d5557ace75a6a7214bf490  ESP32-S3-MacroPad-v5.10.1.bin
