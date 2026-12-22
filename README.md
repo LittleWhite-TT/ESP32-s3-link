@@ -4,6 +4,14 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.10.0 更新（界面 / 动画重设计 + 多仪表板 + 离线 GIF 撕裂修复）**：
+① **游戏中心**：DiRT 2.0 / 欧卡2 / CS2 各 3 套仪表样式（经典 / 大字聚焦 / 赛博条带），每个参数可单独显示 / 隐藏；游戏页内**三连击编码器**进入该游戏专属设置页（旋转选择、短按切换、长按返回仪表盘）。
+② **主机监控 / 网络信息**各新增 3 套仪表板（共 4 套）；**音乐中心**新增 3 套样式（共 9 套）并支持歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间独立显隐；**时钟中心**长按打开多媒体菜单，用大卡片直接进入秒表 / 倒计时独立模块（不再混在设置列表里）。
+③ **动画重做**：代码编译动画改为全屏无限滚动的语法高亮源码 + 光标（去掉徽章 / 进度条 / 日志）；极光流带重做为分层极光帘幕 + 雪山剪影 + 湖面倒影。
+④ **修复离线 GIF 画面撕裂**：配置工具保存上传节奏改为 ≤8fps 且帧间 ≥40ms，固件把接收缓冲与显示帧缓冲解耦（整帧收齐再切换）。
+⑤ **配置工具布局重做**：按“设备状态 / 屏幕与动画 / 网络与升级 / 情景与助手 / 备份与重置”拆分标签页，新增跨标签页快速查找与“页面样式与参数显隐”面板。
+⑥ **版本 / 协议**：固件 / 配置工具 / `pc-agent.py` 升级到 **v5.10.0**，串口 **protocol 13**。
+
 **v5.9.3 更新（HID 锁定提示 + 输入 / pc-agent 稳定性加固）**：
 ① **HID 锁定不再静默“失灵”**：配置工具连接设备时会自动 `LOCK 1`（防止配置时误打字），此时实体按键 / 旋钮旋转 / 摇杆脉冲都会被抑制。v5.9.3 起被锁定时屏幕会弹出“HID 已锁定，请在配置工具里解锁”提示（2.5 秒节流、不蜂鸣），不会再让人误以为旋钮或按键坏了；点配置工具顶部「解锁并开始使用」或断开设备即可恢复。
 ② **编码器解码加固**：正交解码表 `ENC_QUAD_TABLE` 移入 DRAM，ISR 运行期间不再访问 Flash（避免 NVS / LittleFS 擦写时取表异常）。
@@ -100,11 +108,11 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.9.3-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.10.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.9.3** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.10.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.9.3-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.3.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
@@ -128,7 +136,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 >
 > 烧录的是旧固件？在线工具标题下方有 **“界面版本”** 下拉框，可以在同一链接内切到对应的
 > `v4.0.0`（带屏幕旧界面）、`v3.0.0`（无屏幕）或 `v2.0-usb` 界面；
-> 用当前 v5.9.3 界面连接旧固件时，页面顶部也会自动提示一键切换。
+> 用当前 v5.10.0 界面连接旧固件时，页面顶部也会自动提示一键切换。
 
 ---
 

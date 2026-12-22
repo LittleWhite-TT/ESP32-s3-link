@@ -906,3 +906,39 @@
 - 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,680,512 字节**（占 2.625MB OTA 槽约 64%），全局变量 **103,692 字节（31%）**；固件二进制 SHA-256 `056b5f1eff82ba390b513c80e348e049525871614beec3564331a1636c4c154b`。
 - 真机验证：烧录 v5.9.3 后 `INFO?` 5.9.3 / protocol 12、WiFi（`Lolisi` 已连接、深圳）与按键 / 编码器配置保留；重启 pc-agent 5.9.3 后日志显示连接固件 v5.9.3、游戏遥测桥 + CS2 GSI 监听 + 音乐模式正常；向 `127.0.0.1:3052` 注入模拟 CS2 GSI 心跳后设备 `DISP?` 返回 `gameCs2:true`、`gameSel:2`，直接向设备 UDP 20779 发送 ETS2 遥测包时 `gameEts2:true`（确认设备端与 pc-agent 的 ETS2 / CS2 链路均正常，之前无数据是因为 pc-agent 进程已不在运行）。
 - 配置工具 v5.9.3：`TOOL_VERSION` / 界面版本默认 `v5.9.3`，演示模式 `5.9.3-demo` / protocol 12；网页烧录工具标题同步到 v5.9.3；`pc-agent.py` v5.9.3 版本号更新，`python -m py_compile` 通过。
+
+---
+
+## v5.10.0 — 2026-12-22（界面 / 动画重设计 + 多仪表板 + 离线 GIF 撕裂修复）
+
+> 固件、配置工具、`pc-agent.py` 升到 v5.10.0；`FW_PROTOCOL` 升到 **13**（向后兼容旧版命令与 NVS 默认值），`CONFIG_VERSION` 保持 5。
+
+### 新功能 / 重新设计
+
+- **游戏中心（DiRT 2.0 / ETS2 / CS2）**：
+  - 三个游戏各自新增 **3 套仪表样式**：经典仪表 / 大字聚焦 / 赛博条带（NVS `gStyle0..2`）。
+  - **每个参数可单独显示 / 隐藏**（NVS `gVis0..2`）：DiRT 车速 / 档位 / 转速 / 刹车油门；ETS2 车速 / 档位 / 转速 / 油量 / 限速定速 / 导航 / 休息；CS2 生命护甲 / 弹药 / 武器 / 击杀统计 / 金钱 / 回合比分 / C4 状态。
+  - 游戏页内**三连击编码器按键**进入当前游戏的专属设置页（第 1 项切换仪表样式，其余逐项切换显示 / 隐藏；旋转选择、短按切换、长按返回游戏仪表盘）。双击仍切换游戏，长按仍退出游戏页。
+- **主机监控（第 2 页）**：新增 3 套样式，共 4 套 —— 经典三卡 / 环形仪表 / 极简大字 / 赛博条带（NVS `pcStyle`）。
+- **网络信息（第 4 页）**：新增 3 套样式，共 4 套 —— 经典卡片 / 信号仪表 / 数据面板 / 极简条带（NVS `netStyle`）。
+- **音乐中心（第 6 页）**：新增 3 套播放器样式，共 9 套（新增 极光律动 / 黑胶特写 / 歌词卡片）；新增**参数显隐**开关（`musicVis`：歌名 / 歌手 / 歌词 / 进度条 / 频谱 / 时间，全部 9 套样式均遵守显隐设置）。
+- **时钟中心（第 7 页）**：长按编码器进入全新的 **“时钟中心”多媒体菜单**，用两张模块大卡片直接进入 **秒表 / 倒计时** 独立模块（不再作为设置列表条目），下方保留“时钟设置 / 全部设置”入口；长按返回表盘。时钟快捷设置与完整设置列表已移除秒表 / 倒计时运行项。
+- **代码编译动画重设计**（C++ / JS / PHP / Java / Python）：去掉语言徽章、标题、百分比与进度条，改为全屏无限向上滚动的语法高亮源码（关键字 / 字符串 / 注释 / 函数 / 数字着色）+ 逐字敲入与闪烁光标。
+- **极光流带（预设 11）重设计**：逐格透明合成三层极光帘幕 + 雪山剪影 + 湖面压缩倒影与波光，替代原先块状条带。
+- **配置工具 v5.10.0 布局重做**：原本塞在“设备 / 备份”一页的内容拆分为 **设备状态 / 屏幕与动画 / 网络与升级 / 情景与助手 / 备份与重置**，与原有 5 个标签页并列；新增**跨标签页快速查找**栏（输入关键词回车直达并高亮卡片）、每个标签页顶部说明、新增“页面样式与参数显隐”面板（主机 / 网络 / 音乐显隐 / 三个游戏的样式与参数开关，一键保存），补全更清晰的操作提示与文件限制说明。
+
+### 修复
+
+- **离线（保存到 Flash）GIF 播放画面撕裂**：
+  - 配置工具保存路径改为与实时推流一致的节奏控制：`paceFps = min(fps, 8)`，每帧后至少 40ms 空闲（旧版背靠背写入 + 固定 90ms 间隔会超出设备 USB 接收与 PSRAM 拷贝能力）；写入设备的 `ANIMSTREAM save=1;fps=` 仍保留用户设定帧率，离线播放按该帧率循环。
+  - 固件新增独立接收缓冲 `animRxBuf`：串口负载先写入 RX 缓冲，收满整帧后再原子切换为显示帧缓冲 `animFrameBuf`（内存不足时回退单缓冲），避免半帧被显示 / 保存读到。
+- 时钟快捷 / 完整设置列表不再出现秒表 / 倒计时重复条目，菜单索引改用过滤后的 `FULL_MENU_ITEMS` 映射。
+
+### 协议 / 文档
+
+- `INFO?` 新增能力位：`game-gauge-styles`、`game-param-vis`、`game-triple-click`、`pc-styles`、`net-styles`、`music-vis`、`music-styles-9`、`clock-hub`；新增数组/字段 `pcStyles`、`netStyles`、`gameGaugeStyles`、`gameSettings`、`musicVis`、`pcStyle`、`netStyle`。
+- `DISP?` 新增 `pcStyle / pcStyleName / netStyle / netStyleName / musicVis / gameStyle / gameVis / gameStyles / gameVisAll`。
+- `DISP` 新增字段：`pcstyle=0..3|next|prev`、`netstyle=0..3|next|prev`、`gsel=dirt|ets2|cs2|0..2`（仅指定 `gstyle/gvis` 作用对象，不切换当前游戏）、`gstyle=0..2`、`gvis=0..127`。
+- `MUSIC` 支持 `style=0..8|next|prev` 与 `vis=0..63`（可只改其一）；`MUSIC?` 追加 `vis`。
+- 配置工具演示模式同步到 `5.10.0-demo` / protocol 13 及全部新字段；`pc-agent.py` 版本号更新到 5.10.0（遥测协议不变）。
+- `README.md`、`docs/usage.zh-CN.md`、`docs/wiring.zh-CN.md`、`docs/VERSIONS.md` 同步更新。

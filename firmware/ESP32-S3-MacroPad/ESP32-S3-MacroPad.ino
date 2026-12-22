@@ -215,9 +215,9 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.9.3"
-#define FW_BUILD   "2026-12-21"
-#define FW_PROTOCOL 12
+#define FW_VERSION "5.10.0"
+#define FW_BUILD   "2026-12-22"
+#define FW_PROTOCOL 13
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
 void displayApplyBrightness();
@@ -670,12 +670,23 @@ int      wxLastHttpCodeWorker = 0;  // 仅天气任务写；主循环在应用�
 const uint8_t WEATHER_STYLE_COUNT = 4;
 uint8_t  weatherStyle      = 0;       // NVS wxStyle
 const char* weatherStyleNameCn(int style);
+// v5.10.0：电脑状态页面样式（0 经典三卡 / 1 环形仪表 / 2 极简大字 / 3 赛博条带）与网络信息页面样式（0 经典卡片 / 1 信号仪表 / 2 数据面板 / 3 极简条带）
+const uint8_t PC_STYLE_COUNT = 4;
+const uint8_t NET_STYLE_COUNT = 4;
+uint8_t  pcStyle = 0;                 // NVS pcStyle
+uint8_t  netStyle = 0;                // NVS netStyle
+const char* pcStyleNameCn(int style);
+const char* netStyleNameCn(int style);
 
-// 屏幕系统菜单状态机：常态 / 主菜单(含页面快捷设置) / 子页面选择 / 数值编辑 / 确认框 / v5.5 动态屏保选择器
-enum UiMode : uint8_t { UI_NORMAL = 0, UI_MENU, UI_PAGE_SELECT, UI_EDIT, UI_CONFIRM, UI_ANIM_PICK };
+// 屏幕系统菜单状态机：常态 / 主菜单(含页面快捷设置) / 子页面选择 / 数值编辑 / 确认框 / v5.5 动态屏保选择器 /
+// v5.10.0 时钟多媒体中心 / 游戏专属设置
+enum UiMode : uint8_t { UI_NORMAL = 0, UI_MENU, UI_PAGE_SELECT, UI_EDIT, UI_CONFIRM, UI_ANIM_PICK, UI_CLOCK_HUB, UI_GAME_SETTINGS };
 UiMode   uiMode = UI_NORMAL;
 int8_t   menuIndex = 0;        // 主菜单当前选中项（快捷模式下为 quickItems 的下标）
 int8_t   menuTop = 0;          // 主菜单列表顶部项（滚动窗口）
+int8_t   clockHubIdx = 0;      // v5.10.0：时钟多媒体中心游标（0 秒表 / 1 倒计时 / 2 时钟设置 / 3 全部设置）
+int8_t   gameSetIdx = 0;       // v5.10.0：游戏设置游标（0=仪表样式，1..=参数显隐）
+int8_t   gameSetTop = 0;       // v5.10.0：游戏设置滚动窗口顶部
 int8_t   menuPageIdx = 0;      // 子页面选择游标（页面编号 0..7）
 int8_t   menuPageReturn = 0;   // 从子页面返回时恢复的主菜单游标
 int8_t   confirmIdx = 1;       // 恢复出厂确认框：0=确认 1=取消（默认取消）
@@ -694,6 +705,8 @@ int8_t   animPickReturnIdx = 0; // 从完整菜单进入时记住返回项
 
 void menuOpen();
 void quickOpen(int page);
+void clockHubOpen();
+void gameSettingsOpen();
 void animPickerOpen(bool fromMenu);
 void menuRotate(int dir);
 void menuShortPress();
@@ -743,6 +756,7 @@ void clockAlarmStart(uint32_t now, bool force);
 void clockAlarmStop();
 const char* clockStyleNameCn(int style);
 static void formatMMSS(uint32_t sec, char* out, size_t n, bool withTenths);
+static void drawThickArc(int cx, int cy, int rOuter, int rInner, float aStart, float aEnd, uint16_t col);
 
 // 二进制动画推帧协议：文本命令 ANIMSTREAM 收到 OK 后进入二进制模式，电脑发送
 //   [0xA5][0x5A][0x01][160*128*2 字节 RGB565 大端像素，逐行]   一帧
@@ -855,6 +869,35 @@ bool cs2HasTelemetry = false;
 uint32_t cs2LastPacketAt = 0;
 uint32_t cs2BridgeAt = 0;
 
+const uint8_t GAME_GAUGE_STYLE_COUNT = 3;   // v5.10.0：每个游戏 3 套仪表样式
+const uint8_t GAME_PARAM_MAX = 7;           // v5.10.0：每个游戏最多 7 个可显隐参数
+uint8_t gameStyle[3] = {0, 0, 0};        // NVS gStyle0..2
+uint8_t gameVis[3] = {0x0F, 0x7F, 0x7F}; // NVS gVis0..2：bit=1 显示
+const char* gameGaugeStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "大字聚焦";
+    case 2: return "赛博条带";
+    default: return "经典仪表";
+  }
+}
+static uint8_t gameParamCount(uint8_t g) { return (g == 0) ? 4 : 7; }
+static const char* gameParamLabelCn(uint8_t g, uint8_t bit) {
+  if (g == 0) {
+    static const char* L[4] = {"车速", "档位", "转速", "刹车/油门"};
+    return (bit < 4) ? L[bit] : "";
+  }
+  if (g == 1) {
+    static const char* L[7] = {"车速", "档位", "转速", "油量", "限速/定速", "导航", "休息"};
+    return (bit < 7) ? L[bit] : "";
+  }
+  static const char* L[7] = {"生命/护甲", "弹药", "武器", "击杀统计", "金钱", "回合/比分", "C4 状态"};
+  return (bit < 7) ? L[bit] : "";
+}
+static bool gameShow(uint8_t g, uint8_t bit) {
+  if (g >= 3) g = 0;
+  return (gameVis[g] & (uint8_t)(1u << bit)) != 0;
+}
+
 // ================= v5.3/v5.5/v5.7 内置动画预设（15 个） =================
 const uint8_t ANIM_BUILTIN_COUNT = 15;
 uint8_t animPreset = 0;   // NVS: animPreset（0..14）
@@ -905,10 +948,13 @@ float musicSpecPeak[MUSIC_BAND_COUNT] = {};
 float musicLevelSmooth = 0.0f;
 float musicBeatSmooth = 0.0f;
 uint32_t musicVisualLastAt = 0;
-// v5.5/v5.8：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台 / 3 频谱舞台 / 4 复古磁带 / 5 声波星球）
-const uint8_t MUSIC_STYLE_COUNT = 6;
+// v5.5/v5.8/v5.10：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台 / 3 频谱舞台 / 4 复古磁带 / 5 声波星球 / 6 极光律动 / 7 黑胶特写 / 8 歌词卡片）
+const uint8_t MUSIC_STYLE_COUNT = 9;
 uint8_t musicStyle = 0;   // NVS musicStyle
+uint8_t musicVis = 0x3F;  // NVS musicVis：bit0 歌名 / bit1 歌手 / bit2 歌词 / bit3 进度 / bit4 频谱 / bit5 时间
 const char* musicStyleNameCn(int style);
+enum MusicVisBit : uint8_t { MV_TITLE = 0, MV_ARTIST, MV_LYRICS, MV_PROGRESS, MV_SPECTRUM, MV_TIMES };
+static bool musicShow(uint8_t bit) { return (musicVis & (uint8_t)(1u << bit)) != 0; }
 
 // ================= v5.4/v5.8/v5.8.1 时钟模式（样式 / 日历样式 / 秒表 / 倒计时 / 报警 / 农历） =================
 const uint8_t CLOCK_STYLE_COUNT = 7;   // 0 流光极简 / 1 霓虹矩阵 / 2 经典腕表 / 3 巨幕秒数 / 4 翻页时钟 / 5 辉光管 / 6 世界时钟
@@ -972,6 +1018,7 @@ enum AnimParseState : uint8_t {
   ANIM_PAYLOAD    = 3
 };
 uint8_t* animFrameBuf = nullptr;
+uint8_t* animRxBuf = nullptr;       // v5.10.0：独立接收缓冲，收满整帧后再切换为显示帧
 bool animHasFrame = false;          // 缓冲里有完整的自定义帧（ANIMCLEAR 清除）
 bool animFrameDirty = false;        // 刚收到新帧，等待推到屏幕
 bool animStreamActive = false;      // 当前处于二进制推帧模式
@@ -1076,9 +1123,10 @@ bool encSwLongFired = false;
 uint32_t encSwPressAt = 0;
 bool encSwSecondClick = false;       // 本次按下是双击的第二下
 bool encSwAlarmSilenced = false;     // v5.8.1：本次编码器按键仅用于关闭倒计时报警
-bool encSwSinglePending = false;     // 第一下短按已松开，等待双击窗口结束再执行原配置动作
-uint32_t encSwSingleAt = 0;          // 第一下松开的时刻
+bool encSwSinglePending = false;     // 第一下短按已松开，等待连击窗口结束再执行原配置动作
+uint32_t encSwSingleAt = 0;          // 最近一次短按松开的时刻
 int8_t encSwSingleMode = -1;         // 第一下按下时所在的模式（执行动作时用）
+uint8_t encSwClickCount = 0;         // v5.10.0：连续短按次数（1/2/3 连击）
 
 const int ACTION_NONE = BUILTIN_ACTION_COUNT - 1;
 
@@ -3210,7 +3258,7 @@ void cmdSound() {
 
 void cmdInfo() {
   String j;
-  j.reserve(2800);
+  j.reserve(4200);
   j = "{\"version\":\"";
   j += FW_VERSION;
   j += "\",\"build\":\"";
@@ -3237,7 +3285,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -3284,7 +3332,38 @@ void cmdInfo() {
     if (i) j += ",";
     j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += bootStyleNameCn(i); j += "\"}";
   }
-  j += "],\"encActions\":10}";
+  j += "],\"pcStyles\":[";
+  for (int i = 0; i < (int)PC_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += pcStyleNameCn(i); j += "\"}";
+  }
+  j += "],\"netStyles\":[";
+  for (int i = 0; i < (int)NET_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += netStyleNameCn(i); j += "\"}";
+  }
+  j += "],\"gameGaugeStyles\":[";
+  for (int i = 0; i < (int)GAME_GAUGE_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += gameGaugeStyleNameCn(i); j += "\"}";
+  }
+  j += "],\"gameSettings\":[";
+  for (int g = 0; g < 3; g++) {
+    if (g) j += ",";
+    j += "{\"id\":"; j += String(g); j += ",\"key\":\""; j += gameSelKeyName(g); j += "\",\"style\":"; j += String((int)gameStyle[g]);
+    j += ",\"vis\":"; j += String((int)gameVis[g]);
+    j += ",\"params\":[";
+    const uint8_t pc = gameParamCount((uint8_t)g);
+    for (uint8_t b = 0; b < pc; b++) {
+      if (b) j += ",";
+      j += "{\"bit\":"; j += String((int)b); j += ",\"name\":\""; j += gameParamLabelCn((uint8_t)g, b); j += "\"}";
+    }
+    j += "]}";
+  }
+  j += "],\"musicVis\":"; j += String((int)musicVis);
+  j += ",\"pcStyle\":"; j += String((int)pcStyle);
+  j += ",\"netStyle\":"; j += String((int)netStyle);
+  j += ",\"encActions\":10}";
   txJson(j);
 }
 
@@ -3649,7 +3728,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..6|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..5|next|prev | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..3|next|prev;netstyle=0..3|next|prev;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..6|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..8|next|prev[;vis=0..63] | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -3956,12 +4035,12 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
     }
     // 松开：
     //   菜单内 → 立即“确认 / 执行”；
-    //   常态第一下短按 → 先挂起，等待双击窗口（窗口内没有第二下才执行原配置动作）；
-    //   常态第二下短按（窗口内）→ 双击：切换下一个可用显示页面（写入 NVS 并上报 DISP:PAGE）；
+    //   常态短按 → 先挂起，等待连击窗口结束（窗口内没有后续按键才执行原配置动作）；
+    //   常态双击（非游戏页）→ 立即切换下一个可用显示页面；
+    //   游戏页：双击（窗口结束后）= 切换游戏，三连击 = 打开当前游戏的专属设置页；
     //   长按已在按住期间处理过，松开时不再执行任何动作。
     if (encSwHeld) {
       const bool longFired = encSwLongFired;
-      const bool wasSecond = encSwSecondClick;
       const bool alarmSilenced = encSwAlarmSilenced;
       encSwHeld = false;
       encSwLongFired = false;
@@ -3971,25 +4050,42 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
       if (!longFired) {
         if (uiMode != UI_NORMAL) {
           encSwSinglePending = false;
+          encSwClickCount = 0;
           menuShortPress();
         } else if (clockToolView != 0) {
-          // v5.5：倒计时 / 秒表全屏界面短按 = 暂停 / 继续（不做双击切页）
+          // v5.5：倒计时 / 秒表全屏界面短按 = 暂停 / 继续（不做双击 / 三击）
           encSwSinglePending = false;
+          encSwClickCount = 0;
           encSwSecondClick = false;
           clockToolShortPress();
-        } else if (wasSecond && encSwSinglePending) {
-          encSwSinglePending = false;
-          if (currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME) {
-            gameCycleSel(1);                 // v5.3：游戏页双击 = 切换游戏（DiRT -> 欧卡2 -> CS2）
-            if (keySoundEnabled) tone(BUZZER_PIN, 2100, 30);
+        } else {
+          // 连续短按计数：只有与上一次短按间隔不超过窗口才累加
+          if (encSwSinglePending && (uint32_t)(now - encSwSingleAt) <= ENC_SW_DOUBLE_CLICK_MS) {
+            if (encSwClickCount < 3) encSwClickCount++;
           } else {
-            cycleDisplayPage(1, true, true);   // 双击：下一页（手柄模式含游戏页；其他模式跳过游戏页）
-            if (keySoundEnabled) tone(BUZZER_PIN, 1900, 30);
+            encSwClickCount = 1;
+            encSwSingleMode = (mIdx >= 0 && mIdx < 3) ? (int8_t)mIdx : -1;
           }
-        } else if (mIdx >= 0 && mIdx < 3) {
-          encSwSinglePending = true;
           encSwSingleAt = now;
-          encSwSingleMode = (int8_t)mIdx;
+          encSwSinglePending = true;
+          const bool onGamePage = (currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME);
+          if (!onGamePage) {
+            if (encSwClickCount >= 2) {
+              encSwSinglePending = false;
+              encSwClickCount = 0;
+              cycleDisplayPage(1, true, true);   // 双击：下一页（非手柄模式跳过游戏页）
+              if (keySoundEnabled) tone(BUZZER_PIN, 1900, 30);
+            }
+            // 单击：等待连击窗口结束由 processEncoderSwitchPending 执行原动作
+          } else {
+            if (encSwClickCount >= 3) {
+              encSwSinglePending = false;
+              encSwClickCount = 0;
+              gameSettingsOpen();                // 三连击：进入当前游戏设置（样式 + 参数显隐）
+              if (keySoundEnabled) tone(BUZZER_PIN, 2300, 35);
+            }
+            // 游戏页 1 / 2 连击：等窗口结束后决定执行动作 / 切换游戏
+          }
         }
       }
     }
@@ -4018,10 +4114,18 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
 // 常态第一下短按的延迟执行：等待双击窗口结束（期间若第二下按下则先不执行，等松开判定双击 / 长按）
 void processEncoderSwitchPending(uint32_t now) {
   if (!encSwSinglePending) return;
-  if (uiMode != UI_NORMAL || clockToolView != 0) { encSwSinglePending = false; return; }
-  if (encSwHeld) return;   // 第二下正按住：等松开（双击）或长按（长按会取消挂起的单击）
+  if (uiMode != UI_NORMAL || clockToolView != 0) { encSwSinglePending = false; encSwClickCount = 0; return; }
+  if (encSwHeld) return;   // 后续按键正按住：等松开（连击）或长按（长按会取消挂起的短按）
   if ((uint32_t)(now - encSwSingleAt) < ENC_SW_DOUBLE_CLICK_MS) return;
+  const uint8_t clicks = encSwClickCount;
   encSwSinglePending = false;
+  encSwClickCount = 0;
+  const bool onGamePage = (currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME);
+  if (onGamePage && clicks >= 2) {
+    gameCycleSel(1);                 // v5.3：游戏页双击 = 切换游戏（DiRT -> 欧卡2 -> CS2）
+    if (keySoundEnabled) tone(BUZZER_PIN, 2100, 30);
+    return;
+  }
   const int8_t mIdx = encSwSingleMode;
   encSwSingleMode = -1;
   if (mIdx >= 0 && mIdx < 3) executeAction(encSwActionMode[mIdx]);
@@ -4037,7 +4141,8 @@ void processEncoderSwitchLong(uint32_t now) {
 
   encSwLongFired = true;
   encSwSecondClick = false;
-  encSwSinglePending = false;   // 长按优先：取消挂起的单击动作
+  encSwSinglePending = false;   // 长按优先：取消挂起的单击 / 连击动作
+  encSwClickCount = 0;
   if (uiMode == UI_NORMAL) {
     if (clockToolView != 0) {
       clockExitTool();          // v5.5：倒计时 / 秒表长按退出，回到时钟表盘
@@ -4481,7 +4586,7 @@ static uint16_t pageAccentColor(int page) {
   }
 }
 
-// v5.5：音乐播放器样式名称
+// v5.5/v5.10：音乐播放器样式名称
 const char* musicStyleNameCn(int style) {
   switch (style) {
     case 1: return "沉浸歌词";
@@ -4489,7 +4594,28 @@ const char* musicStyleNameCn(int style) {
     case 3: return "频谱舞台";
     case 4: return "复古磁带";
     case 5: return "声波星球";
+    case 6: return "极光律动";
+    case 7: return "黑胶特写";
+    case 8: return "歌词卡片";
     default: return "流光唱片";
+  }
+}
+
+// v5.10.0：电脑状态 / 网络信息页面样式名称
+const char* pcStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "环形仪表";
+    case 2: return "极简大字";
+    case 3: return "赛博条带";
+    default: return "经典三卡";
+  }
+}
+const char* netStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "信号仪表";
+    case 2: return "数据面板";
+    case 3: return "极简条带";
+    default: return "经典卡片";
   }
 }
 
@@ -4961,49 +5087,26 @@ void drawPcPage(uint32_t now) {
     return;
   }
 
+  // v5.10.0：电脑状态也支持多套样式（经典三卡 / 环形仪表 / 极简大字 / 赛博条带）
   const char* labels[3] = {"CPU", "内存", "显卡"};
   const int vals[3] = {(int)pcStats.cpu, (int)pcStats.mem, (int)pcStats.gpu};
-  for (int i = 0; i < 3; i++) {
-    const int x = 5 + i * 51;
-    const int v = vals[i];
-    const uint16_t col = (v < 0) ? C_HINT : levelColor(v);
-    char pct[8];
-    if (v < 0) strlcpy(pct, "--", sizeof(pct));
-    else snprintf(pct, sizeof(pct), "%d%%", v);
-
-    drawCard(x, 3, 48, 55, C_CARD, blend565(col, C_LINE, 150));
-    drawCn(x + 6, 6, labels[i], C_DIM, C_CARD);
-    ui->setFont(&lgfx::fonts::Font2);
-    ui->setTextSize(1.0f);
-    ui->setTextDatum(lgfx::textdatum_t::middle_right);
-    ui->setTextColor(col, C_CARD);
-    ui->drawString(pct, x + 48 - 5, 31);
-    drawBar(x + 5, 45, 38, 7, v < 0 ? 0 : v, col);
-  }
-
-  // 信息卡片：温度 / 网速 / 频率与更新时间（3 行铺满到底部）
-  drawCard(5, 62, 150, 63);
+  const uint16_t cols[3] = {
+    (vals[0] < 0) ? C_HINT : levelColor(vals[0]),
+    (vals[1] < 0) ? C_HINT : levelColor(vals[1]),
+    (vals[2] < 0) ? C_HINT : levelColor(vals[2])
+  };
+  auto fmtPct = [&](int v, char* out, size_t n) {
+    if (v < 0) strlcpy(out, "--", n);
+    else snprintf(out, n, "%d%%", v);
+  };
   char t1[10], t2[10], line[64];
   if (pcStats.cpuTemp > -100) snprintf(t1, sizeof(t1), "%dC", (int)pcStats.cpuTemp);
   else strlcpy(t1, "--", sizeof(t1));
   if (pcStats.gpuTemp > -100) snprintf(t2, sizeof(t2), "%dC", (int)pcStats.gpuTemp);
   else strlcpy(t2, "--", sizeof(t2));
-
-  drawCn(11, 68, "温度", C_HINT, C_CARD);
-  snprintf(line, sizeof(line), "CPU %s", t1);
-  drawCn(50, 68, line, C_ORANGE, C_CARD);
-  snprintf(line, sizeof(line), "GPU %s", t2);
-  drawCn(110, 68, line, C_ORANGE, C_CARD);
-  ui->fillRect(11, 85, 138, 1, rgb565(30, 42, 74));
-
   char up[10], dn[10];
   formatRate(pcStats.netUp, up, sizeof(up));
   formatRate(pcStats.netDown, dn, sizeof(dn));
-  drawCn(11, 89, "网速", C_HINT, C_CARD);
-  snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
-  drawCn(50, 89, line, C_CYAN, C_CARD);
-  ui->fillRect(11, 104, 138, 1, rgb565(30, 42, 74));
-
   char freq[16];
   if (pcStats.cpuClock > 0) {
     snprintf(freq, sizeof(freq), "%lu.%02luG",
@@ -5018,6 +5121,147 @@ void drawPcPage(uint32_t now) {
   uint16_t ageCol = C_DIM;
   if (ageMs > 60000UL) ageCol = C_RED;
   else if (ageMs > 10000UL) ageCol = C_ORANGE;
+
+  if (pcStyle == 1) {
+    // ===== 样式 1：环形仪表（三环 + 底部信息卡） =====
+    const int cyG = 40;
+    const int xs[3] = {30, 80, 130};
+    for (int i = 0; i < 3; i++) {
+      const int cx = xs[i];
+      char pb[8];
+      fmtPct(vals[i], pb, sizeof(pb));
+      drawCn(cx, 4, labels[i], cols[i], backdropColorAt(8), lgfx::textdatum_t::top_center);
+      const float kPi = 3.14159265f;
+      drawThickArc(cx, cyG, 20, 15, -kPi * 0.5f, -kPi * 0.5f + 2.0f * kPi, rgb565(20, 30, 56));
+      const int v = vals[i] < 0 ? 0 : (vals[i] > 100 ? 100 : vals[i]);
+      if (v > 0) {
+        const float end = -kPi * 0.5f + (float)v * 0.01f * 2.0f * kPi;
+        drawThickArc(cx, cyG, 20, 15, -kPi * 0.5f, end, cols[i]);
+      }
+      ui->setFont(&lgfx::fonts::Font2);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(cols[i], backdropColorAt(cyG));
+      ui->drawString(pb, cx, cyG + 1);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(1.0f);
+    }
+    drawCard(5, 66, 150, 59);
+    drawCn(11, 71, "温度", C_HINT, C_CARD);
+    snprintf(line, sizeof(line), "CPU %s", t1);
+    drawCn(44, 71, line, C_ORANGE, C_CARD);
+    snprintf(line, sizeof(line), "GPU %s", t2);
+    drawCn(104, 71, line, C_ORANGE, C_CARD);
+    ui->fillRect(11, 86, 138, 1, rgb565(30, 42, 74));
+    drawCn(11, 90, "网速", C_HINT, C_CARD);
+    snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
+    drawCn(44, 90, line, C_CYAN, C_CARD);
+    ui->fillRect(11, 104, 138, 1, rgb565(30, 42, 74));
+    drawCn(11, 108, "频率", C_HINT, C_CARD);
+    drawCn(44, 108, freq, C_TEXT, C_CARD);
+    snprintf(line, sizeof(line), "更新 %s", age);
+    drawCn(150, 108, line, ageCol, C_CARD, lgfx::textdatum_t::top_right);
+    return;
+  }
+  if (pcStyle == 2) {
+    // ===== 样式 2：极简大字（CPU 巨幅数字 + 内存/显卡 + 底部三行摘要） =====
+    const uint16_t c0 = cols[0];
+    drawCn(12, 6, "CPU 使用率", C_HINT, backdropColorAt(10));
+    char pb[8];
+    fmtPct(vals[0], pb, sizeof(pb));
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(c0, backdropColorAt(26));
+    ui->drawString(pb, 80, 18);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    char pb1[8], pb2[8], l2[28], l3[28];
+    fmtPct(vals[1], pb1, sizeof(pb1));
+    fmtPct(vals[2], pb2, sizeof(pb2));
+    snprintf(l2, sizeof(l2), "内存 %s", pb1);
+    snprintf(l3, sizeof(l3), "显卡 %s", pb2);
+    drawCn(12, 58, l2, cols[1], backdropColorAt(62));
+    drawCn(148, 58, l3, cols[2], backdropColorAt(62), lgfx::textdatum_t::top_right);
+    drawBar(12, 74, 136, 5, vals[0] < 0 ? 0 : vals[0], c0, C_PANEL2);
+    drawCn(12, 84, "温度", C_HINT, backdropColorAt(88));
+    snprintf(line, sizeof(line), "CPU %s  GPU %s", t1, t2);
+    drawCn(46, 84, line, C_ORANGE, backdropColorAt(88));
+    drawCn(12, 99, "网速", C_HINT, backdropColorAt(103));
+    snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
+    drawCn(46, 99, line, C_CYAN, backdropColorAt(103));
+    drawCn(12, 113, "频率", C_HINT, backdropColorAt(117));
+    drawCn(46, 113, freq, C_TEXT, backdropColorAt(117));
+    snprintf(line, sizeof(line), "更新 %s", age);
+    drawCn(150, 113, line, ageCol, backdropColorAt(117), lgfx::textdatum_t::top_right);
+    return;
+  }
+  if (pcStyle == 3) {
+    // ===== 样式 3：赛博条带（三列竖向能量条 + 底部数据带） =====
+    for (int i = 0; i < 3; i++) {
+      const int x = 5 + i * 51;
+      drawCard(x, 3, 48, 76, C_CARD, blend565(cols[i], C_LINE, 150), 6);
+      drawCn(x + 24, 6, labels[i], cols[i], C_CARD, lgfx::textdatum_t::top_center);
+      char pb[8];
+      fmtPct(vals[i], pb, sizeof(pb));
+      drawCn(x + 24, 21, pb, cols[i], C_CARD, lgfx::textdatum_t::top_center);
+      // 竖向能量条
+      const int bx = x + 16, by = 38, bw = 16, bh = 36;
+      ui->fillRoundRect(bx, by, bw, bh, 4, rgb565(12, 18, 38));
+      const int v = vals[i] < 0 ? 0 : (vals[i] > 100 ? 100 : vals[i]);
+      const int fh = (bh * v) / 100;
+      if (fh > 0) {
+        ui->fillRoundRect(bx, by + bh - fh, bw, fh, 3, cols[i]);
+        ui->fillRect(bx + 2, by + bh - fh + 1, bw - 4, 1, blend565(cols[i], C_TEXT, 130));
+      }
+      for (int k = 1; k < 4; k++) ui->fillRect(bx, by + (bh * k) / 4, bw, 1, rgb565(8, 12, 26));
+    }
+    drawCard(5, 83, 150, 43, C_CARD, C_LINE, 6);
+    drawCn(11, 86, "网速", C_HINT, C_CARD);
+    snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
+    drawCn(44, 86, line, C_CYAN, C_CARD);
+    drawCn(11, 98, "温度", C_HINT, C_CARD);
+    snprintf(line, sizeof(line), "CPU %s  GPU %s", t1, t2);
+    drawCn(44, 98, line, C_ORANGE, C_CARD);
+    drawCn(11, 110, "频率", C_HINT, C_CARD);
+    drawCn(44, 110, freq, C_TEXT, C_CARD);
+    snprintf(line, sizeof(line), "更新 %s", age);
+    drawCn(150, 110, line, ageCol, C_CARD, lgfx::textdatum_t::top_right);
+    return;
+  }
+
+  // ===== 样式 0（默认）：经典三卡 + 信息卡 =====
+  for (int i = 0; i < 3; i++) {
+    const int x = 5 + i * 51;
+    const int v = vals[i];
+    const uint16_t col = cols[i];
+    char pct[8];
+    fmtPct(v, pct, sizeof(pct));
+
+    drawCard(x, 3, 48, 55, C_CARD, blend565(col, C_LINE, 150));
+    drawCn(x + 6, 6, labels[i], C_DIM, C_CARD);
+    ui->setFont(&lgfx::fonts::Font2);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::middle_right);
+    ui->setTextColor(col, C_CARD);
+    ui->drawString(pct, x + 48 - 5, 31);
+    drawBar(x + 5, 45, 38, 7, v < 0 ? 0 : v, col);
+  }
+
+  // 信息卡片：温度 / 网速 / 频率与更新时间（3 行铺满到底部）
+  drawCard(5, 62, 150, 63);
+  drawCn(11, 68, "温度", C_HINT, C_CARD);
+  snprintf(line, sizeof(line), "CPU %s", t1);
+  drawCn(50, 68, line, C_ORANGE, C_CARD);
+  snprintf(line, sizeof(line), "GPU %s", t2);
+  drawCn(110, 68, line, C_ORANGE, C_CARD);
+  ui->fillRect(11, 85, 138, 1, rgb565(30, 42, 74));
+
+  drawCn(11, 89, "网速", C_HINT, C_CARD);
+  snprintf(line, sizeof(line), "上 %s/s  下 %s/s", up, dn);
+  drawCn(50, 89, line, C_CYAN, C_CARD);
+  ui->fillRect(11, 104, 138, 1, rgb565(30, 42, 74));
+
   drawCn(11, 108, "频率", C_HINT, C_CARD);
   drawCn(50, 108, freq, C_TEXT, C_CARD);
   snprintf(line, sizeof(line), "更新 %s", age);
@@ -6100,7 +6344,7 @@ static void buildLogLine(uint8_t lang, uint32_t cycle, uint8_t step, char* out, 
   if (n > 27 && strlen(out) > 26) out[26] = '\0';
 }
 
-static void drawCompileAnim(uint32_t now, uint8_t lang) {
+static void drawCompileAnimLegacy(uint32_t now, uint8_t lang) {
   const uint16_t bg = rgb565(4, 8, 15);
   const uint16_t headerBg = rgb565(9, 15, 27);
   const uint16_t accent = buildAccent(lang);
@@ -6198,6 +6442,239 @@ static void drawCompileAnim(uint32_t now, uint8_t lang) {
     const int fw = (fillW < 5) ? 5 : fillW;
     ui->fillRoundRect(4, 120, fw, 5, 2, step >= BUILD_STEPS - 2 ? C_GREEN : accent);
     if (fw > 8) ui->fillRect(6, 121, fw - 4, 1, blend565(accent, C_TEXT, 130));
+  }
+}
+
+// ================= v5.10.0 代码编译动画重设计 =================
+// 去掉语言徽章 / 标题 / 百分比 / 进度条：整屏只呈现无限向上滚动的源码，
+// 行内容由行号哈希确定性生成（同一条目不会闪烁变化），带语法高亮与输入光标。
+static const char* const COMPILE_POOL_CPP[] = {
+  "#include <WiFi.h>", "#include \"config.h\"", "static uint32_t lastTick = 0;",
+  "void setup() {", "  Serial.begin(115200);", "  displayInit();",
+  "  wifiConnect(ssid, pass);", "  loadSystemSettings();", "}",
+  "void loop() {", "  uint32_t now = millis();", "  if (now - lastTick >= FRAME_MS) {",
+  "    lastTick = now;", "    renderFrame(now);", "  }", "  pollEncoder();", "}",
+  "// compile ok, 0 warnings", "for (int i = 0; i < N; i++) {",
+  "  sum += data[i] * gain;", "}", "return sum;",
+  "static bool ready = (state == RUN);", "uint16_t col = blend565(a, b, k);"
+};
+static const char* const COMPILE_POOL_JS[] = {
+  "import { createApp } from 'vue';", "const cfg = loadConfig();", "async function connect() {",
+  "  const port = await navigator.serial.requestPort();", "  await port.open({ baudRate: 115200 });",
+  "  return port;", "}", "let frame = 0;", "export default {",
+  "  data() { return { ready: false }; },", "  methods: {", "    start() {",
+  "      this.ready = true;", "      console.log('started');", "    }", "  }", "};",
+  "const list = items.filter(x => x.ok);", "setTimeout(() => {", "  refresh();", "}, 1000);",
+  "// build bundle done", "try {", "  await send('PING');", "} catch (err) {",
+  "  toast(err.message);", "}", "for (let i = 0; i < 8; i++) {",
+  "  sum += list[i] * 2;", "}"
+};
+static const char* const COMPILE_POOL_PHP[] = {
+  "<?php", "namespace App\\Core;", "use App\\Models\\User;", "class Router {",
+  "  private array $routes = [];", "  public function get($path, $fn) {",
+  "    $this->routes[$path] = $fn;", "  }", "  public function dispatch() {",
+  "    $uri = $_SERVER['REQUEST_URI'];", "    return $this->routes[$uri] ?? null;",
+  "  }", "}", "$app = new Router();", "$app->get('/', function () {",
+  "  echo json_encode(['ok' => true]);", "});", "// php lint ok",
+  "$data = array_map('trim', $rows);", "if ($count > 0) {",
+  "  $result = array_slice($data, 0, 10);", "}", "foreach ($data as $key => $val) {",
+  "  $total += $val;", "}"
+};
+static const char* const COMPILE_POOL_JAVA[] = {
+  "package com.macropad.app;", "import java.util.List;", "public class Main {",
+  "  private final int max = 60;", "  public static void main(String[] args) {",
+  "    Main app = new Main();", "    app.run();", "  }", "  void run() {",
+  "    for (int i = 0; i < max; i++) {", "      if (i % 2 == 0) {",
+  "        System.out.println(i);", "      }", "    }", "  }", "}",
+  "// javac done, 0 errors", "List<String> names = items.stream().map(Item::name).toList();",
+  "return names.size() > 0;", "@Override public String toString() { return \"Main\"; }",
+  "final int size = data.length;", "if (size > 0 && ready) {", "  update(size);", "}"
+};
+static const char* const COMPILE_POOL_PY[] = {
+  "import os, sys, json", "from pathlib import Path", "class Worker:",
+  "    def __init__(self, name):", "        self.name = name", "        self.count = 0",
+  "    def run(self, data):", "        for item in data:", "            if item is None:",
+  "                continue", "            self.count += 1", "        return self.count",
+  "def main():", "    cfg = json.loads(Path('cfg.json').read_text())",
+  "    worker = Worker(cfg['name'])", "    print(worker.run(cfg['items']))", "# python compile ok",
+  "if __name__ == '__main__':", "    main()",
+  "result = [x * 2 for x in range(10) if x % 2 == 0]", "data = {'ok': True, 'n': 0}",
+  "for i, val in enumerate(result):", "    total += val"
+};
+
+static void compilePool(uint8_t lang, const char* const*& pool, size_t& count) {
+  switch (lang) {
+    case BUILD_LANG_JS:   pool = COMPILE_POOL_JS;   count = sizeof(COMPILE_POOL_JS) / sizeof(COMPILE_POOL_JS[0]); break;
+    case BUILD_LANG_PHP:  pool = COMPILE_POOL_PHP;  count = sizeof(COMPILE_POOL_PHP) / sizeof(COMPILE_POOL_PHP[0]); break;
+    case BUILD_LANG_JAVA: pool = COMPILE_POOL_JAVA; count = sizeof(COMPILE_POOL_JAVA) / sizeof(COMPILE_POOL_JAVA[0]); break;
+    case BUILD_LANG_PY:   pool = COMPILE_POOL_PY;   count = sizeof(COMPILE_POOL_PY) / sizeof(COMPILE_POOL_PY[0]); break;
+    default:              pool = COMPILE_POOL_CPP;  count = sizeof(COMPILE_POOL_CPP) / sizeof(COMPILE_POOL_CPP[0]); break;
+  }
+}
+
+static uint32_t compileHash(uint32_t idx, uint8_t lang) {
+  uint32_t h = (idx + 1u) * 2654435761u ^ ((uint32_t)lang + 3u) * 2246822519u;
+  h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
+  return h;
+}
+
+static bool compileIsKeyword(const char* s, size_t len) {
+  static const char* const KW[] = {
+    "if","else","for","while","return","function","const","let","var","class","void","int",
+    "static","public","private","final","new","import","from","export","default","async","await",
+    "try","catch","finally","throw","def","self","None","True","False","elif","lambda","with",
+    "as","package","extends","implements","String","List","print","namespace","use","echo",
+    "struct","bool","float","uint32_t","uint16_t","uint8_t","char","nullptr","true","false",
+    "null","this","super","in","is","not","and","or","continue","break","switch","case",
+    "array","array_map","array_slice","foreach","override","final","enum"
+  };
+  for (size_t k = 0; k < sizeof(KW) / sizeof(KW[0]); k++) {
+    if (strlen(KW[k]) == len && strncmp(KW[k], s, len) == 0) return true;
+  }
+  return false;
+}
+
+static bool compileIsIdentStart(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$';
+}
+static bool compileIsIdentChar(char c) {
+  return compileIsIdentStart(c) || (c >= '0' && c <= '9');
+}
+
+static void compileColorize(const char* s, uint16_t* cols, size_t len, uint16_t accent) {
+  const uint16_t cDefault = rgb565(196, 212, 226);
+  const uint16_t cComment = rgb565(96, 130, 122);
+  const uint16_t cString = rgb565(255, 186, 108);
+  const uint16_t cNumber = rgb565(255, 146, 104);
+  const uint16_t cKeyword = blend565(accent, C_TEXT, 90);
+  const uint16_t cFunc = rgb565(248, 222, 132);
+  const uint16_t cPunct = rgb565(112, 132, 158);
+  const uint16_t cPre = rgb565(214, 132, 230);
+  size_t i = 0;
+  while (i < len) {
+    const char c = s[i];
+    if (c == ' ') { cols[i] = cDefault; i++; continue; }
+    // 行注释
+    if ((c == '/' && i + 1 < len && s[i + 1] == '/') ||
+        (c == '#' && !(i == 0 && len > 1 && s[i + 1] != '!' && strncmp(s, "#include", 8) == 0) &&
+         !(i == 0 && strncmp(s, "#define", 7) == 0))) {
+      while (i < len && s[i] != '\0') { cols[i] = cComment; i++; }
+      break;
+    }
+    // C/C++ 预处理指令整行
+    if (c == '#' && i == 0) {
+      while (i < len && s[i] != '\0') { cols[i] = cPre; i++; }
+      break;
+    }
+    // 字符串 / 字符字面量
+    if (c == '"' || c == '\'') {
+      const char q = c;
+      cols[i] = cString; i++;
+      while (i < len) {
+        cols[i] = cString;
+        if (s[i] == '\\' && i + 1 < len) { i++; cols[i] = cString; i++; continue; }
+        if (s[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    // 数字
+    if (c >= '0' && c <= '9') {
+      while (i < len && ((s[i] >= '0' && s[i] <= '9') || s[i] == '.' || s[i] == 'x' || s[i] == 'X' ||
+                         (s[i] >= 'a' && s[i] <= 'f') || (s[i] >= 'A' && s[i] <= 'F'))) {
+        cols[i] = cNumber; i++;
+      }
+      continue;
+    }
+    // 标识符 / 关键字 / 函数名
+    if (compileIsIdentStart(c)) {
+      const size_t start = i;
+      while (i < len && compileIsIdentChar(s[i])) i++;
+      const size_t idLen = i - start;
+      uint16_t col = cDefault;
+      if (compileIsKeyword(s + start, idLen)) col = cKeyword;
+      else if (idLen > 1 && s[start] >= 'A' && s[start] <= 'Z' && !(s[start] >= 'a' && s[start] <= 'z')) {
+        bool allUpper = true;
+        for (size_t k = 0; k < idLen; k++) if (s[start + k] >= 'a' && s[start + k] <= 'z') { allUpper = false; break; }
+        col = allUpper ? rgb565(150, 210, 240) : rgb565(126, 210, 204);
+      } else {
+        size_t j = i;
+        while (j < len && s[j] == ' ') j++;
+        if (j < len && s[j] == '(') col = cFunc;
+        else if (s[start] == '$') col = rgb565(140, 206, 250);
+      }
+      for (size_t k = start; k < i; k++) cols[k] = col;
+      continue;
+    }
+    cols[i] = (c == '{' || c == '}' || c == '[' || c == ']') ? rgb565(152, 174, 198) : cPunct;
+    i++;
+  }
+}
+
+static void drawCompileAnim(uint32_t now, uint8_t lang) {
+  const uint16_t bg = rgb565(4, 8, 15);
+  const uint16_t accent = buildAccent(lang);
+  ui->fillScreen(bg);
+  // 极淡扫描线，仅保留终端屏幕质感
+  for (int y = 2; y < TFT_HEIGHT; y += 4) ui->fillRect(0, y, TFT_WIDTH, 1, rgb565(6, 11, 20));
+
+  const int lineH = 9;
+  // 整数像素滚动，避免长时间运行后浮点精度抖动
+  const uint32_t scrollPx = (uint32_t)(((uint64_t)now * 27ULL) / 1000ULL);
+  const uint32_t firstLine = scrollPx / (uint32_t)lineH;
+  const int frac = (int)(scrollPx % (uint32_t)lineH);
+  const char* const* pool = nullptr;
+  size_t poolN = 0;
+  compilePool(lang, pool, poolN);
+
+  ui->setFont(&lgfx::fonts::Font0);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_left);
+
+  const int bottomRow = 13;   // 14 行 × 9px = 126px，整屏铺满
+  for (int row = 0; row <= bottomRow; row++) {
+    const int y = row * lineH - frac;
+    const uint32_t lineIdx = firstLine + (uint32_t)row;
+    const uint32_t h = compileHash(lineIdx, lang);
+    if (((h >> 20) % 19u) == 0u) continue;   // 偶发空行，模拟代码段落
+    const char* src = pool[h % (uint32_t)poolN];
+    const int indent = (int)((h >> 8) % 4u) * 2u;
+    char text[56];
+    int len = 0;
+    for (int k = 0; k < indent && len < 50; k++) text[len++] = ' ';
+    for (size_t k = 0; src[k] && len < 50; k++) text[len++] = src[k];
+    text[len] = '\0';
+    if (len > 25) len = 25;   // 160px 宽（左边距 3px，6px/字符）最多显示 25 个半角字符
+
+    int ch = len;
+    const bool newest = (row == bottomRow);
+    if (newest) {
+      // 最新一行随行滚动进度逐字敲出，带闪烁块状光标
+      int target = (int)(((float)frac / (float)lineH) * 1.35f * (float)len) + 1;
+      if (target < 1) target = 1;
+      if (target < ch) ch = target;
+    }
+    uint16_t cols[56];
+    compileColorize(text, cols, (size_t)len, accent);
+    int i = 0;
+    while (i < ch) {
+      const uint16_t c = cols[i];
+      int j = i + 1;
+      while (j < ch && cols[j] == c) j++;
+      char seg[56];
+      int sl = j - i;
+      if (sl > 54) sl = 54;
+      memcpy(seg, text + i, (size_t)sl);
+      seg[sl] = '\0';
+      ui->setTextColor(c, bg);
+      ui->drawString(seg, 3 + i * 6, y);
+      i = j;
+    }
+    if (newest && ((now / 90U) & 1U) == 0U) {
+      int cx = 3 + ch * 6;
+      if (cx > TFT_WIDTH - 5) cx = TFT_WIDTH - 5;
+      ui->fillRect(cx, y + 1, 5, 7, accent);
+    }
   }
 }
 
@@ -6521,61 +6998,166 @@ static void drawAnimRobotEyes(uint32_t now) {
   }
 }
 
-// 11 极光流带：夜空星点 + 三层波浪极光帘幕 + 远山剪影
+// 11 极光流带 v5.10.0：分层极光帘幕（逐格透明合成）+ 雪山剪影 + 湖面倒影与波光
 static void drawAnimAurora(uint32_t now) {
-  const uint16_t bgTop = rgb565(3, 5, 18);
-  const uint16_t bgBot = rgb565(9, 18, 42);
-  for (int y = 0; y < TFT_HEIGHT; y += 8) {
-    ui->fillRect(0, y, TFT_WIDTH, 8, blend565(bgTop, bgBot, (uint8_t)((y * 255) / 124)));
-  }
   const float t = (float)now * 0.001f;
-  // 闪烁星点
-  for (int i = 0; i < 46; i++) {
+  const uint16_t skyTop = rgb565(2, 4, 16);
+  const uint16_t skyMid = rgb565(8, 14, 42);
+  const uint16_t skyLow = rgb565(22, 30, 74);
+  const int horizon = 96;
+  auto skyAt = [&](int y) -> uint16_t {
+    int yy = y;
+    if (yy < 0) yy = 0;
+    if (yy >= horizon) yy = horizon - 1;
+    const uint8_t k = (uint8_t)(yy * 255 / (horizon - 1));
+    return (k < 128) ? blend565(skyTop, skyMid, (uint8_t)(k * 2))
+                     : blend565(skyMid, skyLow, (uint8_t)((k - 128) * 2));
+  };
+  // 夜空渐变（逐行，保证与合成时采样颜色一致）
+  for (int y = 0; y < horizon; y++) ui->fillRect(0, y, TFT_WIDTH, 1, skyAt(y));
+  // 星点
+  for (int i = 0; i < 52; i++) {
     const uint32_t h = (uint32_t)(i + 1) * 2654435761u;
     const int x = (int)((h >> 8) % (uint32_t)TFT_WIDTH);
-    const int y = (int)((h >> 16) % 82u);
-    const float tw = 0.55f + 0.45f * sinf(t * (1.2f + (float)(i % 5) * 0.35f) + (float)i * 0.7f);
-    const uint16_t c = blend565(bgTop, rgb565(214, 232, 255), (uint8_t)(tw * 170.0f));
+    const int y = (int)((h >> 16) % 78u);
+    const float tw = 0.45f + 0.55f * sinf(t * (0.9f + (float)(i % 5) * 0.33f) + (float)i * 0.7f);
+    if (tw < 0.25f) continue;
+    const uint16_t c = blend565(skyAt(y), rgb565(224, 238, 255), (uint8_t)(tw * 190.0f));
     ui->drawPixel(x, y, c);
-    if ((i % 9) == 0) {
-      ui->drawPixel(x + 1, y, c);
-      ui->drawPixel(x, y + 1, blend565(bgTop, c, 120));
+    if ((i % 8) == 0) {
+      ui->drawPixel(x + 1, y, blend565(c, skyAt(y), 110));
+      ui->drawPixel(x, y + 1, blend565(c, skyAt(y), 140));
     }
   }
-  // 三层极光帘幕：底部亮、向上渐隐并偏紫蓝
-  for (int r = 0; r < 3; r++) {
-    const float baseY = 48.0f + (float)r * 18.0f;
-    const float speed = (r == 1) ? -0.50f : (0.40f + (float)r * 0.08f);
-    const float freq = 0.032f + (float)r * 0.006f;
-    const float amp = 9.0f + (float)r * 2.5f;
-    uint16_t cLow, cHigh;
-    if (r == 0) { cLow = rgb565(72, 255, 156); cHigh = rgb565(60, 180, 255); }
-    else if (r == 1) { cLow = rgb565(64, 224, 255); cHigh = rgb565(130, 130, 255); }
-    else { cLow = rgb565(190, 120, 255); cHigh = rgb565(255, 110, 200); }
-    for (int x = 0; x < TFT_WIDTH; x++) {
-      const float fx = (float)x;
-      const float yb = baseY
-        + sinf(fx * freq + t * speed + (float)r * 1.7f) * amp
-        + sinf(fx * freq * 2.3f - t * (speed * 0.6f) + (float)r * 0.9f) * (amp * 0.35f);
-      for (int b = 0; b < 6; b++) {
-        const int yy = (int)yb - b * 4;
-        if (yy < 0 || yy >= 108) continue;
-        const uint8_t alpha = (uint8_t)(210 - b * 32);
-        const uint16_t hue = blend565(cLow, cHigh, (uint8_t)(b * 46));
-        ui->fillRect(x, yy, 1, 4, blend565(rgb565(5, 9, 26), hue, alpha));
+
+  // 三层极光帘幕参数（后 → 前）
+  static const int L_BASE[3] = { 58, 74, 90 };
+  static const int L_HEIGHT[3] = { 46, 56, 44 };
+  static const float L_AMP[3] = { 5.0f, 7.0f, 5.0f };
+  static const float L_SPEED[3] = { 0.24f, 0.36f, -0.30f };
+  static const float L_FREQ[3] = { 0.021f, 0.028f, 0.036f };
+  static const float L_PHASE[3] = { 0.4f, 2.0f, 4.1f };
+  static const float L_ALPHA[3] = { 0.42f, 0.55f, 0.80f };
+  const uint16_t lTop[3] = { rgb565(96, 54, 196), rgb565(40, 112, 224), rgb565(52, 198, 236) };
+  const uint16_t lBot[3] = { rgb565(190, 104, 244), rgb565(58, 236, 206), rgb565(128, 255, 136) };
+  const int COLS = 80;   // 2px 一列
+  int colTop[3][80];
+  int colBot[3][80];
+  float colRay[3][80];
+  for (int l = 0; l < 3; l++) {
+    for (int c = 0; c < COLS; c++) {
+      const float fx = (float)(c * 2);
+      const float wav = sinf(fx * L_FREQ[l] + t * L_SPEED[l] + L_PHASE[l]) * 0.62f
+                      + sinf(fx * L_FREQ[l] * 2.37f - t * L_SPEED[l] * 1.6f + L_PHASE[l] * 1.9f) * 0.38f;
+      const float lowF = (float)L_BASE[l] + wav * L_AMP[l];
+      const float hgt = (float)L_HEIGHT[l] * (0.70f + 0.30f * sinf(fx * 0.047f + t * L_SPEED[l] * 0.7f + L_PHASE[l] * 1.3f));
+      int bot = (int)lowF;
+      if (bot > horizon - 1) bot = horizon - 1;
+      if (bot < 2) bot = 2;
+      int top = (int)(lowF - hgt);
+      if (top < 0) top = 0;
+      if (top > bot) top = bot;
+      colTop[l][c] = top;
+      colBot[l][c] = bot;
+      const float fine = sinf(fx * 0.58f + t * 0.85f + sinf(fx * 0.11f + t * 0.30f + (float)l) * 2.2f);
+      colRay[l][c] = 0.58f + 0.42f * fine;
+    }
+  }
+  // 逐格把三层极光合成到天空上（底缘最亮，向上渐隐并偏蓝紫）
+  for (int c = 0; c < COLS; c++) {
+    const int x = c * 2;
+    for (int y = 0; y < horizon; y += 2) {
+      uint16_t col = 0;
+      bool touched = false;
+      for (int l = 0; l < 3; l++) {
+        if (y < colTop[l][c] || y > colBot[l][c]) continue;
+        const int span = colBot[l][c] - colTop[l][c] + 1;
+        float kk = (float)(y - colTop[l][c]) / (float)span;
+        if (kk < 0.0f) kk = 0.0f;
+        if (kk > 1.0f) kk = 1.0f;
+        float a = kk * kk * (0.30f + 0.70f * kk) * colRay[l][c] * L_ALPHA[l];
+        if (y + 2 > colBot[l][c]) a *= 1.25f;
+        if (a < 0.025f) continue;
+        if (a > 0.92f) a = 0.92f;
+        if (!touched) { col = skyAt(y); touched = true; }
+        const uint16_t hue = blend565(lTop[l], lBot[l], (uint8_t)(kk * 235.0f));
+        col = blend565(col, hue, (uint8_t)(a * 255.0f));
       }
+      if (touched) ui->fillRect(x, y, 2, 2, col);
     }
   }
-  // 远山剪影
+
+  // 雪山剪影（远景带雪线高光 + 近景深色山脊）
   for (int x = 0; x < TFT_WIDTH; x++) {
-    int h1 = 110 + (int)(sinf((float)x * 0.045f + 0.6f) * 5.0f + sinf((float)x * 0.11f) * 2.0f);
-    if (h1 < 100) h1 = 100;
-    if (h1 > 126) h1 = 126;
-    ui->fillRect(x, h1, 1, TFT_HEIGHT - h1, rgb565(3, 6, 15));
-    int h2 = 119 + (int)(sinf((float)x * 0.07f + 2.1f) * 4.0f);
-    if (h2 < 112) h2 = 112;
-    if (h2 > 127) h2 = 127;
-    ui->fillRect(x, h2, 1, TFT_HEIGHT - h2, rgb565(1, 3, 9));
+    const float fx = (float)x;
+    const float peak = 74.0f
+      + sinf(fx * 0.055f + 0.8f) * 7.0f
+      + sinf(fx * 0.131f + 2.2f) * 3.6f
+      + sinf(fx * 0.27f + 0.3f) * 1.5f;
+    int py = (int)peak;
+    if (py < 62) py = 62;
+    if (py > horizon - 1) py = horizon - 1;
+    ui->fillRect(x, py, 1, horizon - py, rgb565(10, 16, 44));
+    ui->drawPixel(x, py, (x % 2) ? rgb565(94, 120, 178) : rgb565(70, 92, 146));
+    const float near = 86.0f + sinf(fx * 0.083f + 4.0f) * 4.5f + sinf(fx * 0.21f + 1.1f) * 2.0f;
+    int ny = (int)near;
+    if (ny < 78) ny = 78;
+    if (ny > horizon - 1) ny = horizon - 1;
+    ui->fillRect(x, ny, 1, horizon - ny, rgb565(5, 9, 26));
+    ui->drawPixel(x, ny, rgb565(28, 42, 84));
+  }
+
+  // 湖面 + 地平线高光
+  for (int y = horizon; y < TFT_HEIGHT; y++) {
+    const uint8_t k = (uint8_t)((y - horizon) * 255 / (TFT_HEIGHT - horizon));
+    ui->fillRect(0, y, TFT_WIDTH, 1, blend565(rgb565(12, 22, 54), rgb565(2, 5, 14), k));
+  }
+  ui->fillRect(0, horizon, TFT_WIDTH, 1, rgb565(44, 66, 128));
+
+  // 湖面倒影：压缩采样天空极光，随水波横向抖动
+  for (int x = 0; x < TFT_WIDTH; x += 2) {
+    for (int y = horizon + 2; y < TFT_HEIGHT; y += 2) {
+      const float depth = (float)(y - horizon) / (float)(TFT_HEIGHT - horizon);
+      const float ripple = sinf((float)y * 0.62f + t * 2.6f + (float)x * 0.045f) * (1.2f + depth * 2.6f);
+      int sx = x + (int)ripple;
+      if (sx < 0) sx = 0;
+      if (sx > TFT_WIDTH - 2) sx = TFT_WIDTH - 2;
+      int sy = horizon - 2 - (int)(depth * 58.0f + 3.0f);
+      if (sy < 0) sy = 0;
+      const int c = sx >> 1;
+      uint16_t col = 0;
+      bool touched = false;
+      for (int l = 0; l < 3; l++) {
+        if (sy < colTop[l][c] || sy > colBot[l][c]) continue;
+        const int span = colBot[l][c] - colTop[l][c] + 1;
+        float kk = (float)(sy - colTop[l][c]) / (float)span;
+        if (kk < 0.0f) kk = 0.0f;
+        if (kk > 1.0f) kk = 1.0f;
+        const float a = kk * kk * colRay[l][c] * L_ALPHA[l] * 0.62f;
+        if (a < 0.03f) continue;
+        if (!touched) {
+          const uint8_t k = (uint8_t)((y - horizon) * 255 / (TFT_HEIGHT - horizon));
+          col = blend565(rgb565(12, 22, 54), rgb565(2, 5, 14), k);
+          touched = true;
+        }
+        const uint16_t hue = blend565(lTop[l], lBot[l], (uint8_t)(kk * 235.0f));
+        col = blend565(col, hue, (uint8_t)(a * 255.0f));
+      }
+      if (touched) ui->fillRect(x, y, 2, 2, col);
+    }
+  }
+  // 水面波光
+  for (int i = 0; i < 26; i++) {
+    const uint32_t h = (uint32_t)(i + 5) * 2246822519u;
+    const float ph = fmodf(t * (0.12f + (float)(i % 5) * 0.035f) + (float)(h % 97u) / 97.0f, 1.0f);
+    const int x = (int)((h >> 9) % (uint32_t)TFT_WIDTH) + (int)(sinf(t * 1.1f + (float)i) * 3.0f);
+    const int y = horizon + 5 + (int)((h >> 17) % (uint32_t)(TFT_HEIGHT - horizon - 6));
+    const uint8_t bright = (uint8_t)((0.5f + 0.5f * sinf(ph * 6.2831853f)) * 150.0f);
+    if (bright < 24) continue;
+    const int w = 1 + (int)((h >> 26) % 4u);
+    if (x >= 0 && x + w < TFT_WIDTH && y < TFT_HEIGHT) {
+      ui->fillRect(x, y, w, 1, blend565(rgb565(6, 12, 32), rgb565(120, 220, 224), bright));
+    }
   }
 }
 
@@ -6852,21 +7434,144 @@ void drawAnimPage(uint32_t now) {
 // ---------- 第 5 页：网络信息（v5.2 双卡片重设计） ----------
 void drawNetPage(uint32_t now) {
   drawBackdrop();
-  // v5.8.1：去掉空顶栏，两张卡片从 y=3 开始铺满到底部
-
+  // v5.8.1：去掉空顶栏，两张大卡片从 y=3 开始铺满到底部
+  // v5.10.0：网络信息支持 4 套样式（经典卡片 / 信号仪表 / 数据面板 / 极简条带）
   char buf[64];
   const bool conn = (wifiState == WS_CONNECTED);
+  const uint16_t wcol = wifiStateColor();
+  const int rssi = conn ? WiFi.RSSI() : 0;
+  int sig = 0;
+  if (conn) {
+    if (rssi >= -55) sig = 4;
+    else if (rssi >= -65) sig = 3;
+    else if (rssi >= -75) sig = 2;
+    else if (rssi >= -85) sig = 1;
+  }
+  const char* q = (rssi >= -60) ? "强" : (rssi >= -75) ? "中" : (rssi >= -85) ? "弱" : "很差";
+  const uint16_t qcol = (rssi >= -60) ? C_GREEN : (rssi >= -75) ? C_YELLOW : C_RED;
+  char ipStr[20];
+  if (conn) {
+    const IPAddress ip = WiFi.localIP();
+    snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u", (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
+  } else strlcpy(ipStr, "--", sizeof(ipStr));
+  char ssidStr[40];
+  if (wifiSsid.length()) fitUtf8(ssidStr, sizeof(ssidStr), wifiSsid.c_str(), 15, true);
+  else strlcpy(ssidStr, "--", sizeof(ssidStr));
+  char timeStr[28];
+  if (!formatLocalTime("%m-%d %H:%M:%S", timeStr, sizeof(timeStr))) {
+    strlcpy(timeStr, conn ? "等待校时" : "未同步", sizeof(timeStr));
+  }
+  const char* wsrc = "未获取";
+  uint16_t wsrcCol = C_DIM;
+  if (!wxOn) { wsrc = "已关闭"; }
+  else if (weatherInfo.valid && strcmp(weatherInfo.source, "wifi") == 0) { wsrc = "WiFi 在线"; wsrcCol = C_GREEN; }
+  else if (weatherInfo.valid && strcmp(weatherInfo.source, "pc") == 0) { wsrc = "电脑推送"; wsrcCol = C_CYAN; }
+  char aqiStr[40];
+  uint16_t aqiCol = C_DIM;
+  if (weatherInfo.valid && weatherInfo.aqi >= 0) {
+    const char* grade = aqiGradeCn((int)weatherInfo.aqi, aqiCol);
+    if (weatherInfo.pm25 >= 0) snprintf(aqiStr, sizeof(aqiStr), "AQI %d %s PM2.5 %d", (int)weatherInfo.aqi, grade, (int)weatherInfo.pm25);
+    else snprintf(aqiStr, sizeof(aqiStr), "AQI %d %s", (int)weatherInfo.aqi, grade);
+  } else {
+    strlcpy(aqiStr, "--", sizeof(aqiStr));
+  }
+  const uint16_t sigCol = (sig >= 3) ? C_GREEN : (sig == 2 ? C_YELLOW : (sig == 1 ? C_ORANGE : C_RED));
 
+  if (netStyle == 1) {
+    // ===== 样式 1：信号仪表（WiFi 弧线信号 + 网络信息卡 + 底部三行状态） =====
+    drawCard(5, 3, 73, 63, C_CARD, blend565(wcol, C_LINE, 150), 7);
+    ui->fillCircle(11, 13, 2, wcol);
+    snprintf(buf, sizeof(buf), "%s", wifiStateCn());
+    drawCn(17, 7, buf, wcol, C_CARD);
+    const int cx = 41, cy = 46;
+    ui->fillCircle(cx, cy, 3, conn ? sigCol : C_HINT);
+    for (int k = 0; k < 4; k++) {
+      const int r = 9 + k * 8;
+      const uint16_t rc = (k < sig) ? sigCol : rgb565(34, 46, 78);
+      for (int a = -140; a <= -40; a += 4) {
+        const float ra = (float)a * 0.0174533f;
+        ui->drawPixel(cx + (int)(cosf(ra) * r), cy + (int)(sinf(ra) * r), rc);
+        ui->drawPixel(cx + (int)(cosf(ra) * (r - 1)), cy + (int)(sinf(ra) * (r - 1)), rc);
+      }
+    }
+    if (conn) snprintf(buf, sizeof(buf), "%ddBm %s", rssi, q);
+    else strlcpy(buf, "--", sizeof(buf));
+    drawCn(41, 52, buf, conn ? qcol : C_HINT, C_CARD, lgfx::textdatum_t::top_center);
+
+    drawCard(82, 3, 73, 63, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
+    drawCn(88, 7, "网络名称", C_HINT, C_CARD);
+    drawCn(88, 21, ssidStr, conn ? C_TEXT : C_DIM, C_CARD);
+    ui->fillRect(88, 38, 61, 1, rgb565(30, 42, 74));
+    drawCn(88, 42, "IP 地址", C_HINT, C_CARD);
+    drawCn(88, 55, ipStr, conn ? C_CYAN : C_DIM, C_CARD);
+
+    drawCard(5, 70, 150, 53, C_CARD, C_LINE, 6);
+    drawCn(11, 73, "时间", C_HINT, C_CARD);
+    drawCn(44, 73, timeStr, conn ? C_TEXT : C_DIM, C_CARD);
+    ui->fillRect(11, 87, 138, 1, rgb565(30, 42, 74));
+    drawCn(11, 90, "天气", C_HINT, C_CARD);
+    drawCn(44, 90, wsrc, wsrcCol, C_CARD);
+    snprintf(buf, sizeof(buf), "%.14s", aqiStr);
+    drawCn(150, 90, buf, aqiCol, C_CARD, lgfx::textdatum_t::top_right);
+    ui->fillRect(11, 104, 138, 1, rgb565(30, 42, 74));
+    drawCn(11, 107, "空气", C_HINT, C_CARD);
+    drawCn(44, 107, aqiStr, aqiCol, C_CARD);
+    return;
+  }
+  if (netStyle == 2) {
+    // ===== 样式 2：数据面板（2 列 × 3 行磁贴） =====
+    auto tile = [&](int x, int y, int w, int h, const char* label, const char* val, uint16_t vcol, uint16_t accent) {
+      drawCard(x, y, w, h, C_CARD, blend565(accent, C_LINE, 160), 6);
+      ui->fillRoundRect(x + 4, y + 5, 2, 9, 1, accent);
+      drawCn(x + 10, y + 3, label, C_HINT, C_CARD);
+      char vb[40];
+      fitUtf8(vb, sizeof(vb), val, 11, false);
+      drawCn(x + 10, y + 19, vb, vcol, C_CARD);
+      (void)h;
+    };
+    if (conn) snprintf(buf, sizeof(buf), "%s %ddBm", wifiStateCn(), rssi);
+    else strlcpy(buf, wifiStateCn(), sizeof(buf));
+    tile(5, 3, 73, 35, "WiFi 状态", buf, wcol, wcol);
+    if (conn) snprintf(buf, sizeof(buf), "%d/4 %s", sig, q);
+    else strlcpy(buf, "--", sizeof(buf));
+    tile(82, 3, 73, 35, "信号强度", buf, sigCol, sigCol);
+    tile(5, 42, 73, 35, "IP 地址", ipStr, conn ? C_CYAN : C_DIM, C_CYAN);
+    tile(82, 42, 73, 35, "网络名称", ssidStr, conn ? C_TEXT : C_DIM, C_BLUE);
+    tile(5, 81, 73, 35, "当前时间", timeStr, conn ? C_TEXT : C_DIM, C_PURPLE);
+    tile(82, 81, 73, 35, "天气来源", wsrc, wsrcCol, wsrcCol);
+    return;
+  }
+  if (netStyle == 3) {
+    // ===== 样式 3：极简条带（5 条横向数据带） =====
+    int y = 3;
+    auto strip = [&](uint16_t col, const char* label, const char* val) {
+      ui->fillRoundRect(5, y, 150, 17, 5, C_CARD);
+      ui->drawRoundRect(5, y, 150, 17, 5, blend565(col, C_LINE, 170));
+      ui->fillRoundRect(5, y + 2, 3, 13, 1, col);
+      drawCn(13, y + 2, label, C_HINT, C_CARD);
+      char vb[40];
+      fitUtf8(vb, sizeof(vb), val, 13, false);
+      drawCn(150, y + 2, vb, col, C_CARD, lgfx::textdatum_t::top_right);
+      y += 19;
+    };
+    if (conn) snprintf(buf, sizeof(buf), "%s %ddBm %s", wifiStateCn(), rssi, q);
+    else strlcpy(buf, wifiStateCn(), sizeof(buf));
+    strip(conn ? qcol : wcol, "WiFi", buf);
+    strip(C_BLUE, "网络", ssidStr);
+    strip(C_CYAN, "地址", ipStr);
+    strip(C_PURPLE, "时间", timeStr);
+    strip(wsrcCol, "天气", wsrc);
+    strip(aqiCol, "空气", aqiStr);
+    return;
+  }
+
+  // ===== 样式 0（默认）：经典双卡片 =====
   // 卡片 1：WiFi 状态 / 信号 / 名称 / IP
   drawCard(5, 3, 150, 57);
-  const uint16_t wcol = wifiStateColor();
   ui->fillCircle(13, 13, 3, wcol);
   snprintf(buf, sizeof(buf), "WiFi %s", wifiStateCn());
   drawCn(20, 7, buf, wcol, C_CARD);
   if (conn) {
-    const int rssi = WiFi.RSSI();
-    const char* q = (rssi >= -60) ? "强" : (rssi >= -75) ? "中" : (rssi >= -85) ? "弱" : "很差";
-    const uint16_t qcol = (rssi >= -60) ? C_GREEN : (rssi >= -75) ? C_YELLOW : C_RED;
     snprintf(buf, sizeof(buf), "%ddBm %s", rssi, q);
     drawCn(150, 7, buf, qcol, C_CARD, lgfx::textdatum_t::top_right);
   } else {
@@ -6874,47 +7579,23 @@ void drawNetPage(uint32_t now) {
   }
 
   drawCn(11, 24, "名称", C_HINT, C_CARD);
-  if (wifiSsid.length()) fitUtf8(buf, sizeof(buf), wifiSsid.c_str(), 17, true);
-  else strlcpy(buf, "--", sizeof(buf));
-  drawCn(43, 24, buf, conn ? C_TEXT : C_DIM, C_CARD);
+  drawCn(43, 24, ssidStr, conn ? C_TEXT : C_DIM, C_CARD);
 
   drawCn(11, 41, "地址", C_HINT, C_CARD);
-  // v5.6.1：直接用四段字节格式化，避免 WiFi.localIP().toString() 临时 String 分配 / 释放造成堆碎片
-  if (conn) {
-    const IPAddress ip = WiFi.localIP();
-    snprintf(buf, sizeof(buf), "%u.%u.%u.%u", (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
-  } else strlcpy(buf, "--", sizeof(buf));
-  drawCn(43, 41, buf, conn ? C_CYAN : C_DIM, C_CARD);
+  drawCn(43, 41, ipStr, conn ? C_CYAN : C_DIM, C_CARD);
 
   // 卡片 2：本地时间 / 天气来源 / 空气质量
   drawCard(5, 63, 150, 62);
   drawCn(11, 67, "时间", C_HINT, C_CARD);
-  if (formatLocalTime("%m-%d %H:%M:%S", buf, sizeof(buf))) {
-    drawCn(43, 67, buf, C_TEXT, C_CARD);
-  } else {
-    drawCn(43, 67, conn ? "等待校时" : "未同步", C_DIM, C_CARD);
-  }
+  drawCn(43, 67, timeStr, conn ? C_TEXT : C_DIM, C_CARD);
   ui->fillRect(11, 82, 138, 1, rgb565(30, 42, 74));
 
   drawCn(11, 86, "天气", C_HINT, C_CARD);
-  const char* wsrc = "未获取";
-  uint16_t wsrcCol = C_DIM;
-  if (!wxOn) { wsrc = "已关闭"; }
-  else if (weatherInfo.valid && strcmp(weatherInfo.source, "wifi") == 0) { wsrc = "WiFi 在线"; wsrcCol = C_GREEN; }
-  else if (weatherInfo.valid && strcmp(weatherInfo.source, "pc") == 0) { wsrc = "电脑推送"; wsrcCol = C_CYAN; }
   drawCn(43, 86, wsrc, wsrcCol, C_CARD);
   ui->fillRect(11, 101, 138, 1, rgb565(30, 42, 74));
 
   drawCn(11, 105, "空气", C_HINT, C_CARD);
-  if (weatherInfo.valid && weatherInfo.aqi >= 0) {
-    uint16_t gcol = C_DIM;
-    const char* grade = aqiGradeCn((int)weatherInfo.aqi, gcol);
-    if (weatherInfo.pm25 >= 0) snprintf(buf, sizeof(buf), "AQI %d %s  PM2.5 %d", (int)weatherInfo.aqi, grade, (int)weatherInfo.pm25);
-    else snprintf(buf, sizeof(buf), "AQI %d %s", (int)weatherInfo.aqi, grade);
-    drawCn(43, 105, buf, gcol, C_CARD);
-  } else {
-    drawCn(43, 105, "--", C_DIM, C_CARD);
-  }
+  drawCn(43, 105, aqiStr, aqiCol, C_CARD);
 
 }
 
@@ -7111,6 +7792,8 @@ static void drawGameDashboard(uint32_t now, float trans) {
   float brake = gameTelemetry.brake;
   throttle = (throttle > 0.0f) ? (throttle < 1.0f ? throttle : 1.0f) : 0.0f;
   brake    = (brake > 0.0f) ? (brake < 1.0f ? brake : 1.0f) : 0.0f;
+  const int brakePct = (int)(brake * 100.0f + 0.5f);
+  const int throttlePct = (int)(throttle * 100.0f + 0.5f);
 
   float speedF = gameTelemetry.speed;
   speedF = (speedF > 0.0f) ? speedF : 0.0f;
@@ -7146,14 +7829,91 @@ static void drawGameDashboard(uint32_t now, float trans) {
 
   drawBackdrop();
   // v5.8.1：去掉空顶栏，仪表从 y=3 开始铺满全屏
+  // v5.10.0：每款游戏 3 套仪表样式 + 参数独立显隐（gameStyle / gameVis，由游戏设置页维护）
+  const uint8_t gStyle = gameStyle[0];
+  if (gStyle == 1) {
+    // ===== 样式 1：大字聚焦（档位徽章 + 巨幅车速 + 弧形转速条 + 两侧竖条踏板） =====
+    if (gameShow(0, 1)) {
+      ui->fillRoundRect(6, 7, 40, 34, 7, C_CARD);
+      ui->drawRoundRect(6, 7, 40, 34, 7, gearFlash ? C_YELLOW : blend565(C_PURPLE, C_LINE, 150));
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(4.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(gearFlash ? C_YELLOW : (rawGear < 0 ? C_ORANGE : C_TEXT), C_CARD);
+      ui->drawString(gearStr, 26, 25);
+      ui->setTextSize(1.0f);
+    }
+    if (gameShow(0, 0)) {
+      char sp[8];
+      snprintf(sp, sizeof(sp), "%d", speedKmh);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(5.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_right);
+      ui->setTextColor(C_YELLOW, backdropColorAt(32));
+      ui->drawString(sp, 152, 30);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::top_right);
+      ui->setTextColor(C_CYAN, backdropColorAt(52));
+      ui->drawString("km/h", 152, 50);
+    }
+    if (gameShow(0, 2)) {
+      drawBar(10, 62, 140, 8, rpmPct, rpmCol, C_PANEL2);
+      ui->drawRoundRect(10, 62, 140, 8, 4, C_LINE);
+    }
+    if (gameShow(0, 3)) {
+      const int bh = 34;
+      const int fb = (bh * brakePct) / 100;
+      const int ft = (bh * throttlePct) / 100;
+      ui->fillRoundRect(8, 82, 16, bh, 4, C_PANEL2);
+      if (fb > 0) ui->fillRoundRect(8, 82 + bh - fb, 16, fb, 4, C_RED);
+      ui->fillRoundRect(136, 82, 16, bh, 4, C_PANEL2);
+      if (ft > 0) ui->fillRoundRect(136, 82 + bh - ft, 16, ft, 4, C_GREEN);
+      char pbuf[12];
+      drawCn(30, 86, "刹车", C_HINT, backdropColorAt(90));
+      snprintf(pbuf, sizeof(pbuf), "%d%%", brakePct);
+      drawCn(30, 102, pbuf, C_RED, backdropColorAt(106));
+      drawCn(130, 86, "油门", C_HINT, backdropColorAt(90), lgfx::textdatum_t::top_right);
+      snprintf(pbuf, sizeof(pbuf), "%d%%", throttlePct);
+      drawCn(130, 102, pbuf, C_GREEN, backdropColorAt(106), lgfx::textdatum_t::top_right);
+    }
+    return;
+  }
+  if (gStyle == 2) {
+    // ===== 样式 2：赛博条带（4 条横向数据带，按显隐自动堆叠） =====
+    int y = 4;
+    auto strip = [&](uint16_t col, const char* label, const char* val, int pct) {
+      ui->fillRoundRect(6, y, 148, 26, 5, C_CARD);
+      ui->drawRoundRect(6, y, 148, 26, 5, blend565(col, C_LINE, 150));
+      ui->fillRoundRect(6, y + 3, 3, 20, 1, col);
+      drawCn(14, y + 2, label, C_HINT, C_CARD);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(2.0f);
+      ui->setTextDatum(lgfx::textdatum_t::top_right);
+      ui->setTextColor(col, C_CARD);
+      ui->drawString(val, 150, y + 3);
+      ui->setTextSize(1.0f);
+      if (pct >= 0) drawBar(14, y + 19, 134, 4, pct, col, C_PANEL2);
+      y += 30;
+    };
+    char vb[18];
+    if (gameShow(0, 0)) { snprintf(vb, sizeof(vb), "%d km/h", speedKmh); strip(C_YELLOW, "车速", vb, -1); }
+    if (gameShow(0, 1)) { strip(C_PURPLE, "档位", gearStr, -1); }
+    if (gameShow(0, 2)) { snprintf(vb, sizeof(vb), "%d%%", rpmPct); strip(rpmCol, "转速", vb, rpmPct); }
+    if (gameShow(0, 3)) { snprintf(vb, sizeof(vb), "%d/%d%%", brakePct, throttlePct); strip(C_GREEN, "刹车/油门", vb, throttlePct); }
+    (void)now;
+    return;
+  }
 
   // RPM 进度条（圆角渐变条 + 5500 / 7000 刻度）
-  drawBar(6, 3, 148, 9, rpmPct, rpmCol, C_PANEL2);
-  ui->drawRoundRect(6, 3, 148, 9, 4, C_LINE);
-  ui->drawFastVLine(6 + (148 * 5500) / 8000, 3, 9, blend565(C_LINE, C_TEXT, 90));
-  ui->drawFastVLine(6 + (148 * 7000) / 8000, 3, 9, blend565(C_RED, C_TEXT, 70));
+  if (gameShow(0, 2)) {
+    drawBar(6, 3, 148, 9, rpmPct, rpmCol, C_PANEL2);
+    ui->drawRoundRect(6, 3, 148, 9, 4, C_LINE);
+    ui->drawFastVLine(6 + (148 * 5500) / 8000, 3, 9, blend565(C_LINE, C_TEXT, 90));
+    ui->drawFastVLine(6 + (148 * 7000) / 8000, 3, 9, blend565(C_RED, C_TEXT, 70));
+  }
 
   // 档位卡片（左中，换档时边框与文字一起闪烁）
+  if (gameShow(0, 1)) {
   drawCard(6, 15, 66, 69, C_CARD, gearFlash ? C_YELLOW : blend565(C_PURPLE, C_LINE, 150), 7);
   if (gearFlash) ui->fillRoundRect(8, 16, 62, 2, 1, C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
@@ -7163,8 +7923,10 @@ static void drawGameDashboard(uint32_t now, float trans) {
   ui->drawString(gearStr, 39, 45);
   ui->setTextSize(1.0f);
   drawCn(39, 77, "档位", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+  }
 
   // 时速卡片（右中）
+  if (gameShow(0, 0)) {
   drawCard(76, 15, 78, 69, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
   char speedStr[8];
   snprintf(speedStr, sizeof(speedStr), "%d", speedKmh);
@@ -7177,12 +7939,12 @@ static void drawGameDashboard(uint32_t now, float trans) {
   ui->setTextDatum(lgfx::textdatum_t::middle_right);
   ui->setTextColor(C_CYAN, C_CARD);
   ui->drawString("km/h", 148, 75);
+  }
 
   // 刹车（红，左） / 油门（绿，右）卡片
+  if (gameShow(0, 3)) {
   drawCard(6, 89, 72, 36, C_CARD, blend565(C_RED, C_LINE, 150), 6);
   drawCard(82, 89, 72, 36, C_CARD, blend565(C_GREEN, C_LINE, 150), 6);
-  const int brakePct = (int)(brake * 100.0f + 0.5f);
-  const int throttlePct = (int)(throttle * 100.0f + 0.5f);
   drawCn(11, 92, "刹车", C_DIM, C_CARD);
   char pbuf[8];
   snprintf(pbuf, sizeof(pbuf), "%d%%", brakePct);
@@ -7199,6 +7961,7 @@ static void drawGameDashboard(uint32_t now, float trans) {
   ui->setTextColor(C_GREEN, C_CARD);
   ui->drawString(pbuf, 149, 94);
   drawBar(87, 110, 62, 8, throttlePct, C_GREEN);
+  }
 }
 
 // ---------- v5.3 游戏中心：欧卡2 (ETS2) 与 CS2 遥测来自 pc-agent（UDP 20779） ----------
@@ -7419,84 +8182,209 @@ static void drawEts2Dashboard(uint32_t now, float trans) {
 
   drawBackdrop();
   // v5.8.1：去掉空顶栏，仪表从 y=3 开始铺满全屏
+  const uint8_t gStyle = gameStyle[1];
+  const bool cruiseOn = (ets2Telemetry.flags & 0x04) != 0;
+  const bool paused = (ets2Telemetry.flags & 0x02) != 0;
+  const int limit = (int)(ets2Telemetry.navSpeedLimit + 0.5f);
+  const int navDist = (int)(ets2Telemetry.navDistance + 0.5f);
+  const int navSec = (int)(ets2Telemetry.navTime + 0.5f);
+  const int restMin = (int)ets2Telemetry.restMinutes;
+  char navDb[12], navTb[12], navStr[28];
+  if (navDist >= 1000) snprintf(navDb, sizeof(navDb), "%.1fkm", (double)navDist / 1000.0);
+  else if (navDist > 0) snprintf(navDb, sizeof(navDb), "%dm", navDist);
+  else strcpy(navDb, "--");
+  if (navSec >= 3600) snprintf(navTb, sizeof(navTb), "%dh%02d", navSec / 3600, (navSec % 3600) / 60);
+  else if (navSec >= 60) snprintf(navTb, sizeof(navTb), "%d分", navSec / 60);
+  else if (navSec > 0) strcpy(navTb, "<1分");
+  else strcpy(navTb, "--");
+  if (navDist > 0 || navSec > 0) snprintf(navStr, sizeof(navStr), "%s %s", navDb, navTb);
+  else strcpy(navStr, "无导航");
+  char gearStrTmp[10];
+  strlcpy(gearStrTmp, gearStr, sizeof(gearStrTmp));
+  if (gStyle == 1) {
+    // ===== 样式 1：大字聚焦（档位徽章 + 巨幅车速 + 转速条 + 紧凑信息行） =====
+    if (gameShow(1, 1)) {
+      ui->fillRoundRect(8, 7, 40, 36, 7, C_CARD);
+      ui->drawRoundRect(8, 7, 40, 36, 7, blend565(C_CYAN, C_LINE, 150));
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(4.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(rawGear < 0 ? C_ORANGE : C_CYAN, C_CARD);
+      ui->drawString(gearStrTmp, 28, 25);
+      ui->setTextSize(1.0f);
+    }
+    if (gameShow(1, 0)) {
+      char sp[12];
+      snprintf(sp, sizeof(sp), "%d", speedKmh);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(5.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_right);
+      ui->setTextColor(paused ? C_DIM : C_YELLOW, backdropColorAt(32));
+      ui->drawString(sp, 152, 30);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::top_right);
+      ui->setTextColor(C_CYAN, backdropColorAt(52));
+      ui->drawString("km/h", 152, 51);
+    }
+    if (gameShow(1, 2)) {
+      drawBar(10, 62, 140, 7, rpmPct, rpmCol, C_PANEL2);
+      ui->drawRoundRect(10, 62, 140, 7, 3, C_LINE);
+    }
+    int cy = 80;
+    char vb[32];
+    if (gameShow(1, 3)) {
+      drawCn(10, cy, "油量", C_HINT, backdropColorAt(cy + 3));
+      snprintf(vb, sizeof(vb), "%d%%", fuelPct);
+      drawCn(42, cy, vb, fuelCol, backdropColorAt(cy + 3));
+      drawBar(88, cy + 4, 62, 4, fuelPct, fuelCol, C_PANEL2);
+      cy += 12;
+    }
+    if (gameShow(1, 4)) {
+      if (limit > 0) snprintf(vb, sizeof(vb), "限速 %d", limit); else strcpy(vb, "限速 --");
+      drawCn(10, cy, vb, limit > 0 ? C_YELLOW : C_HINT, backdropColorAt(cy + 3));
+      if (cruiseOn) snprintf(vb, sizeof(vb), "定速 %d", (int)(ets2Telemetry.cruiseSpeedKmh + 0.5f));
+      else strcpy(vb, "定速 关");
+      drawCn(88, cy, vb, cruiseOn ? C_GREEN : C_HINT, backdropColorAt(cy + 3));
+      cy += 12;
+    }
+    if (gameShow(1, 5)) {
+      drawCn(10, cy, "导航", C_HINT, backdropColorAt(cy + 3));
+      drawCn(88, cy, navStr, (navDist > 0 || navSec > 0) ? C_TEXT : C_DIM, backdropColorAt(cy + 3));
+      cy += 12;
+    }
+    if (gameShow(1, 6)) {
+      drawCn(10, cy, "休息", C_HINT, backdropColorAt(cy + 3));
+      if (restMin > 0) {
+        if (restMin >= 60) snprintf(vb, sizeof(vb), "%dh%02d", restMin / 60, restMin % 60);
+        else snprintf(vb, sizeof(vb), "%d分", restMin);
+        drawCn(88, cy, vb, restMin <= 20 ? C_RED : (restMin <= 60 ? C_YELLOW : C_GREEN), backdropColorAt(cy + 3));
+      } else drawCn(88, cy, "--", C_HINT, backdropColorAt(cy + 3));
+      cy += 12;
+    }
+    (void)now;
+    return;
+  }
+  if (gStyle == 2) {
+    // ===== 样式 2：赛博条带（每项一行紧凑数据条，按显隐自动堆叠） =====
+    int y = 4;
+    auto row = [&](uint16_t col, const char* label, const char* val, int pct) {
+      ui->fillRoundRect(5, y, 150, 14, 4, C_CARD);
+      ui->drawRoundRect(5, y, 150, 14, 4, blend565(col, C_LINE, 170));
+      ui->fillRoundRect(5, y + 2, 2, 10, 1, col);
+      drawCn(11, y + 1, label, C_HINT, C_CARD);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::top_right);
+      ui->setTextColor(col, C_CARD);
+      ui->drawString(val, 150, y + 3);
+      if (pct >= 0) drawBar(11, y + 11, 138, 2, pct, col, C_PANEL2);
+      y += 16;
+    };
+    char vb[28];
+    if (gameShow(1, 0)) { snprintf(vb, sizeof(vb), "%d km/h", speedKmh); row(C_YELLOW, "车速", vb, -1); }
+    if (gameShow(1, 1)) { row(C_CYAN, "档位", gearStrTmp, -1); }
+    if (gameShow(1, 2)) { snprintf(vb, sizeof(vb), "%d%%", rpmPct); row(rpmCol, "转速", vb, rpmPct); }
+    if (gameShow(1, 3)) { snprintf(vb, sizeof(vb), "%d%%", fuelPct); row(fuelCol, "油量", vb, fuelPct); }
+    if (gameShow(1, 4)) {
+      if (limit > 0 && cruiseOn) snprintf(vb, sizeof(vb), "%d / %d", limit, (int)(ets2Telemetry.cruiseSpeedKmh + 0.5f));
+      else if (limit > 0) snprintf(vb, sizeof(vb), "%d / --", limit);
+      else if (cruiseOn) snprintf(vb, sizeof(vb), "-- / %d", (int)(ets2Telemetry.cruiseSpeedKmh + 0.5f));
+      else strcpy(vb, "-- / --");
+      row(C_YELLOW, "限速/定速", vb, -1);
+    }
+    if (gameShow(1, 5)) { row(C_GREEN, "导航", navStr, -1); }
+    if (gameShow(1, 6)) {
+      if (restMin > 0) {
+        if (restMin >= 60) snprintf(vb, sizeof(vb), "%dh%02d", restMin / 60, restMin % 60);
+        else snprintf(vb, sizeof(vb), "%d分", restMin);
+      } else strcpy(vb, "--");
+      row(restMin > 0 && restMin <= 20 ? C_RED : C_GREEN, "休息", vb, -1);
+    }
+    (void)now;
+    return;
+  }
 
   // RPM 条（顶部全宽）
-  drawBar(6, 3, 148, 8, rpmPct, rpmCol);
-  ui->drawRoundRect(6, 3, 148, 8, 4, C_LINE);
-  ui->drawFastVLine(6 + (148 * 65) / 100, 3, 8, blend565(C_LINE, C_TEXT, 80));
+  if (gameShow(1, 2)) {
+    drawBar(6, 3, 148, 8, rpmPct, rpmCol);
+    ui->drawRoundRect(6, 3, 148, 8, 4, C_LINE);
+    ui->drawFastVLine(6 + (148 * 65) / 100, 3, 8, blend565(C_LINE, C_TEXT, 80));
+  }
 
-  // 车速卡片（左）
+  // 车速卡片（左）：车速 / 档位独立显隐
+  if (gameShow(1, 0) || gameShow(1, 1)) {
   drawCard(5, 15, 80, 68, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
-  ui->fillRoundRect(9, 18, 30, 13, 5, C_CARD_HI);
-  drawCn(24, 24, gearStr, rawGear < 0 ? C_ORANGE : C_CYAN, C_CARD_HI, lgfx::textdatum_t::middle_center);
-  if (ets2Telemetry.flags & 0x04) {
+  if (gameShow(1, 1)) {
+    ui->fillRoundRect(9, 18, 30, 13, 5, C_CARD_HI);
+    drawCn(24, 24, gearStrTmp, rawGear < 0 ? C_ORANGE : C_CYAN, C_CARD_HI, lgfx::textdatum_t::middle_center);
+  }
+  if (cruiseOn && gameShow(1, 4)) {
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::top_right);
     ui->setTextColor(C_GREEN, C_CARD);
     ui->drawString("CC", 79, 20);
   }
-  char sp[12];
-  snprintf(sp, sizeof(sp), "%d", speedKmh);
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextSize(3.0f);
-  ui->setTextDatum(lgfx::textdatum_t::middle_right);
-  ui->setTextColor(ets2Telemetry.flags & 0x02 ? C_DIM : C_YELLOW, C_CARD);
-  ui->drawString(sp, 79, 49);
-  ui->setTextSize(1.0f);
-  ui->setTextDatum(lgfx::textdatum_t::bottom_right);
-  ui->setTextColor(C_CYAN, C_CARD);
-  ui->drawString("km/h", 79, 78);
+  if (gameShow(1, 0)) {
+    char sp[12];
+    snprintf(sp, sizeof(sp), "%d", speedKmh);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(3.0f);
+    ui->setTextDatum(lgfx::textdatum_t::middle_right);
+    ui->setTextColor(paused ? C_DIM : C_YELLOW, C_CARD);
+    ui->drawString(sp, 79, 49);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::bottom_right);
+    ui->setTextColor(C_CYAN, C_CARD);
+    ui->drawString("km/h", 79, 78);
+  }
+  }
 
   // 右侧信息卡：油量 / 限速 / 定速
+  if (gameShow(1, 3) || gameShow(1, 4)) {
   drawCard(88, 15, 67, 68, C_CARD, blend565(C_YELLOW, C_LINE, 150), 7);
   char vb[20];
-  drawCn(92, 18, "油量", C_HINT, C_CARD);
-  snprintf(vb, sizeof(vb), "%d%%", fuelPct);
-  drawCn(150, 18, vb, fuelCol, C_CARD, lgfx::textdatum_t::top_right);
-  drawBar(93, 34, 57, 6, fuelPct, fuelCol);
+  if (gameShow(1, 3)) {
+    drawCn(92, 18, "油量", C_HINT, C_CARD);
+    snprintf(vb, sizeof(vb), "%d%%", fuelPct);
+    drawCn(150, 18, vb, fuelCol, C_CARD, lgfx::textdatum_t::top_right);
+    drawBar(93, 34, 57, 6, fuelPct, fuelCol);
+  }
 
-  drawCn(92, 46, "限速", C_HINT, C_CARD);
-  const int limit = (int)(ets2Telemetry.navSpeedLimit + 0.5f);
-  if (limit > 0) snprintf(vb, sizeof(vb), "%d", limit); else strcpy(vb, "--");
-  drawCn(150, 46, vb, limit > 0 ? C_YELLOW : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+  if (gameShow(1, 4)) {
+    drawCn(92, 44, "限速", C_HINT, C_CARD);
+    if (limit > 0) snprintf(vb, sizeof(vb), "%d", limit); else strcpy(vb, "--");
+    drawCn(150, 44, vb, limit > 0 ? C_YELLOW : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
 
-  drawCn(92, 64, "定速", C_HINT, C_CARD);
-  if (ets2Telemetry.flags & 0x04) snprintf(vb, sizeof(vb), "%d", (int)(ets2Telemetry.cruiseSpeedKmh + 0.5f));
-  else strcpy(vb, "关");
-  drawCn(150, 64, vb, (ets2Telemetry.flags & 0x04) ? C_GREEN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+    drawCn(92, 62, "定速", C_HINT, C_CARD);
+    if (cruiseOn) snprintf(vb, sizeof(vb), "%d", (int)(ets2Telemetry.cruiseSpeedKmh + 0.5f));
+    else strcpy(vb, "关");
+    drawCn(150, 62, vb, cruiseOn ? C_GREEN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+  }
+  }
 
   // 底部卡片：导航 / 休息
+  if (gameShow(1, 5)) {
   drawCard(5, 87, 80, 38, C_CARD, C_LINE, 6);
   drawCn(10, 90, "导航", C_HINT, C_CARD);
-  char nav[28];
-  const int navDist = (int)(ets2Telemetry.navDistance + 0.5f);
-  const int navSec = (int)(ets2Telemetry.navTime + 0.5f);
   if (navDist > 0 || navSec > 0) {
-    char db[12], tb[12];
-    if (navDist >= 1000) snprintf(db, sizeof(db), "%.1fkm", (double)navDist / 1000.0);
-    else if (navDist > 0) snprintf(db, sizeof(db), "%dm", navDist);
-    else strcpy(db, "--");
-    if (navSec >= 3600) snprintf(tb, sizeof(tb), "%dh%02d", navSec / 3600, (navSec % 3600) / 60);
-    else if (navSec >= 60) snprintf(tb, sizeof(tb), "%d分", navSec / 60);
-    else if (navSec > 0) strcpy(tb, "<1分");
-    else strcpy(tb, "--");
-    snprintf(nav, sizeof(nav), "%s %s", db, tb);
-    drawCn(10, 110, nav, C_TEXT, C_CARD);
+    drawCn(10, 110, navStr, C_TEXT, C_CARD);
   } else {
     drawCn(10, 110, "无导航", C_DIM, C_CARD);
   }
+  }
 
+  if (gameShow(1, 6)) {
   drawCard(88, 87, 67, 38, C_CARD, C_LINE, 6);
   drawCn(93, 90, "休息", C_HINT, C_CARD);
   char rest[20];
-  const int rem = (int)ets2Telemetry.restMinutes;
-  if (rem > 0) {
-    if (rem >= 60) snprintf(rest, sizeof(rest), "%dh%02d", rem / 60, rem % 60);
-    else snprintf(rest, sizeof(rest), "%d分", rem);
-    drawCn(93, 110, rest, rem <= 20 ? C_RED : (rem <= 60 ? C_YELLOW : C_GREEN), C_CARD);
+  if (restMin > 0) {
+    if (restMin >= 60) snprintf(rest, sizeof(rest), "%dh%02d", restMin / 60, restMin % 60);
+    else snprintf(rest, sizeof(rest), "%d分", restMin);
+    drawCn(93, 110, rest, restMin <= 20 ? C_RED : (restMin <= 60 ? C_YELLOW : C_GREEN), C_CARD);
   } else {
     drawCn(93, 110, "--", C_HINT, C_CARD);
+  }
   }
   (void)now;
 }
@@ -7667,15 +8555,8 @@ static void drawCs2Dashboard(uint32_t now, float trans) {
 
   drawBackdrop();
   // v5.8.1：去掉空顶栏，面板从 y=3 开始铺满全屏
-
-  // 比分 / 回合计时卡
-  drawCard(5, 3, 150, 22, C_CARD, blend565(C_YELLOW, C_LINE, 150), 6);
+  const uint8_t gStyle = gameStyle[2];
   char sb[24];
-  snprintf(sb, sizeof(sb), "CT %u", (unsigned)cs2Telemetry.scoreCT);
-  drawCn(12, 7, sb, teamT ? C_DIM : C_CYAN, C_CARD);
-  snprintf(sb, sizeof(sb), "%u T", (unsigned)cs2Telemetry.scoreT);
-  drawCn(148, 7, sb, teamT ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
-
   char tb[10];
   if (cs2Telemetry.roundTimeSec == 0xFFFF) strcpy(tb, "--:--");
   else snprintf(tb, sizeof(tb), "%u:%02u", (unsigned)(cs2Telemetry.roundTimeSec / 60U),
@@ -7685,14 +8566,144 @@ static void drawCs2Dashboard(uint32_t now, float trans) {
   else if (cs2Telemetry.roundPhase == 3 || cs2Telemetry.roundPhase == 4) tcol = C_DIM;
   if (bombPlanted) tcol = (((now / 250U) & 1U) ? C_RED : C_ORANGE);
   else if (bombDefusing) tcol = C_GREEN;
+  char wn[16];
+  sanitizeAscii(wn, sizeof(wn), cs2Telemetry.weapon);
+  if (!wn[0]) strcpy(wn, "--");
+  char wfit[24];
+  fitUtf8(wfit, sizeof(wfit), wn, 7, false);
+  const char* st = "";
+  uint16_t stc = C_DIM;
+  if (bombPlanted) {
+    st = bombDefusing ? "拆弹中" : "C4 已安放";
+    stc = bombDefusing ? C_GREEN : (((now / 250U) & 1U) ? C_RED : C_ORANGE);
+  } else if (defuseKit) {
+    st = "有拆弹器";
+    stc = C_CYAN;
+  }
+  const uint16_t hcol = health > 50 ? C_GREEN : (health > 25 ? C_YELLOW : C_RED);
+
+  if (gStyle == 1) {
+    // ===== 样式 1：战术大字（生命 / 弹药双巨幅 + 顶部回合信息 + 底部状态条） =====
+    if (gameShow(2, 5)) {
+      ui->fillRoundRect(5, 3, 150, 18, 5, C_CARD);
+      snprintf(sb, sizeof(sb), "CT %u", (unsigned)cs2Telemetry.scoreCT);
+      drawCn(12, 6, sb, teamT ? C_DIM : C_CYAN, C_CARD);
+      snprintf(sb, sizeof(sb), "%u T", (unsigned)cs2Telemetry.scoreT);
+      drawCn(148, 6, sb, teamT ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::middle_center);
+      ui->setTextColor(tcol, C_CARD);
+      ui->drawString(tb, 80, 12);
+    }
+    if (gameShow(2, 0)) {
+      ui->fillRoundRect(5, 25, 73, 66, 7, C_CARD);
+      ui->drawRoundRect(5, 25, 73, 66, 7, blend565(teamCol, C_LINE, 150));
+      drawCn(11, 28, "生命", C_HINT, C_CARD);
+      snprintf(sb, sizeof(sb), "甲 %d", armor);
+      drawCn(72, 28, sb, armor > 0 ? C_CYAN : C_HINT, C_CARD, lgfx::textdatum_t::top_right);
+      if (!alive) {
+        drawCn(41, 56, "已阵亡", C_RED, C_CARD, lgfx::textdatum_t::middle_center);
+      } else {
+        snprintf(sb, sizeof(sb), "%d", health);
+        ui->setFont(&lgfx::fonts::Font0);
+        ui->setTextSize(4.0f);
+        ui->setTextDatum(lgfx::textdatum_t::top_left);
+        ui->setTextColor(hcol, C_CARD);
+        ui->drawString(sb, 11, 44);
+        ui->setTextSize(1.0f);
+        drawBar(11, 80, 61, 5, health, hcol, C_PANEL2);
+      }
+    }
+    if (gameShow(2, 1) || gameShow(2, 2)) {
+      ui->fillRoundRect(82, 25, 73, 66, 7, C_CARD);
+      ui->drawRoundRect(82, 25, 73, 66, 7, blend565(C_CYAN, C_LINE, 150));
+      if (gameShow(2, 2)) drawCn(88, 28, wfit, C_YELLOW, C_CARD);
+      if (gameShow(2, 1)) {
+        snprintf(sb, sizeof(sb), "/ %u", (unsigned)cs2Telemetry.ammoReserve);
+        drawCn(150, 28, sb, C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+        snprintf(sb, sizeof(sb), "%u", (unsigned)cs2Telemetry.ammoClip);
+        ui->setFont(&lgfx::fonts::Font0);
+        ui->setTextSize(4.0f);
+        ui->setTextDatum(lgfx::textdatum_t::top_left);
+        ui->setTextColor(cs2Telemetry.ammoClip > 0 ? C_TEXT : C_HINT, C_CARD);
+        ui->drawString(sb, 88, 44);
+        ui->setTextSize(1.0f);
+        if (gameShow(2, 2)) drawCn(88, 80, wfit, C_YELLOW, C_CARD);
+      }
+    }
+    // 底部状态条：击杀 / 金钱 / C4
+    int bx = 6;
+    if (gameShow(2, 3)) {
+      ui->fillRoundRect(bx, 95, 60, 28, 5, C_CARD);
+      snprintf(sb, sizeof(sb), "K %u D %u", (unsigned)cs2Telemetry.kills, (unsigned)cs2Telemetry.deaths);
+      drawCn(bx + 5, 99, sb, C_TEXT, C_CARD);
+      snprintf(sb, sizeof(sb), "A %u", (unsigned)cs2Telemetry.assists);
+      drawCn(bx + 5, 112, sb, C_DIM, C_CARD);
+      bx += 64;
+    }
+    if (gameShow(2, 4)) {
+      ui->fillRoundRect(bx, 95, 42, 28, 5, C_CARD);
+      snprintf(sb, sizeof(sb), "$%u", (unsigned)cs2Telemetry.money);
+      drawCn(bx + 21, 105, sb, C_YELLOW, C_CARD, lgfx::textdatum_t::middle_center);
+      bx += 46;
+    }
+    if (gameShow(2, 6) && st[0]) {
+      const int w = 156 - bx;
+      if (w >= 30) {
+        ui->fillRoundRect(bx, 95, w, 28, 5, C_CARD);
+        drawCn(bx + w / 2, 105, st, stc, C_CARD, lgfx::textdatum_t::middle_center);
+      }
+    }
+    (void)trans;
+    return;
+  }
+  if (gStyle == 2) {
+    // ===== 样式 2：赛博条带（紧凑数据行，按显隐自动堆叠） =====
+    int y = 4;
+    auto row = [&](uint16_t col, const char* label, const char* val, int pct) {
+      ui->fillRoundRect(5, y, 150, 14, 4, C_CARD);
+      ui->drawRoundRect(5, y, 150, 14, 4, blend565(col, C_LINE, 170));
+      ui->fillRoundRect(5, y + 2, 2, 10, 1, col);
+      drawCn(11, y + 1, label, C_HINT, C_CARD);
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::top_right);
+      ui->setTextColor(col, C_CARD);
+      ui->drawString(val, 150, y + 3);
+      if (pct >= 0) drawBar(11, y + 11, 138, 2, pct, col, C_PANEL2);
+      y += 16;
+    };
+    char vb[28];
+    if (gameShow(2, 0)) { snprintf(vb, sizeof(vb), "%d / 甲 %d", alive ? health : 0, armor); row(alive ? hcol : C_RED, "生命/护甲", alive ? vb : "已阵亡", health); }
+    if (gameShow(2, 1)) { snprintf(vb, sizeof(vb), "%u / %u", (unsigned)cs2Telemetry.ammoClip, (unsigned)cs2Telemetry.ammoReserve); row(C_CYAN, "弹药", vb, (int)cs2Telemetry.ammoClip > 100 ? 100 : (int)cs2Telemetry.ammoClip); }
+    if (gameShow(2, 2)) { row(C_YELLOW, "武器", wfit, -1); }
+    if (gameShow(2, 3)) { snprintf(vb, sizeof(vb), "%u/%u/%u", (unsigned)cs2Telemetry.kills, (unsigned)cs2Telemetry.deaths, (unsigned)cs2Telemetry.assists); row(C_GREEN, "击杀/死亡/助攻", vb, -1); }
+    if (gameShow(2, 4)) { snprintf(vb, sizeof(vb), "$%u", (unsigned)cs2Telemetry.money); row(C_YELLOW, "金钱", vb, -1); }
+    if (gameShow(2, 5)) { snprintf(vb, sizeof(vb), "CT %u : %u T  %s", (unsigned)cs2Telemetry.scoreCT, (unsigned)cs2Telemetry.scoreT, tb); row(tcol, "回合/比分", vb, -1); }
+    if (gameShow(2, 6)) { row(st[0] ? stc : C_HINT, "C4 状态", st[0] ? st : "无", -1); }
+    (void)trans;
+    return;
+  }
+
+  // 比分 / 回合计时卡
+  if (gameShow(2, 5)) {
+  drawCard(5, 3, 150, 22, C_CARD, blend565(C_YELLOW, C_LINE, 150), 6);
+  snprintf(sb, sizeof(sb), "CT %u", (unsigned)cs2Telemetry.scoreCT);
+  drawCn(12, 7, sb, teamT ? C_DIM : C_CYAN, C_CARD);
+  snprintf(sb, sizeof(sb), "%u T", (unsigned)cs2Telemetry.scoreT);
+  drawCn(148, 7, sb, teamT ? C_ORANGE : C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(2.0f);
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(tcol, C_CARD);
   ui->drawString(tb, TFT_WIDTH / 2, 14);
   ui->setTextSize(1.0f);
+  }
 
   // 生命 / 护甲卡
+  if (gameShow(2, 0)) {
   drawCard(5, 29, 73, 52, C_CARD, blend565(teamCol, C_LINE, 150), 7);
   drawCn(11, 32, "生命", C_HINT, C_CARD);
   snprintf(sb, sizeof(sb), "甲 %d", armor);
@@ -7704,47 +8715,47 @@ static void drawCs2Dashboard(uint32_t now, float trans) {
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(3.0f);
     ui->setTextDatum(lgfx::textdatum_t::top_left);
-    ui->setTextColor(health > 50 ? C_GREEN : (health > 25 ? C_YELLOW : C_RED), C_CARD);
+    ui->setTextColor(hcol, C_CARD);
     ui->drawString(sb, 11, 48);
     ui->setTextSize(1.0f);
   }
+  }
 
   // 弹药 / 武器卡
+  if (gameShow(2, 1) || gameShow(2, 2)) {
   drawCard(82, 29, 73, 52, C_CARD, blend565(C_CYAN, C_LINE, 150), 7);
-  char wn[16];
-  sanitizeAscii(wn, sizeof(wn), cs2Telemetry.weapon);
-  if (!wn[0]) strcpy(wn, "--");
-  char wfit[24];
-  fitUtf8(wfit, sizeof(wfit), wn, 7, false);
   drawCn(88, 32, wfit, C_YELLOW, C_CARD);
-  snprintf(sb, sizeof(sb), "/ %u", (unsigned)cs2Telemetry.ammoReserve);
-  drawCn(150, 32, sb, C_DIM, C_CARD, lgfx::textdatum_t::top_right);
-  snprintf(sb, sizeof(sb), "%u", (unsigned)cs2Telemetry.ammoClip);
-  ui->setFont(&lgfx::fonts::Font0);
-  ui->setTextSize(3.0f);
-  ui->setTextDatum(lgfx::textdatum_t::top_left);
-  ui->setTextColor(cs2Telemetry.ammoClip > 0 ? C_TEXT : C_HINT, C_CARD);
-  ui->drawString(sb, 88, 48);
-  ui->setTextSize(1.0f);
+  if (gameShow(2, 1)) {
+    snprintf(sb, sizeof(sb), "/ %u", (unsigned)cs2Telemetry.ammoReserve);
+    drawCn(150, 32, sb, C_DIM, C_CARD, lgfx::textdatum_t::top_right);
+    snprintf(sb, sizeof(sb), "%u", (unsigned)cs2Telemetry.ammoClip);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(3.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    ui->setTextColor(cs2Telemetry.ammoClip > 0 ? C_TEXT : C_HINT, C_CARD);
+    ui->drawString(sb, 88, 48);
+    ui->setTextSize(1.0f);
+  } else {
+    // 只显示武器名时居中放大一点，避免卡片空洞
+    if (gameShow(2, 2)) drawCn(88, 56, wfit, C_YELLOW, C_CARD);
+  }
+  }
 
   // 击杀 / 金钱 / C4 状态卡
+  if (gameShow(2, 3) || gameShow(2, 4) || gameShow(2, 6)) {
   drawCard(5, 86, 150, 39, C_CARD, C_LINE, 6);
-  snprintf(sb, sizeof(sb), "击杀 %u  死亡 %u", (unsigned)cs2Telemetry.kills, (unsigned)cs2Telemetry.deaths);
-  drawCn(11, 90, sb, C_TEXT, C_CARD);
-  snprintf(sb, sizeof(sb), "助攻 %u", (unsigned)cs2Telemetry.assists);
-  drawCn(11, 109, sb, C_DIM, C_CARD);
-  snprintf(sb, sizeof(sb), "$%u", (unsigned)cs2Telemetry.money);
-  drawCn(150, 90, sb, C_YELLOW, C_CARD, lgfx::textdatum_t::top_right);
-  const char* st = "";
-  uint16_t stc = C_DIM;
-  if (bombPlanted) {
-    st = bombDefusing ? "拆弹中" : "C4 已安放";
-    stc = bombDefusing ? C_GREEN : (((now / 250U) & 1U) ? C_RED : C_ORANGE);
-  } else if (defuseKit) {
-    st = "有拆弹器";
-    stc = C_CYAN;
+  if (gameShow(2, 3)) {
+    snprintf(sb, sizeof(sb), "击杀 %u  死亡 %u", (unsigned)cs2Telemetry.kills, (unsigned)cs2Telemetry.deaths);
+    drawCn(11, 90, sb, C_TEXT, C_CARD);
+    snprintf(sb, sizeof(sb), "助攻 %u", (unsigned)cs2Telemetry.assists);
+    drawCn(11, 109, sb, C_DIM, C_CARD);
   }
-  if (st[0]) drawCn(150, 109, st, stc, C_CARD, lgfx::textdatum_t::top_right);
+  if (gameShow(2, 4)) {
+    snprintf(sb, sizeof(sb), "$%u", (unsigned)cs2Telemetry.money);
+    drawCn(150, 90, sb, C_YELLOW, C_CARD, lgfx::textdatum_t::top_right);
+  }
+  if (gameShow(2, 6) && st[0]) drawCn(150, 109, st, stc, C_CARD, lgfx::textdatum_t::top_right);
+  }
   (void)trans;
 }
 
@@ -8088,39 +9099,48 @@ static void drawMusicPage(uint32_t now) {
   if (musicStyle == 1) {
     // ===== 样式 1：沉浸歌词（顶部歌名 + 大歌词平滑滚动卡片 + 16 段真实频谱 + 进度） =====
     char line[112], fitted[84];
-    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
-    fitUtf8(fitted, sizeof(fitted), line, 22, true);
-    const uint16_t topBg = backdropColorAt(9);
-    ui->fillCircle(11, 9, 2 + (int)(beat * 1.6f), playing ? pink : C_DIM);
-    drawCn(18, 3, fitted, playing ? C_TEXT : C_DIM, topBg);
-
-    // 歌词卡片（x 4..156, y 18..86）
-    drawCard(4, 18, 152, 68, rgb565(17, 20, 42), blend565(pink, C_LINE, (uint8_t)(140 + beat * 90)), 8);
-    ui->fillRoundRect(5, 24, 2, 56, 1, blend565(pink, C_LINE, (uint8_t)(110 + beat * 130)));
-    ui->fillRoundRect(153, 24, 2, 56, 1, blend565(C_CYAN, C_LINE, 160));
-    musicDrawLyrics(now, 7, 21, 146, 63, 29, 17, rgb565(17, 20, 42));
-
-    // 16 段频谱（底部基线 104，最高 16px）
-    const int baseY = 104;
-    const uint8_t glow = (uint8_t)(40 + beat * 140);
-    ui->fillRoundRect(9, 105, 142, 1, 0, blend565(backdropColorAt(105), pink, glow));
-    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
-      const int x = 9 + i * 9;
-      const int h = musicSpecHeight(i, 16);
-      const int ph = musicPeakHeight(i, 16);
-      const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
-                                   : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
-      ui->fillRect(x, 104, 6, 1, rgb565(26, 36, 64));   // 底线
-      if (h > 0) {
-        const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
-        ui->fillRoundRect(x, baseY - h, 6, h, h >= 4 ? 2 : 1, bright);
-        ui->fillRect(x + 1, baseY - h + 1, 2, h > 3 ? h / 2 : 1, blend565(bright, C_TEXT, 130));
-      }
-      if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, 6, 1, blend565(col, C_TEXT, 190));
+    if (musicShow(MV_TITLE) && musicShow(MV_ARTIST)) snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+    else if (musicShow(MV_TITLE)) strlcpy(line, musicTelemetry.title, sizeof(line));
+    else if (musicShow(MV_ARTIST)) strlcpy(line, musicTelemetry.artist, sizeof(line));
+    else line[0] = '\0';
+    if (line[0]) {
+      fitUtf8(fitted, sizeof(fitted), line, 22, true);
+      const uint16_t topBg = backdropColorAt(9);
+      ui->fillCircle(11, 9, 2 + (int)(beat * 1.6f), playing ? pink : C_DIM);
+      drawCn(18, 3, fitted, playing ? C_TEXT : C_DIM, topBg);
     }
 
-    drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 118, playing, t1, t2);
+    if (musicShow(MV_LYRICS)) {
+      // 歌词卡片（x 4..156, y 18..86）
+      drawCard(4, 18, 152, 68, rgb565(17, 20, 42), blend565(pink, C_LINE, (uint8_t)(140 + beat * 90)), 8);
+      ui->fillRoundRect(5, 24, 2, 56, 1, blend565(pink, C_LINE, (uint8_t)(110 + beat * 130)));
+      ui->fillRoundRect(153, 24, 2, 56, 1, blend565(C_CYAN, C_LINE, 160));
+      musicDrawLyrics(now, 7, 21, 146, 63, 29, 17, rgb565(17, 20, 42));
+    }
+
+    // 16 段频谱（底部基线 104，最高 16px）
+    if (musicShow(MV_SPECTRUM)) {
+      const int baseY = 104;
+      const uint8_t glow = (uint8_t)(40 + beat * 140);
+      ui->fillRoundRect(9, 105, 142, 1, 0, blend565(backdropColorAt(105), pink, glow));
+      for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+        const int x = 9 + i * 9;
+        const int h = musicSpecHeight(i, 16);
+        const int ph = musicPeakHeight(i, 16);
+        const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
+                                     : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
+        ui->fillRect(x, 104, 6, 1, rgb565(26, 36, 64));   // 底线
+        if (h > 0) {
+          const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
+          ui->fillRoundRect(x, baseY - h, 6, h, h >= 4 ? 2 : 1, bright);
+          ui->fillRect(x + 1, baseY - h + 1, 2, h > 3 ? h / 2 : 1, blend565(bright, C_TEXT, 130));
+        }
+        if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, 6, 1, blend565(col, C_TEXT, 190));
+      }
+    }
+
+    if (musicShow(MV_PROGRESS)) drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
@@ -8135,10 +9155,14 @@ static void drawMusicPage(uint32_t now) {
     drawMusicNote(15, 12, C_TEXT, artB);
     if (beat > 0.08f) ui->drawRoundRect(9, 8, 32, 32, 8, blend565(artB, C_TEXT, (uint8_t)(beat * 170.0f)));
     // 标题 / 歌手 / 状态
-    fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
-    drawCn(46, 6, tb, C_TEXT, C_CARD);
-    fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
-    drawCn(46, 21, tb, C_DIM, C_CARD);
+    if (musicShow(MV_TITLE)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
+      drawCn(46, 6, tb, C_TEXT, C_CARD);
+    }
+    if (musicShow(MV_ARTIST)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
+      drawCn(46, 21, tb, C_DIM, C_CARD);
+    }
     ui->fillCircle(48, 41, 2, playing ? C_GREEN : C_YELLOW);
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
@@ -8147,44 +9171,55 @@ static void drawMusicPage(uint32_t now) {
     ui->drawString(playing ? "ON AIR" : "PAUSED", 54, 41);
 
     // 歌词卡片
-    drawCard(4, 53, 152, 41, rgb565(14, 18, 36), blend565(C_LINE, C_PURPLE, 140), 7);
-    musicDrawLyrics(now, 6, 55, 148, 37, 55, 12, rgb565(14, 18, 36));
+    if (musicShow(MV_LYRICS)) {
+      drawCard(4, 53, 152, 41, rgb565(14, 18, 36), blend565(C_LINE, C_PURPLE, 140), 7);
+      musicDrawLyrics(now, 6, 55, 148, 37, 55, 12, rgb565(14, 18, 36));
+    }
 
     // 镜像频谱（中心线 105，上下各最多 5px）
-    const int cyS = 102;
-    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
-      const int x = 10 + i * 9;
-      const int h = musicSpecHeight(i, 5);
-      const int ph = musicPeakHeight(i, 5);
-      const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
-                                   : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
-      const uint16_t col2 = blend565(col, C_TEXT, (uint8_t)(beat * 65.0f));
-      ui->fillRect(x, cyS, 5, 1, rgb565(26, 36, 64));
-      if (h > 0) {
-        ui->fillRoundRect(x, cyS - h, 5, h, 1, col2);
-        ui->fillRoundRect(x, cyS + 1, 5, h, 1, blend565(col, C_BG, 90));
-      }
-      if (ph > h + 1) {
-        ui->drawPixel(x + 2, cyS - ph - 1, blend565(col, C_TEXT, 190));
-        ui->drawPixel(x + 2, cyS + ph + 1, blend565(col, C_BG, 120));
+    if (musicShow(MV_SPECTRUM)) {
+      const int cyS = 102;
+      for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+        const int x = 10 + i * 9;
+        const int h = musicSpecHeight(i, 5);
+        const int ph = musicPeakHeight(i, 5);
+        const uint16_t col = (i < 8) ? blend565(C_CYAN, C_PURPLE, (uint8_t)(i * 255 / 8))
+                                     : blend565(C_PURPLE, pink, (uint8_t)((i - 8) * 255 / 7));
+        const uint16_t col2 = blend565(col, C_TEXT, (uint8_t)(beat * 65.0f));
+        ui->fillRect(x, cyS, 5, 1, rgb565(26, 36, 64));
+        if (h > 0) {
+          ui->fillRoundRect(x, cyS - h, 5, h, 1, col2);
+          ui->fillRoundRect(x, cyS + 1, 5, h, 1, blend565(col, C_BG, 90));
+        }
+        if (ph > h + 1) {
+          ui->drawPixel(x + 2, cyS - ph - 1, blend565(col, C_TEXT, 190));
+          ui->drawPixel(x + 2, cyS + ph + 1, blend565(col, C_BG, 120));
+        }
       }
     }
 
-    drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 118, playing, t1, t2);
+    if (musicShow(MV_PROGRESS)) drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
   if (musicStyle == 3) {
     // ===== 样式 3：频谱舞台（大频谱柱 + 镜像倒影 + 当前歌词 + 节拍底线） =====
     char line[112], fitted[84];
-    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
-    fitUtf8(fitted, sizeof(fitted), line, 23, true);
-    drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
-    const char* cur = musicTelemetry.lyricCur;
-    if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
-    fitUtf8(fitted, sizeof(fitted), cur, 22, false);
-    drawCn(80, 17, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(23), lgfx::textdatum_t::top_center);
+    if (musicShow(MV_TITLE) || musicShow(MV_ARTIST)) {
+      if (musicShow(MV_TITLE) && musicShow(MV_ARTIST)) snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+      else if (musicShow(MV_TITLE)) strlcpy(line, musicTelemetry.title, sizeof(line));
+      else strlcpy(line, musicTelemetry.artist, sizeof(line));
+      fitUtf8(fitted, sizeof(fitted), line, 23, true);
+      drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_LYRICS)) {
+      const char* cur = musicTelemetry.lyricCur;
+      if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+      fitUtf8(fitted, sizeof(fitted), cur, 22, false);
+      drawCn(80, 17, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(23), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_SPECTRUM)) {
     const int baseY = 96, maxH = 48, startX = 9, step = 9, bw = 6;
     const uint16_t glow = (uint8_t)(40 + beat * 150);
     ui->fillRoundRect(7, baseY + 1, 146, 1, 0, blend565(backdropColorAt(baseY), pink, glow));
@@ -8211,17 +9246,22 @@ static void drawMusicPage(uint32_t now) {
       const int py = baseY - 12 - (int)(fmodf((float)now * 0.018f + (float)((hsh >> 16) & 0x7Fu), 1.0f) * 34.0f);
       if (py > 36) ui->drawPixel(px, py, blend565(backdropColorAt(py), pink, (uint8_t)(110 + beat * 120.0f)));
     }
-    drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 118, playing, t1, t2);
+    }
+    if (musicShow(MV_PROGRESS)) drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
   if (musicStyle == 4) {
     // ===== 样式 4：复古磁带（双卷轴旋转 + L/R VU 电平表 + 歌词） =====
     char fitted[84], line[112];
-    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
-    fitUtf8(fitted, sizeof(fitted), line, 23, true);
-    drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
+    if (musicShow(MV_TITLE) || musicShow(MV_ARTIST)) {
+      if (musicShow(MV_TITLE) && musicShow(MV_ARTIST)) snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+      else if (musicShow(MV_TITLE)) strlcpy(line, musicTelemetry.title, sizeof(line));
+      else strlcpy(line, musicTelemetry.artist, sizeof(line));
+      fitUtf8(fitted, sizeof(fitted), line, 23, true);
+      drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
+    }
     const uint16_t amber = rgb565(255, 186, 96);
     const uint16_t body = rgb565(38, 28, 34);
     ui->fillRoundRect(9, 19, 144, 66, 8, rgb565(6, 8, 16));
@@ -8264,42 +9304,53 @@ static void drawMusicPage(uint32_t now) {
     ui->drawString("R", 88, 73);
     drawBar(29, 70, 48, 6, vuL, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuL * 2)), rgb565(24, 18, 24));
     drawBar(97, 70, 48, 6, vuR, blend565(C_GREEN, C_YELLOW, (uint8_t)(vuR * 2)), rgb565(24, 18, 24));
-    const char* cur = musicTelemetry.lyricCur;
-    if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
-    fitUtf8(fitted, sizeof(fitted), cur, 22, false);
-    drawCn(80, 88, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(94), lgfx::textdatum_t::top_center);
-    drawBar(6, 110, 148, 4, pct, playing ? amber : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 118, playing, t1, t2);
+    if (musicShow(MV_LYRICS)) {
+      const char* cur = musicTelemetry.lyricCur;
+      if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+      fitUtf8(fitted, sizeof(fitted), cur, 22, false);
+      drawCn(80, 88, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(94), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_PROGRESS)) drawBar(6, 110, 148, 4, pct, playing ? amber : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
   if (musicStyle == 5) {
     // ===== 样式 5：声波星球（中心发光球 + 环形频谱 + 轨道粒子 + 歌词） =====
     char fitted[84], line[112];
-    snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
-    fitUtf8(fitted, sizeof(fitted), line, 22, true);
-    drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
-    fitUtf8(fitted, sizeof(fitted), musicTelemetry.artist, 22, true);
-    drawCn(80, 16, fitted, C_DIM, backdropColorAt(22), lgfx::textdatum_t::top_center);
+    if (musicShow(MV_TITLE) || musicShow(MV_ARTIST)) {
+      if (musicShow(MV_TITLE) && musicShow(MV_ARTIST)) snprintf(line, sizeof(line), "%s - %s", musicTelemetry.title, musicTelemetry.artist);
+      else if (musicShow(MV_TITLE)) strlcpy(line, musicTelemetry.title, sizeof(line));
+      else strlcpy(line, musicTelemetry.artist, sizeof(line));
+      fitUtf8(fitted, sizeof(fitted), line, 22, true);
+      drawCn(80, 3, fitted, playing ? C_TEXT : C_DIM, backdropColorAt(9), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_ARTIST)) {
+      fitUtf8(fitted, sizeof(fitted), musicTelemetry.artist, 22, true);
+      drawCn(80, 16, fitted, C_DIM, backdropColorAt(22), lgfx::textdatum_t::top_center);
+    }
     const int cx = 80, cy = 64;
     const int halo = 20 + (int)(beat * 4.0f);
     ui->fillCircle(cx, cy, halo, blend565(backdropColorAt(cy), pink, (uint8_t)(45 + beat * 90.0f)));
     ui->fillCircle(cx, cy, 16, rgb565(10, 14, 32));
     const float ant = 6.2831853f / 32.0f;
+    const int ringMaxH = musicShow(MV_SPECTRUM) ? 12 : 0;
     for (int k = 0; k < 32; k++) {
       const int band = (k < 16) ? k : (31 - k);
-      const int h = musicSpecHeight(band, 12);
-      const int ph = musicPeakHeight(band, 12);
+      const int h = ringMaxH > 0 ? musicSpecHeight(band, ringMaxH) : 0;
+      const int ph = ringMaxH > 0 ? musicPeakHeight(band, ringMaxH) : 0;
       const float a = (float)k * ant - 1.5707963f + sinf((float)now * 0.0005f) * 0.08f;
       const float ca = cosf(a), sa = sinf(a);
       const uint16_t col = blend565(C_CYAN, pink, (uint8_t)(band * 255 / 15));
       const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
-      ui->drawLine(cx + (int)(ca * 18.0f), cy + (int)(sa * 18.0f),
-                   cx + (int)(ca * (float)(18 + h)), cy + (int)(sa * (float)(18 + h)), bright);
-      if (h > 1) ui->drawLine(cx + (int)(ca * 18.0f) + 1, cy + (int)(sa * 18.0f),
-                              cx + (int)(ca * (float)(18 + h)) + 1, cy + (int)(sa * (float)(18 + h)),
-                              blend565(backdropColorAt(cy), bright, 90));
-      if (ph > h + 1) ui->drawPixel(cx + (int)(ca * (float)(19 + ph)), cy + (int)(sa * (float)(19 + ph)), C_TEXT);
+      if (h > 0) {
+        ui->drawLine(cx + (int)(ca * 18.0f), cy + (int)(sa * 18.0f),
+                     cx + (int)(ca * (float)(18 + h)), cy + (int)(sa * (float)(18 + h)), bright);
+        if (h > 1) ui->drawLine(cx + (int)(ca * 18.0f) + 1, cy + (int)(sa * 18.0f),
+                                cx + (int)(ca * (float)(18 + h)) + 1, cy + (int)(sa * (float)(18 + h)),
+                                blend565(backdropColorAt(cy), bright, 90));
+        if (ph > h + 1) ui->drawPixel(cx + (int)(ca * (float)(19 + ph)), cy + (int)(sa * (float)(19 + ph)), C_TEXT);
+      }
     }
     for (int i = 0; i < 10; i++) {
       const float a = (float)now * 0.001f * (0.45f + (float)(i % 3) * 0.12f) + (float)i * 0.6283185f;
@@ -8316,12 +9367,180 @@ static void drawMusicPage(uint32_t now) {
     ui->fillCircle(cx, cy, 11, core);
     ui->fillCircle(cx - 3, cy - 4, 6, blend565(core, C_TEXT, 110));
     drawMusicNote(cx - 6, cy - 9, rgb565(8, 10, 24), core);
-    const char* cur = musicTelemetry.lyricCur;
-    if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
-    fitUtf8(fitted, sizeof(fitted), cur, 22, false);
-    drawCn(80, 96, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(102), lgfx::textdatum_t::top_center);
-    drawBar(6, 112, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
-    musicDrawTimes(now, 118, playing, t1, t2);
+    if (musicShow(MV_LYRICS)) {
+      const char* cur = musicTelemetry.lyricCur;
+      if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+      fitUtf8(fitted, sizeof(fitted), cur, 22, false);
+      drawCn(80, 96, fitted, playing ? C_YELLOW : C_DIM, backdropColorAt(102), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_PROGRESS)) drawBar(6, 112, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
+    return;
+  }
+
+  if (musicStyle == 6) {
+    // ===== 样式 6：极光律动（全屏流动极光波带 + 中央歌曲信息 + 歌词 / 进度） =====
+    const uint16_t bgTop = rgb565(4, 7, 22);
+    ui->fillScreen(bgTop);
+    auto sky6 = [&](int y) -> uint16_t {
+      if (y < 0) y = 0;
+      if (y > TFT_HEIGHT - 1) y = TFT_HEIGHT - 1;
+      return blend565(rgb565(4, 7, 22), rgb565(14, 22, 52), (uint8_t)(y * 255 / 127));
+    };
+    for (int y = 0; y < TFT_HEIGHT; y += 8) {
+      ui->fillRect(0, y, TFT_WIDTH, 8, blend565(rgb565(4, 7, 22), rgb565(14, 22, 52), (uint8_t)(y * 255 / 124)));
+    }
+    for (int r = 0; r < 3; r++) {
+      const uint16_t cLow = (r == 0) ? rgb565(64, 230, 190) : ((r == 1) ? rgb565(90, 140, 255) : pink);
+      const uint16_t cHigh = (r == 2) ? rgb565(255, 150, 210) : rgb565(70, 220, 255);
+      for (int x = 0; x < TFT_WIDTH; x += 2) {
+        const float fx = (float)x;
+        const float sp = 0.55f + (float)r * 0.17f;
+        const float yBase = 46.0f + (float)r * 22.0f
+          + sinf(fx * 0.036f + (float)now * 0.0014f * sp + (float)r * 1.9f) * (9.0f + beat * 7.0f)
+          + sinf(fx * 0.088f - (float)now * 0.0011f + (float)r) * 4.0f;
+        for (int k = 0; k < 4; k++) {
+          const int yy = (int)yBase - k * 2;
+          if (yy < 0 || yy >= TFT_HEIGHT - 1) continue;
+          const uint8_t a = (uint8_t)((k == 0 ? 150 : 150 - k * 36) * (0.65f + 0.35f * level));
+          if (a < 10) continue;
+          ui->fillRect(x, yy, 2, 2, blend565(sky6(yy), blend565(cLow, cHigh, (uint8_t)(k * 55)), a));
+        }
+      }
+    }
+    // 中央歌曲信息
+    if (musicShow(MV_TITLE)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.title, 18, true);
+      drawCn(80, 30, tb, C_TEXT, sky6(36), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_ARTIST)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 20, true);
+      drawCn(80, 46, tb, C_DIM, sky6(52), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_LYRICS)) {
+      const char* cur = musicTelemetry.lyricCur;
+      if (!cur[0]) cur = "♪ 纯音乐 / 暂无歌词";
+      fitUtf8(tb, sizeof(tb), cur, 22, false);
+      drawCn(80, 72, tb, playing ? C_YELLOW : C_DIM, sky6(78), lgfx::textdatum_t::top_center);
+    }
+    if (musicShow(MV_SPECTRUM)) {
+      for (int i = 0; i < 16; i++) {
+        const int h = musicSpecHeight(i, 12);
+        if (h <= 0) continue;
+        const int x = 14 + i * 8;
+        ui->fillRoundRect(x, 109 - h, 5, h, 2, blend565(C_CYAN, pink, (uint8_t)(i * 255 / 15)));
+      }
+    }
+    if (musicShow(MV_PROGRESS)) drawBar(8, 112, 144, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
+    return;
+  }
+
+  if (musicStyle == 7) {
+    // ===== 样式 7：黑胶特写（左侧旋转大唱片 + 右侧信息栏 + 进度） =====
+    const int vx = 46, vy = 62, vr = 44;
+    const int glowR = vr + 4 + (int)(beat * 4.0f);
+    ui->fillCircle(vx, vy, glowR, blend565(backdropColorAt(vy), pink, (uint8_t)(40 + beat * 120.0f)));
+    ui->fillCircle(vx, vy, vr, rgb565(8, 10, 18));
+    for (int r = vr - 3; r >= 8; r -= 5) {
+      ui->drawCircle(vx, vy, r, ((r / 5) & 1) ? rgb565(38, 42, 62) : rgb565(20, 23, 38));
+    }
+    const float rot = playing ? ((float)now * (0.0024f + 0.0034f * level)) : 0.6f;
+    for (int k = 0; k < 16; k++) {
+      const float a = rot + (float)k * 0.098f;
+      const int r0 = vr - 10 - (k % 3) * 7;
+      ui->drawPixel(vx + (int)(cosf(a) * (float)r0), vy + (int)(sinf(a) * (float)r0), blend565(rgb565(8, 10, 18), C_TEXT, 120));
+    }
+    // 环形频谱贴在外沿
+    if (musicShow(MV_SPECTRUM)) {
+      for (int i = 0; i < 16; i++) {
+        const float a = -1.5707963f + (float)i * (6.2831853f / 16.0f);
+        const int h = musicSpecHeight(i, 9);
+        const uint16_t col = blend565(C_CYAN, pink, (uint8_t)(i * 255 / 15));
+        ui->drawLine(vx + (int)(cosf(a) * 46.0f), vy + (int)(sinf(a) * 46.0f),
+                     vx + (int)(cosf(a) * (46.0f + (float)h)), vy + (int)(sinf(a) * (46.0f + (float)h)), col);
+      }
+    }
+    ui->fillCircle(vx, vy, 15, blend565(pink, C_TEXT, 30));
+    ui->fillCircle(vx, vy, 13, blend565(pink, rgb565(60, 30, 70), 120));
+    ui->fillCircle(vx, vy, 3, C_BG);
+    ui->drawPixel(vx + (int)(cosf(rot) * 8.0f), vy + (int)(sinf(rot) * 8.0f), C_TEXT);
+    // 右侧信息
+    if (musicShow(MV_TITLE)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.title, 5, true);
+      drawCn(96, 8, tb, C_TEXT, backdropColorAt(14));
+    }
+    if (musicShow(MV_ARTIST)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 5, true);
+      drawCn(96, 24, tb, C_DIM, backdropColorAt(30));
+    }
+    if (musicShow(MV_LYRICS)) {
+      const char* cur = musicTelemetry.lyricCur;
+      if (!cur[0]) cur = "♪ 纯音乐";
+      fitUtf8(tb, sizeof(tb), cur, 5, false);
+      drawCn(96, 42, tb, playing ? C_YELLOW : C_DIM, backdropColorAt(48));
+    }
+    if (musicShow(MV_TIMES)) {
+      ui->setFont(&lgfx::fonts::Font0);
+      ui->setTextSize(1.0f);
+      ui->setTextDatum(lgfx::textdatum_t::top_left);
+      ui->setTextColor(playing ? pink : C_DIM, backdropColorAt(62));
+      ui->drawString(t1, 96, 58);
+      ui->setTextColor(C_DIM, backdropColorAt(62));
+      ui->drawString(t2, 96, 68);
+    }
+    if (musicShow(MV_PROGRESS)) {
+      drawBar(96, 80, 58, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    }
+    ui->fillCircle(98, 98, 2, playing ? C_GREEN : C_YELLOW);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::middle_left);
+    ui->setTextColor(playing ? C_GREEN : C_YELLOW, backdropColorAt(98));
+    ui->drawString(playing ? "PLAYING" : "PAUSED", 104, 98);
+    if (musicShow(MV_SPECTRUM)) {
+      for (int i = 0; i < 8; i++) {
+        const int h = musicSpecHeight(i, 14);
+        if (h > 0) ui->fillRoundRect(96 + i * 8, 114 - h, 5, h, 1, blend565(C_CYAN, pink, (uint8_t)(i * 255 / 7)));
+      }
+    }
+    return;
+  }
+
+  if (musicStyle == 8) {
+    // ===== 样式 8：歌词卡片（大圆角歌词卡 + 顶部渐变信息条 + 底部频谱与进度） =====
+    const uint16_t artA = blend565(C_CYAN, C_PURPLE, (uint8_t)((sinf((float)now * 0.0010f) * 0.5f + 0.5f) * 150.0f));
+    const uint16_t artB = blend565(artA, pink, (uint8_t)(80 + beat * 130.0f));
+    ui->fillRoundRect(4, 3, 152, 28, 7, blend565(C_CARD, artB, 70));
+    if (musicShow(MV_TITLE)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.title, 20, true);
+      drawCn(10, 6, tb, C_TEXT, blend565(C_CARD, artB, 70));
+    }
+    if (musicShow(MV_ARTIST)) {
+      fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 20, true);
+      drawCn(10, 18, tb, C_DIM, blend565(C_CARD, artB, 70));
+    }
+    if (musicShow(MV_LYRICS)) {
+      drawCard(4, 34, 152, 56, rgb565(16, 20, 42), blend565(pink, C_LINE, (uint8_t)(130 + beat * 90)), 8);
+      musicDrawLyrics(now, 8, 36, 144, 52, 45, 15, rgb565(16, 20, 42));
+    } else if (musicShow(MV_SPECTRUM)) {
+      // 隐藏歌词时用大频谱填补卡片区域
+      drawCard(4, 34, 152, 56, rgb565(16, 20, 42), C_LINE, 8);
+      for (int i = 0; i < 16; i++) {
+        const int h = musicSpecHeight(i, 44);
+        if (h <= 0) continue;
+        const int x = 12 + i * 9;
+        ui->fillRoundRect(x, 87 - h, 6, h, 2, blend565(C_CYAN, pink, (uint8_t)(i * 255 / 15)));
+      }
+    }
+    if (musicShow(MV_SPECTRUM) && musicShow(MV_LYRICS)) {
+      for (int i = 0; i < 16; i++) {
+        const int h = musicSpecHeight(i, 12);
+        if (h > 0) ui->fillRoundRect(12 + i * 9, 104 - h, 6, h, 1, blend565(C_CYAN, pink, (uint8_t)(i * 255 / 15)));
+      }
+    }
+    if (musicShow(MV_PROGRESS)) drawBar(6, 110, 148, 4, pct, playing ? pink : C_DIM, C_PANEL2);
+    if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
     return;
   }
 
@@ -8329,6 +9548,7 @@ static void drawMusicPage(uint32_t now) {
   const int vx = 29, vy = 34, vr = 15;
   // 环形频谱：16 段沿圆周分布（r 18..23）
   const float ant = 6.2831853f / (float)MUSIC_BAND_COUNT;
+  if (musicShow(MV_SPECTRUM)) {
   for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
     const float ang = -1.5707963f + (float)i * ant;
     const float ca = cosf(ang), sa = sinf(ang);
@@ -8344,6 +9564,7 @@ static void drawMusicPage(uint32_t now) {
     }
     const int ph = musicPeakHeight(i, 5);
     if (ph > h) ui->drawPixel(vx + (int)(ca * (float)(19 + ph)), vy + (int)(sa * (float)(19 + ph)), C_TEXT);
+  }
   }
   // 节拍光晕 + 黑胶唱片
   const int glowR = vr + 3 + (int)(beat * 3.0f);
@@ -8362,10 +9583,14 @@ static void drawMusicPage(uint32_t now) {
   ui->drawPixel(vx + (int)(cosf(rot) * 4.0f), vy + (int)(sinf(rot) * 4.0f), C_TEXT);
 
   // 右侧歌名 / 歌手 / 状态
-  fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
-  drawCn(54, 5, tb, C_TEXT, backdropColorAt(11));
-  fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
-  drawCn(54, 19, tb, C_DIM, backdropColorAt(25));
+  if (musicShow(MV_TITLE)) {
+    fitUtf8(tb, sizeof(tb), musicTelemetry.title, 16, true);
+    drawCn(54, 5, tb, C_TEXT, backdropColorAt(11));
+  }
+  if (musicShow(MV_ARTIST)) {
+    fitUtf8(tb, sizeof(tb), musicTelemetry.artist, 16, true);
+    drawCn(54, 19, tb, C_DIM, backdropColorAt(25));
+  }
   ui->fillCircle(56, 41, 2, playing ? C_GREEN : C_YELLOW);
   ui->setFont(&lgfx::fonts::Font0);
   ui->setTextSize(1.0f);
@@ -8374,18 +9599,22 @@ static void drawMusicPage(uint32_t now) {
   ui->drawString(playing ? "NOW PLAYING" : "PAUSED", 62, 41);
 
   // 歌词卡片（x 4..156, y 58..106）
-  drawCard(4, 58, 152, 48, rgb565(14, 18, 38), blend565(pink, C_LINE, 130), 6);
-  musicDrawLyrics(now, 6, 60, 148, 44, 61, 12, rgb565(14, 18, 38));
+  if (musicShow(MV_LYRICS)) {
+    drawCard(4, 58, 152, 48, rgb565(14, 18, 38), blend565(pink, C_LINE, 130), 6);
+    musicDrawLyrics(now, 6, 60, 148, 44, 61, 12, rgb565(14, 18, 38));
+  }
 
   // 进度条 + 播放头光点 + 时间
-  drawBar(6, 110, 148, 5, pct, playing ? pink : C_DIM, C_PANEL2);
-  ui->drawRoundRect(6, 110, 148, 5, 2, C_LINE);
-  if (playing && pct > 0) {
-    int hx = 6 + (148 * pct) / 100;
-    if (hx > 152) hx = 152;
-    ui->fillCircle(hx, 112, 2 + (int)(beat * 1.5f), blend565(pink, C_TEXT, 170));
+  if (musicShow(MV_PROGRESS)) {
+    drawBar(6, 110, 148, 5, pct, playing ? pink : C_DIM, C_PANEL2);
+    ui->drawRoundRect(6, 110, 148, 5, 2, C_LINE);
+    if (playing && pct > 0) {
+      int hx = 6 + (148 * pct) / 100;
+      if (hx > 152) hx = 152;
+      ui->fillCircle(hx, 112, 2 + (int)(beat * 1.5f), blend565(pink, C_TEXT, 170));
+    }
   }
-  musicDrawTimes(now, 118, playing, t1, t2);
+  if (musicShow(MV_TIMES)) musicDrawTimes(now, 118, playing, t1, t2);
 }
 
 // ================= v5.4 时钟页（4 样式 + 农历 / 节假日 + 秒表 / 倒计时） =================
@@ -9363,6 +10592,8 @@ enum MenuItem : uint8_t {
   MI_ALARM,       // v5.8.1：倒计时结束报警开关（独立于计时蜂鸣）
   MI_CLOCKINFO,   // v5.8.1：农历 / 节假日日历样式（5 种）
   MI_MUSICSTYLE,  // v5.5：音乐播放器样式（短按循环切换）
+  MI_PCSTYLE,     // v5.10.0：电脑状态页面样式（短按循环切换 4 种）
+  MI_NETSTYLE,    // v5.10.0：网络信息页面样式（短按循环切换 4 种）
   MI_CLEARANIM,   // 清除自定义动画
   MI_FACTORY,     // 恢复出厂设置（确认框）
   MI_EXIT,        // 退出菜单
@@ -9373,8 +10604,25 @@ const uint8_t MI_MORE = 255;
 static const int MENU_VISIBLE = 6;
 static const int MENU_ROW_H = 15;
 
-static int menuSelCount() { return quickMenuMode ? (int)quickCount : (int)MI_COUNT; }
-static int menuSelItemId(int sel) { return quickMenuMode ? (int)quickItems[sel] : sel; }
+// v5.10.0：完整设置菜单不再包含秒表 / 倒计时这两个独立模块的运行项
+// （它们已迁移到时钟页长按打开的“时钟中心”模块卡片，不再作为设置条目出现）。
+static const uint8_t FULL_MENU_ITEMS[] = {
+  MI_PAGE, MI_AUTO, MI_BRIGHT, MI_WIFI, MI_WEATHER, MI_WXSTYLE, MI_REFRESH, MI_BOOTANIM,
+  MI_SOUND, MI_LED, MI_ANIM, MI_CLOCKSTYLE, MI_CLOCKBEEP, MI_CDSET, MI_CDSTYLE, MI_ALARMSTYLE,
+  MI_ALARM, MI_CLOCKINFO, MI_MUSICSTYLE, MI_PCSTYLE, MI_NETSTYLE, MI_CLEARANIM, MI_FACTORY, MI_EXIT
+};
+static const int FULL_MENU_COUNT = (int)(sizeof(FULL_MENU_ITEMS) / sizeof(FULL_MENU_ITEMS[0]));
+static int menuFindItem(int itemId) {
+  for (int i = 0; i < FULL_MENU_COUNT; i++) {
+    if ((int)FULL_MENU_ITEMS[i] == itemId) return i;
+  }
+  return 0;
+}
+static int menuSelCount() { return quickMenuMode ? (int)quickCount : FULL_MENU_COUNT; }
+static int menuSelItemId(int sel) {
+  if (quickMenuMode) return (sel >= 0 && sel < (int)quickCount) ? (int)quickItems[sel] : (int)MI_EXIT;
+  return (sel >= 0 && sel < FULL_MENU_COUNT) ? (int)FULL_MENU_ITEMS[sel] : (int)MI_EXIT;
+}
 
 static const char* menuLabel(int i) {
   switch (i) {
@@ -9401,6 +10649,8 @@ static const char* menuLabel(int i) {
     case MI_ALARM:      return "结束报警";
     case MI_CLOCKINFO:  return "日历样式";
     case MI_MUSICSTYLE: return "播放器样式";
+    case MI_PCSTYLE:    return "电脑页面样式";
+    case MI_NETSTYLE:   return "网络页面样式";
     case MI_CLEARANIM: return "清除自定义动画";
     case MI_FACTORY:   return "恢复出厂设置";
     case MI_MORE:      return "全部设置";
@@ -9471,6 +10721,8 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
     case MI_ALARM:      strlcpy(out, cdAlarmEnabled ? "开" : "关", n); col = cdAlarmEnabled ? C_GREEN : C_DIM; break;
     case MI_CLOCKINFO:  strlcpy(out, clockInfoStyleNameCn(clockInfoStyle), n); col = C_CYAN; break;
     case MI_MUSICSTYLE: strlcpy(out, musicStyleNameCn(musicStyle), n); col = rgb565(255, 130, 190); break;
+    case MI_PCSTYLE:    strlcpy(out, pcStyleNameCn(pcStyle), n); col = C_CYAN; break;
+    case MI_NETSTYLE:   strlcpy(out, netStyleNameCn(netStyle), n); col = C_TEAL; break;
     case MI_CLEARANIM: strlcpy(out, animHasFrame ? "执行" : "--", n); col = animHasFrame ? C_DIM : C_HINT; break;
     case MI_FACTORY:   strlcpy(out, "执行", n); col = C_ORANGE; break;
     case MI_MORE:      strlcpy(out, "进入", n); col = C_CYAN; break;
@@ -9726,6 +10978,132 @@ static void drawMenuConfirm() {
   drawHintCenter("旋转选择 · 短按执行", C_DIM, C_HEADER);
 }
 
+// v5.10.0：时钟多媒体中心（长按时钟页进入）：秒表 / 倒计时作为两个独立模块大卡片直接进入，
+// 下方保留时钟设置与全部设置入口；长按返回时钟表盘。
+static void drawClockHub() {
+  drawBackdrop();
+  drawMenuHeader("时钟中心", "", C_YELLOW);
+  char tb[20];
+  const int cardY = 22, cardH = 58, cardW = 74;
+  // ---- 秒表模块卡片 ----
+  {
+    const bool sel = (clockHubIdx == 0);
+    const int x = 4;
+    ui->fillRoundRect(x, cardY, cardW, cardH, 8, sel ? C_MENUSEL : C_CARD);
+    ui->drawRoundRect(x, cardY, cardW, cardH, 8, sel ? blend565(C_CYAN, C_TEXT, 110) : C_LINE);
+    if (sel) ui->fillRoundRect(x + 2, cardY + 2, cardW - 4, 2, 1, C_CYAN);
+    // 秒表图标
+    const int cx = x + cardW / 2, cy = cardY + 13;
+    ui->drawCircle(cx, cy, 8, C_CYAN);
+    ui->fillRect(cx - 2, cy - 11, 4, 3, C_CYAN);
+    ui->drawLine(cx, cy, cx, cy - 5, C_TEXT);
+    ui->drawLine(cx, cy, cx + 3, cy + 2, C_CYAN);
+    drawCn(cx, cardY + 23, "秒表", sel ? C_TEXT : C_DIM, C_BG);
+    formatMMSS(swAccumMs, tb, sizeof(tb), swAccumMs < 3600000UL);
+    if (swAccumMs >= 3600000UL) {
+      const uint32_t s = swAccumMs / 1000UL;
+      snprintf(tb, sizeof(tb), "%lu:%02lu:%02lu", (unsigned long)(s / 3600UL), (unsigned long)((s % 3600UL) / 60UL), (unsigned long)(s % 60UL));
+    }
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(swRunning ? C_GREEN : C_YELLOW, C_BG);
+    ui->drawString(tb, cx, cardY + 36);
+    drawCn(cx, cardY + 46, swRunning ? "运行中" : "已暂停", swRunning ? C_GREEN : C_HINT, C_BG, lgfx::textdatum_t::top_center);
+  }
+  // ---- 倒计时模块卡片 ----
+  {
+    const bool sel = (clockHubIdx == 1);
+    const int x = 82;
+    ui->fillRoundRect(x, cardY, cardW, cardH, 8, sel ? C_MENUSEL : C_CARD);
+    ui->drawRoundRect(x, cardY, cardW, cardH, 8, sel ? blend565(C_ORANGE, C_TEXT, 110) : C_LINE);
+    if (sel) ui->fillRoundRect(x + 2, cardY + 2, cardW - 4, 2, 1, C_ORANGE);
+    // 沙漏图标
+    const int cx = x + cardW / 2, cy = cardY + 13;
+    ui->fillTriangle(cx - 6, cy - 8, cx + 6, cy - 8, cx, cy, C_ORANGE);
+    ui->fillTriangle(cx - 6, cy + 8, cx + 6, cy + 8, cx, cy, C_ORANGE);
+    ui->fillRect(cx - 8, cy - 10, 16, 2, C_TEXT);
+    ui->fillRect(cx - 8, cy + 8, 16, 2, C_TEXT);
+    drawCn(cx, cardY + 23, "倒计时", sel ? C_TEXT : C_DIM, C_BG);
+    const uint32_t remSec = (cdRemainMs + 999UL) / 1000UL;
+    formatMMSS(remSec, tb, sizeof(tb), false);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(cdAlarmActive ? C_RED : (cdRemainMs == 0 ? C_RED : (cdRunning ? C_GREEN : C_YELLOW)), C_BG);
+    ui->drawString(tb, cx, cardY + 36);
+    const char* st = cdAlarmActive ? "报警中" : (cdRemainMs == 0 ? "时间到" : (cdRunning ? "运行中" : "已暂停"));
+    drawCn(cx, cardY + 46, st, cdAlarmActive || cdRemainMs == 0 ? C_RED : (cdRunning ? C_GREEN : C_HINT), C_BG, lgfx::textdatum_t::top_center);
+  }
+  // ---- 设置入口行 ----
+  for (int i = 0; i < 2; i++) {
+    const int idx = 2 + i;
+    const bool sel = (clockHubIdx == idx);
+    const int y = 83 + i * 15;
+    if (sel) {
+      ui->fillRoundRect(4, y, 152, 14, 4, C_MENUSEL);
+      ui->drawRoundRect(4, y, 152, 14, 4, blend565(C_YELLOW, C_MENUSEL, 120));
+      ui->fillRoundRect(5, y + 2, 2, 10, 1, C_YELLOW);
+    }
+    drawCn(12, y + 1, i == 0 ? "时钟设置" : "全部设置", sel ? C_TEXT : C_DIM, sel ? C_MENUSEL : C_BG);
+    drawCn(150, y + 1, i == 0 ? "表盘/倒计时" : "进入", sel ? C_CYAN : C_HINT, sel ? C_MENUSEL : C_BG, lgfx::textdatum_t::top_right);
+  }
+  drawHintCenter("旋转选择 · 短按进入 · 长按返回", C_DIM, C_HEADER);
+}
+
+// v5.10.0：游戏专属设置页（手柄模式游戏页三连击进入）：第 1 项切换仪表样式，其余各项独立显隐参数；
+// 旋转移动光标、短按切换、长按返回当前游戏仪表盘。
+static void drawGameSettings() {
+  drawBackdrop();
+  const uint8_t g = (gameSel < 3) ? gameSel : 0;
+  const int n = 1 + (int)gameParamCount(g);
+  const int visibleRows = 7;
+  if (gameSetIdx < 0) gameSetIdx = 0;
+  if (gameSetIdx >= n) gameSetIdx = 0;
+  if (gameSetIdx < gameSetTop) gameSetTop = gameSetIdx;
+  if (gameSetIdx >= gameSetTop + visibleRows) gameSetTop = gameSetIdx - visibleRows + 1;
+  if (gameSetTop < 0) gameSetTop = 0;
+  if (gameSetTop > n - visibleRows) gameSetTop = n - visibleRows;
+  if (gameSetTop < 0) gameSetTop = 0;
+  char rb[10];
+  snprintf(rb, sizeof(rb), "%d/%d", gameSetIdx + 1, n);
+  drawMenuHeader(gameSelTitle(g), rb, C_ORANGE);
+  for (int r = 0; r < visibleRows; r++) {
+    const int idx = gameSetTop + r;
+    if (idx >= n) break;
+    const int y = 21 + r * 13;
+    const bool sel = (idx == gameSetIdx);
+    const uint16_t rowBg = sel ? C_MENUSEL : C_BG;
+    if (sel) {
+      ui->fillRoundRect(4, y - 1, 152, 13, 4, C_MENUSEL);
+      ui->drawRoundRect(4, y - 1, 152, 13, 4, blend565(C_ORANGE, C_MENUSEL, 120));
+      ui->fillRoundRect(5, y + 1, 2, 9, 1, C_ORANGE);
+    }
+    char lbl[28];
+    if (idx == 0) {
+      strlcpy(lbl, "仪表样式", sizeof(lbl));
+    } else {
+      fitUtf8(lbl, sizeof(lbl), gameParamLabelCn(g, (uint8_t)(idx - 1)), 10, false);
+    }
+    drawCn(11, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
+    char val[24];
+    uint16_t vcol = C_CYAN;
+    if (idx == 0) {
+      snprintf(val, sizeof(val), "%s", gameGaugeStyleNameCn(gameStyle[g]));
+      vcol = C_CYAN;
+    } else if (gameShow(g, (uint8_t)(idx - 1))) {
+      strlcpy(val, "显示", sizeof(val));
+      vcol = C_GREEN;
+    } else {
+      strlcpy(val, "隐藏", sizeof(val));
+      vcol = C_HINT;
+    }
+    if (!sel) vcol = blend565(vcol, C_BG, 60);
+    drawCn(150, y, val, vcol, rowBg, lgfx::textdatum_t::top_right);
+  }
+  drawHintCenter("旋转选择 · 短按切换 · 长按返回", C_DIM, C_HEADER);
+}
+
 // 菜单界面总入口：根据当前 UI 模式绘制对应视图并推屏
 static void drawMenuScreen(uint32_t now) {
   if (!disp.present) return;
@@ -9734,6 +11112,8 @@ static void drawMenuScreen(uint32_t now) {
     case UI_EDIT:        drawMenuEdit(); break;
     case UI_CONFIRM:     drawMenuConfirm(); break;
     case UI_ANIM_PICK:   drawAnimPicker(); break;
+    case UI_CLOCK_HUB:   drawClockHub(); break;
+    case UI_GAME_SETTINGS: drawGameSettings(); break;
     case UI_MENU:
     default:             drawMenuList(now); break;
   }
@@ -9802,21 +11182,22 @@ void quickOpen(int page) {
       add(MI_BRIGHT); add(MI_AUTO); add(MI_PAGE); add(MI_SOUND); add(MI_LED); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_PC:
-      add(MI_BRIGHT); add(MI_AUTO); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
+      add(MI_BRIGHT); add(MI_AUTO); add(MI_PCSTYLE); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_WEATHER:
       add(MI_WXSTYLE); add(MI_WEATHER); add(MI_REFRESH); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_NET:
-      add(MI_WIFI); add(MI_REFRESH); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
+      add(MI_WIFI); add(MI_REFRESH); add(MI_NETSTYLE); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_MUSIC:
       add(MI_MUSICSTYLE); add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_CLOCK:
-      add(MI_CLOCKSTYLE); add(MI_COUNTDOWN); add(MI_CDSET); add(MI_CDRST);
-      add(MI_CDSTYLE); add(MI_ALARMSTYLE); add(MI_ALARM); add(MI_STOPWATCH);
-      add(MI_STOPRST); add(MI_CLOCKBEEP); add(MI_CLOCKINFO); add(MI_MORE); add(MI_EXIT);
+      // v5.10.0：秒表 / 倒计时已迁移到长按打开的“时钟中心”模块卡片，不再出现在设置列表里
+      add(MI_CLOCKSTYLE); add(MI_CDSET);
+      add(MI_CDSTYLE); add(MI_ALARMSTYLE); add(MI_ALARM);
+      add(MI_CLOCKBEEP); add(MI_CLOCKINFO); add(MI_MORE); add(MI_EXIT);
       break;
     default:
       add(MI_PAGE); add(MI_MORE); add(MI_EXIT);
@@ -9825,6 +11206,30 @@ void quickOpen(int page) {
   uiMode = UI_MENU;
   menuIndex = 0;
   menuTop = 0;
+  menuToast[0] = '\0';
+  menuToastUntil = 0;
+  menuRedrawNow();
+  disp.dirty = true;
+}
+
+// v5.10.0：打开时钟多媒体中心（时钟页长按进入）
+void clockHubOpen() {
+  clockHubIdx = 0;
+  quickMenuMode = false;
+  uiMode = UI_CLOCK_HUB;
+  menuToast[0] = '\0';
+  menuToastUntil = 0;
+  menuRedrawNow();
+  disp.dirty = true;
+}
+
+// v5.10.0：打开当前游戏的专属设置页（游戏页三连击进入）
+void gameSettingsOpen() {
+  if (!(currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME)) return;
+  gameSetIdx = 0;
+  gameSetTop = 0;
+  quickMenuMode = false;
+  uiMode = UI_GAME_SETTINGS;
   menuToast[0] = '\0';
   menuToastUntil = 0;
   menuRedrawNow();
@@ -9843,7 +11248,7 @@ void animPickerOpen(bool fromMenu) {
   disp.dirty = true;
 }
 
-// 常态长按：游戏页退出；屏保页打开动画选择器；其他页面打开专属快捷设置
+// 常态长按：游戏页退出；屏保页打开动画选择器；时钟页打开多媒体中心；其他页面打开专属快捷设置
 void handleNormalLongPress() {
   if (currentMode == MODE_GAMEPAD && disp.page == DPAGE_GAME) {
     gameExitToNormalPage();
@@ -9851,6 +11256,10 @@ void handleNormalLongPress() {
   }
   if (disp.page == DPAGE_ANIM) {
     animPickerOpen(false);
+    return;
+  }
+  if (disp.page == DPAGE_CLOCK) {
+    clockHubOpen();
     return;
   }
   quickOpen((int)disp.page);
@@ -9903,6 +11312,22 @@ void menuRotate(int dir) {
     case UI_CONFIRM:
       confirmIdx = confirmIdx ? 0 : 1;
       break;
+    case UI_CLOCK_HUB: {
+      int p = (int)clockHubIdx + dir;
+      p %= 4;
+      if (p < 0) p += 4;
+      clockHubIdx = (int8_t)p;
+      break;
+    }
+    case UI_GAME_SETTINGS: {
+      const uint8_t g = (gameSel < 3) ? gameSel : 0;
+      const int n = 1 + (int)gameParamCount(g);
+      int p = (int)gameSetIdx + dir;
+      p %= n;
+      if (p < 0) p += n;
+      gameSetIdx = (int8_t)p;
+      break;
+    }
     default:
       break;
   }
@@ -10087,6 +11512,24 @@ static void menuActivate() {
       menuSetToast(tb);
       break;
     }
+    case MI_PCSTYLE: {
+      pcStyle = (uint8_t)((pcStyle + 1) % PC_STYLE_COUNT);
+      prefs.putUChar("pcStyle", pcStyle);
+      if (disp.page == DPAGE_PC) { disp.dirty = true; disp.lastDraw = 0; }
+      char tb[48];
+      snprintf(tb, sizeof(tb), "电脑样式: %s", pcStyleNameCn(pcStyle));
+      menuSetToast(tb);
+      break;
+    }
+    case MI_NETSTYLE: {
+      netStyle = (uint8_t)((netStyle + 1) % NET_STYLE_COUNT);
+      prefs.putUChar("netStyle", netStyle);
+      if (disp.page == DPAGE_NET) { disp.dirty = true; disp.lastDraw = 0; }
+      char tb[48];
+      snprintf(tb, sizeof(tb), "网络样式: %s", netStyleNameCn(netStyle));
+      menuSetToast(tb);
+      break;
+    }
     case MI_CLEARANIM:
       if (!animHasFrame) menuSetToast("没有自定义动画");
       else {
@@ -10175,7 +11618,7 @@ void menuShortPress() {
     case UI_CONFIRM:
       if (confirmIdx == 1) {
         uiMode = UI_MENU;
-        menuIndex = MI_FACTORY;
+        menuIndex = menuFindItem(MI_FACTORY);
         menuScrollFix();
         menuSetToast("已取消");
         menuRedrawNow();
@@ -10203,6 +11646,43 @@ void menuShortPress() {
         disp.dirty = true;
         disp.lastDraw = 0;
       }
+      return;
+    }
+    case UI_CLOCK_HUB:
+      if (clockHubIdx == 0) {
+        clockEnterTool(1);            // 直接进入秒表独立模块
+        return;
+      } else if (clockHubIdx == 1) {
+        clockEnterTool(2);            // 直接进入倒计时独立模块
+        return;
+      } else if (clockHubIdx == 2) {
+        quickOpen((int)DPAGE_CLOCK);  // 时钟 / 倒计时参数设置
+        return;
+      } else {
+        menuOpen();                   // 完整系统设置
+        return;
+      }
+    case UI_GAME_SETTINGS: {
+      const uint8_t g = (gameSel < 3) ? gameSel : 0;
+      const char* key = nullptr;
+      if (gameSetIdx == 0) {
+        gameStyle[g] = (uint8_t)((gameStyle[g] + 1) % GAME_GAUGE_STYLE_COUNT);
+        if (g == 0) prefs.putUChar("gStyle0", gameStyle[g]);
+        else if (g == 1) prefs.putUChar("gStyle1", gameStyle[g]);
+        else prefs.putUChar("gStyle2", gameStyle[g]);
+      } else {
+        const uint8_t bit = (uint8_t)(gameSetIdx - 1);
+        if (bit < gameParamCount(g)) {
+          gameVis[g] ^= (uint8_t)(1u << bit);
+          if (g == 0) prefs.putUChar("gVis0", gameVis[g]);
+          else if (g == 1) prefs.putUChar("gVis1", gameVis[g]);
+          else prefs.putUChar("gVis2", gameVis[g]);
+        }
+      }
+      (void)key;
+      disp.dirty = true;
+      disp.lastDraw = 0;
+      menuRedrawNow();
       return;
     }
     default:
@@ -10241,7 +11721,7 @@ void menuLongPress() {
       break;
     case UI_CONFIRM:
       uiMode = UI_MENU;
-      menuIndex = MI_FACTORY;
+      menuIndex = menuFindItem(MI_FACTORY);
       menuScrollFix();
       break;
     case UI_ANIM_PICK:
@@ -10252,6 +11732,13 @@ void menuLongPress() {
       } else {
         menuBackToNormal();
       }
+      break;
+    case UI_CLOCK_HUB:
+      menuBackToNormal();   // 返回时钟表盘
+      break;
+    case UI_GAME_SETTINGS:
+      // 返回当前游戏仪表盘（不离开游戏页）
+      menuBackToNormal();
       break;
     default:
       menuBackToNormal();
@@ -10295,7 +11782,11 @@ void displaySetPage(int page, bool persist, bool announce) {
   const bool changed = ((int)disp.page != page);
   if (page != (int)DPAGE_GAME) disp.lastNormalPage = (DisplayPage)page;
   disp.page = (DisplayPage)page;
-  if (disp.page != DPAGE_CLOCK) clockToolView = 0;   // v5.5：离开时钟页时关闭秒表/倒计时全屏界面
+  if (disp.page != DPAGE_CLOCK) {
+    clockToolView = 0;   // v5.5：离开时钟页时关闭秒表 / 倒计时全屏界面
+    if (uiMode == UI_CLOCK_HUB) uiMode = UI_NORMAL;   // v5.10.0：离开时钟页时关闭时钟中心
+  }
+  if (disp.page != DPAGE_GAME && uiMode == UI_GAME_SETTINGS) uiMode = UI_NORMAL;
   disp.lastSwitch = millis();
   disp.dirty = true;
   disp.lastDraw = 0;
@@ -10343,6 +11834,7 @@ void gameExitToNormalPage() {
 // 模式切换时的页面同步：进入手柄模式自动显示游戏页；离开手柄模式时若在游戏页则回到上次普通页。
 // 游戏页只在 RAM 中自动切换，不写入 NVS dispPage（dispPage 始终保存 0..4 普通页）。
 void displaySyncModeChange(Mode oldMode, Mode newMode) {
+  if (newMode != MODE_GAMEPAD && uiMode == UI_GAME_SETTINGS) uiMode = UI_NORMAL;
   if (newMode == MODE_GAMEPAD && oldMode != MODE_GAMEPAD) {
     disp.page = DPAGE_GAME;
     disp.lastSwitch = millis();
@@ -10410,6 +11902,24 @@ void displayLoadSettings() {
   // v5.5：音乐播放器样式
   musicStyle = prefs.getUChar("musicStyle", 0);
   if (musicStyle >= MUSIC_STYLE_COUNT) musicStyle = 0;
+  // v5.10.0：音乐参数显隐 / 电脑与网络页面样式 / 各游戏仪表样式与参数显隐
+  musicVis = prefs.getUChar("musicVis", 0x3F) & 0x3F;
+  pcStyle = prefs.getUChar("pcStyle", 0);
+  if (pcStyle >= PC_STYLE_COUNT) pcStyle = 0;
+  netStyle = prefs.getUChar("netStyle", 0);
+  if (netStyle >= NET_STYLE_COUNT) netStyle = 0;
+  {
+    static const char* const KS[3] = {"gStyle0", "gStyle1", "gStyle2"};
+    static const char* const KV[3] = {"gVis0", "gVis1", "gVis2"};
+    static const uint8_t DEF_VIS[3] = {0x0F, 0x7F, 0x7F};
+    for (int i = 0; i < 3; i++) {
+      uint8_t st = prefs.getUChar(KS[i], 0);
+      if (st >= GAME_GAUGE_STYLE_COUNT) st = 0;
+      gameStyle[i] = st;
+      const uint8_t limit = (uint8_t)((1u << gameParamCount((uint8_t)i)) - 1u);
+      gameVis[i] = prefs.getUChar(KV[i], DEF_VIS[i]) & limit;
+    }
+  }
   // v5.8：天气页面样式
   weatherStyle = prefs.getUChar("wxStyle", 0);
   if (weatherStyle >= WEATHER_STYLE_COUNT) weatherStyle = 0;
@@ -10462,6 +11972,16 @@ void displayInit() {
   if (!animFrameBuf) {
     animFrameBuf = reinterpret_cast<uint8_t*>(malloc(ANIM_FRAME_BYTES));
   }
+  // v5.10.0：双缓冲接收。串口数据先写入 animRxBuf，收满整帧后与 animFrameBuf 交换，
+  // 避免原实现中“下一帧写到一半”的缓冲区被显示/保存读到，导致离线动画画面撕裂。
+  animRxBuf = nullptr;
+  if (psramFound()) {
+    animRxBuf = reinterpret_cast<uint8_t*>(heap_caps_malloc(ANIM_FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  if (!animRxBuf && ESP.getFreeHeap() > 160UL * 1024UL) {
+    animRxBuf = reinterpret_cast<uint8_t*>(heap_caps_malloc(ANIM_FRAME_BYTES, MALLOC_CAP_8BIT));
+  }
+  if (!animRxBuf) animRxBuf = animFrameBuf;   // 内存不足时退回单缓冲（旧行为）
 
   animHasFrame = false;
   animFrameDirty = false;
@@ -11814,6 +13334,15 @@ void cmdDispQuery() {
   j += ",\"clockTool\":\""; j += (clockToolView == 1 ? "stopwatch" : (clockToolView == 2 ? "countdown" : "none")); j += "\"";
   j += ",\"wxStyle\":"; j += String((int)weatherStyle);
   j += ",\"wxStyleName\":\""; j += weatherStyleNameCn(weatherStyle); j += "\"";
+  j += ",\"pcStyle\":"; j += String((int)pcStyle);
+  j += ",\"pcStyleName\":\""; j += pcStyleNameCn(pcStyle); j += "\"";
+  j += ",\"netStyle\":"; j += String((int)netStyle);
+  j += ",\"netStyleName\":\""; j += netStyleNameCn(netStyle); j += "\"";
+  j += ",\"musicVis\":"; j += String((int)musicVis);
+  j += ",\"gameStyle\":"; j += String((int)gameStyle[gameSel < 3 ? gameSel : 0]);
+  j += ",\"gameVis\":"; j += String((int)gameVis[gameSel < 3 ? gameSel : 0]);
+  j += ",\"gameStyles\":["; j += String((int)gameStyle[0]); j += ","; j += String((int)gameStyle[1]); j += ","; j += String((int)gameStyle[2]); j += "]";
+  j += ",\"gameVisAll\":["; j += String((int)gameVis[0]); j += ","; j += String((int)gameVis[1]); j += ","; j += String((int)gameVis[2]); j += "]";
   j += ",\"wifi\":\""; j += wifiStateKey();
   j += "\",\"wx\":";   j += wxOn ? "true" : "false";
   j += ",\"menu\":";   j += (uiMode != UI_NORMAL) ? "true" : "false";
@@ -11976,8 +13505,15 @@ void cmdDisp(const String& args) {
   bool newAuto = disp.autoRotate;
   int newBright = (int)disp.brightness;
   int newGame = (int)gameSel;
+  int newPcStyle = (int)pcStyle;
+  int newNetStyle = (int)netStyle;
+  int newGStyle = -1;
+  int newGVis = -1;
+  int newCfgGame = (int)gameSel;   // v5.10.0：gsel 仅指定 gstyle/gvis 作用对象，不切换当前游戏
   bool pageChanged = false;
   bool gameChanged = false;
+  bool pcStyleChanged = false;
+  bool netStyleChanged = false;
 
   for (int i = 0; i < n; i++) {
     const String& k = kv[i].key;
@@ -12025,6 +13561,44 @@ void cmdDisp(const String& args) {
         newGame = gv;
       }
       gameChanged = true;
+    } else if (k == "pcstyle") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") newPcStyle = ((int)pcStyle + 1) % (int)PC_STYLE_COUNT;
+      else if (lv == "prev") newPcStyle = ((int)pcStyle + (int)PC_STYLE_COUNT - 1) % (int)PC_STYLE_COUNT;
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)PC_STYLE_COUNT) { txErr("bad pcstyle"); return; }
+        newPcStyle = sv;
+      }
+      pcStyleChanged = true;
+    } else if (k == "netstyle") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") newNetStyle = ((int)netStyle + 1) % (int)NET_STYLE_COUNT;
+      else if (lv == "prev") newNetStyle = ((int)netStyle + (int)NET_STYLE_COUNT - 1) % (int)NET_STYLE_COUNT;
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)NET_STYLE_COUNT) { txErr("bad netstyle"); return; }
+        newNetStyle = sv;
+      }
+      netStyleChanged = true;
+    } else if (k == "gsel") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "dirt" || lv == "dirt2" || lv == "rally") newCfgGame = (int)GAME_SEL_DIRT;
+      else if (lv == "ets2" || lv == "eurotruck" || lv == "truck") newCfgGame = (int)GAME_SEL_ETS2;
+      else if (lv == "cs2" || lv == "csgo") newCfgGame = (int)GAME_SEL_CS2;
+      else {
+        int gv = 0;
+        if (!parseIntStrict(v, gv) || gv < 0 || gv >= (int)GAME_SEL_COUNT) { txErr("bad gsel"); return; }
+        newCfgGame = gv;
+      }
+    } else if (k == "gstyle") {
+      int sv = 0;
+      if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)GAME_GAUGE_STYLE_COUNT) { txErr("bad gstyle"); return; }
+      newGStyle = sv;
+    } else if (k == "gvis") {
+      int mv = 0;
+      if (!parseIntStrict(v, mv) || mv < 0 || mv > 127) { txErr("bad gvis"); return; }
+      newGVis = mv;
     } else {
       txErr("unknown field");
       return;
@@ -12034,9 +13608,35 @@ void cmdDisp(const String& args) {
   disp.autoRotate = newAuto;
   disp.brightness = (uint8_t)newBright;
   displayApplyBrightness();
+  if (pcStyleChanged) {
+    pcStyle = (uint8_t)newPcStyle;
+    prefs.putUChar("pcStyle", pcStyle);
+  }
+  if (netStyleChanged) {
+    netStyle = (uint8_t)newNetStyle;
+    prefs.putUChar("netStyle", netStyle);
+  }
   if (gameChanged) {
     gameSelectSet(newGame, true, false);
     disp.dirty = true;
+  }
+  if (newGStyle >= 0 || newGVis >= 0) {
+    const int g = (newCfgGame >= 0 && newCfgGame < 3) ? newCfgGame : 0;
+    const uint8_t limit = (uint8_t)((1u << gameParamCount((uint8_t)g)) - 1u);
+    if (newGStyle >= 0) {
+      gameStyle[g] = (uint8_t)newGStyle;
+      if (g == 0) prefs.putUChar("gStyle0", gameStyle[g]);
+      else if (g == 1) prefs.putUChar("gStyle1", gameStyle[g]);
+      else prefs.putUChar("gStyle2", gameStyle[g]);
+    }
+    if (newGVis >= 0) {
+      gameVis[g] = (uint8_t)newGVis & limit;
+      if (g == 0) prefs.putUChar("gVis0", gameVis[g]);
+      else if (g == 1) prefs.putUChar("gVis1", gameVis[g]);
+      else prefs.putUChar("gVis2", gameVis[g]);
+    }
+    disp.dirty = true;
+    disp.lastDraw = 0;
   }
   if (pageChanged) {
     displaySetPage(newPage, false, false);   // 校验可用性、记录上次普通页、重置轮播计时 / 动画脏标记
@@ -12330,6 +13930,7 @@ void cmdMusicQuery() {
   j.reserve(820);
   j = "{\"style\":"; j += String((int)musicStyle);
   j += ",\"styleName\":\""; j += musicStyleNameCn(musicStyle); j += "\"";
+  j += ",\"vis\":"; j += String((int)musicVis);
   j += ",\"active\":"; j += fresh ? "true" : "false";
   j += ",\"playing\":"; j += (fresh && (musicTelemetry.flags & 0x02)) ? "true" : "false";
   j += ",\"title\":\""; j += fresh ? jsonEscape(musicTelemetry.title) : ""; j += "\"";
@@ -12350,13 +13951,15 @@ void cmdMusicQuery() {
   txJson(j);
 }
 
-// MUSIC style=0..5|next|prev
+// MUSIC style=0..8|next|prev[;vis=0..63]  → 播放器样式 / 参数显隐位（bit0 歌名 / bit1 歌手 / bit2 歌词 / bit3 进度 / bit4 频谱 / bit5 时间）
 void cmdMusic(const String& args) {
   KvPair kv[4];
   const int n = parsePairs(args, kv, 4);
   if (!n) { txErr("empty"); return; }
   int newStyle = (int)musicStyle;
+  int newVis = (int)musicVis;
   bool styleGiven = false;
+  bool visGiven = false;
   for (int i = 0; i < n; i++) {
     const String& k = kv[i].key;
     String v = kv[i].value;
@@ -12371,14 +13974,25 @@ void cmdMusic(const String& args) {
         newStyle = sv;
       }
       styleGiven = true;
+    } else if (k == "vis") {
+      int vv = 0;
+      if (!parseIntStrict(v, vv) || vv < 0 || vv > 63) { txErr("bad vis"); return; }
+      newVis = vv;
+      visGiven = true;
     } else {
       txErr("unknown field");
       return;
     }
   }
-  if (!styleGiven) { txErr("missing style"); return; }
-  musicStyle = (uint8_t)newStyle;
-  prefs.putUChar("musicStyle", musicStyle);
+  if (!styleGiven && !visGiven) { txErr("missing style"); return; }
+  if (styleGiven) {
+    musicStyle = (uint8_t)newStyle;
+    prefs.putUChar("musicStyle", musicStyle);
+  }
+  if (visGiven) {
+    musicVis = (uint8_t)newVis;
+    prefs.putUChar("musicVis", musicVis);
+  }
   if (disp.page == DPAGE_MUSIC) { disp.dirty = true; disp.lastDraw = 0; }
   txOk();
 }
@@ -13102,31 +14716,37 @@ void handleAnimStream(uint32_t now) {
       if (want > avail) want = avail;
       if (want > (int)sizeof(chunk)) want = (int)sizeof(chunk);
       if (want > budget) want = budget;
-      // v5.9.2：批量读取（USBCDC::read(buf,n) 内部循环取队列，比逐字节 Serial.read() 快一个量级）
+      // v5.10.0：数据写入独立接收缓冲 animRxBuf；收满整帧后再切换给显示端
+      uint8_t* rxBuf = (animRxBuf && animRxBuf != animFrameBuf) ? animRxBuf : animFrameBuf;
       int got = (int)Serial.read(chunk, (size_t)want);
       if (got <= 0) break;
-      memcpy(animFrameBuf + animPayloadRead, chunk, (size_t)got);
+      memcpy(rxBuf + animPayloadRead, chunk, (size_t)got);
       animPayloadRead += (uint32_t)got;
       budget -= got;
       animLastByteAt = now;
       if (animPayloadRead >= ANIM_FRAME_BYTES) {
         animParseState = ANIM_WAIT_SYNC0;
         if (animFrameDirty) animFramesDropped++;
-        animHasFrame = true;
-        animFrameDirty = true;
-        animFramesReceived++;
         if (animSaveMode && animSaveFrames < ANIM_STORE_MAX_FRAMES) {
           if (animSaveBuf) {
             // v5.9.2：先拷贝进 PSRAM 缓存（约 1ms），不阻塞接收；END 时统一写 Flash
-            memcpy(animSaveBuf + (size_t)animSaveFrames * ANIM_FRAME_BYTES, animFrameBuf, ANIM_FRAME_BYTES);
+            memcpy(animSaveBuf + (size_t)animSaveFrames * ANIM_FRAME_BYTES, rxBuf, ANIM_FRAME_BYTES);
             animSaveFrames++;
             animSaveBufFrames = animSaveFrames;
-          } else if (animSaveFile && animSaveFile.write(animFrameBuf, ANIM_FRAME_BYTES) == ANIM_FRAME_BYTES) {
+          } else if (animSaveFile && animSaveFile.write(rxBuf, ANIM_FRAME_BYTES) == ANIM_FRAME_BYTES) {
             animSaveFrames++;
           } else {
             animStoreAbortSave();
           }
         }
+        // 整帧收齐后原子切换显示缓冲；旧显示缓冲变为下一次接收目标
+        if (rxBuf != animFrameBuf) {
+          animRxBuf = animFrameBuf;
+          animFrameBuf = rxBuf;
+        }
+        animHasFrame = true;
+        animFrameDirty = true;
+        animFramesReceived++;
       }
       continue;
     }

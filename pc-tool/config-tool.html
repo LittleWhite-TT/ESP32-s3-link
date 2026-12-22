@@ -334,6 +334,47 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   opacity:0;transform:translateY(10px);pointer-events:none;transition:.2s;font-size:13px;max-width:min(380px,90vw);font-weight:600}
 .toast.show{opacity:1;transform:translateY(0)}
 .toast.err{border-color:rgba(244,63,94,.55);background:#2a1220;color:#fecdd3}
+/* ===== v5.10.0：布局重构 —— 分组标签页 + 快速查找 + 样式设置面板 ===== */
+.tabs{flex-wrap:wrap;overflow:visible;row-gap:5px;top:8px}
+.tabs button{min-height:36px}
+.quickfind{margin:0 0 14px;position:relative}
+.quickfind-box{display:flex;align-items:center;gap:10px;padding:7px 12px;border-radius:14px;
+  background:linear-gradient(180deg,rgba(23,33,54,.86),rgba(12,19,33,.9));border:1px solid var(--line);
+  box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.quickfind-box svg{width:17px;height:17px;flex-shrink:0;color:var(--muted)}
+.quickfind-box input{flex:1;min-width:0;border:none!important;background:transparent!important;box-shadow:none!important;
+  padding:6px 2px!important;font-size:13px;color:var(--text)}
+.quickfind-box .qf-hint{font-size:11px;color:var(--dim);white-space:nowrap}
+.qf-results{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:80;padding:6px;border-radius:14px;
+  background:#111b30;border:1px solid var(--line2);box-shadow:0 20px 50px rgba(0,0,0,.55);max-height:340px;overflow:auto}
+.qf-item{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;
+  background:transparent;color:var(--text);padding:9px 11px;border-radius:10px;min-height:38px;white-space:normal;font-weight:600}
+.qf-item:hover,.qf-item.active{background:rgba(99,102,241,.18);filter:none}
+.qf-item small{color:var(--dim);font-size:11px;font-weight:500;white-space:nowrap}
+.qf-empty{padding:10px 12px;font-size:12px;color:var(--dim)}
+.tab .card{scroll-margin-top:150px;transition:box-shadow .3s,border-color .3s}
+.tab .card.qf-hit{border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.25),0 20px 50px rgba(0,0,0,.4)}
+.page-intro{font-size:12px;color:var(--muted);line-height:1.7;margin:-4px 0 14px;padding:11px 14px;border-radius:13px;
+  background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.22)}
+.page-intro b{color:#c7d2fe}
+.field-help{font-size:11px;color:var(--dim);margin-top:5px;line-height:1.6}
+.style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.style-group{background:rgba(11,18,32,.62);border:1px solid var(--line);border-radius:14px;padding:13px 14px}
+.style-group h3{font-size:13px;font-weight:700;color:#eef3ff;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.style-group h3 .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan)}
+.style-group>p{font-size:11px;color:var(--dim);line-height:1.6;margin-bottom:10px}
+.style-group .field{margin-top:9px}
+.check-grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.check-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:9px;
+  background:rgba(8,13,24,.55);border:1px solid var(--line2);font-size:12px;color:#dbe4f5;cursor:pointer;user-select:none}
+.check-chip input{width:15px;height:15px;accent-color:#6366f1;cursor:pointer}
+.check-chip.on{border-color:rgba(129,140,248,.6);background:rgba(99,102,241,.14);color:#fff}
+.game-cfg-block{padding:11px 12px;border-radius:12px;background:rgba(8,13,24,.5);border:1px solid var(--line);margin-top:10px}
+.game-cfg-block .game-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.game-cfg-block .game-cfg-head b{font-size:12px;color:#f1f5f9}
+.game-cfg-block .game-cfg-head span{font-size:11px;color:var(--dim)}
+.style-status{font-size:12px;color:var(--dim);margin-top:10px;line-height:1.6}
+@media(max-width:720px){.style-grid{grid-template-columns:1fr}.tabs{position:static}.quickfind-box .qf-hint{display:none}}
 .divider{height:1px;background:var(--line2);margin:16px 0}
 @media(max-width:900px){
   .custom-layout{grid-template-columns:1fr}
@@ -390,7 +431,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.8.2 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.10.0 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
       <div class="ui-switch">
         <label for="uiVersion">界面版本</label>
         <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
@@ -470,8 +511,30 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       声音</button>
     <button type="button" data-tab="device">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg>
-      设备 / 备份</button>
+      设备状态</button>
+    <button type="button" data-tab="display">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+      屏幕与动画</button>
+    <button type="button" data-tab="network">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg>
+      网络与升级</button>
+    <button type="button" data-tab="tools">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 21H3l1.3-9.7a4 4 0 0 0 5-5L12 3z"/></svg>
+      情景与助手</button>
+    <button type="button" data-tab="backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+      备份与重置</button>
   </nav>
+
+  <!-- v5.10.0：跨标签页快速查找设置卡片 -->
+  <div class="quickfind" id="quickFind">
+    <div class="quickfind-box">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+      <input type="search" id="settingsSearch" placeholder="快速查找设置：输入关键词，例如 亮度、GIF、WiFi、音乐显隐、游戏仪表、倒计时、备份…" autocomplete="off" aria-label="查找设置">
+      <span class="qf-hint">回车跳转 · Esc 关闭</span>
+    </div>
+    <div class="qf-results" id="qfResults" hidden></div>
+  </div>
 
   <div class="mac-note mac-global" id="macBanner" hidden>
     <b>已识别 macOS</b>：修饰键显示为 <b>Command ⌘ / Option ⌥</b>（底层沿用同一组 HID 修饰位，固件无需改动）。
@@ -699,8 +762,9 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
   </section>
 
-  <!-- ================= 设备 / 备份 ================= -->
+  <!-- ================= 设备状态 ================= -->
   <section class="tab" id="tab-device">
+    <div class="page-intro"><b>设备状态与按键布局：</b>这里查看实体按键布局总览（按下按键会高亮）以及固件、内存、重启诊断信息。屏幕、动画、WiFi、情景与备份已分别整理到上方对应的标签页，也可以用页面顶部的“快速查找”直接跳转。</div>
     <div class="card">
       <div class="card-head">
         <h2>按键布局总览</h2>
@@ -739,6 +803,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="note" id="stPressed">按下状态：--</div>
     </div>
 
+  </section>
+
+  <!-- ================= 屏幕与动画 ================= -->
+  <section class="tab" id="tab-display">
+    <div class="page-intro"><b>屏幕与动画：</b>设备屏幕为 ST7735S 160×128 横屏。这里可以切换当前页面、背光、自动轮播、开机动画，设置主机 / 网络 / 游戏 / 音乐页面的样式与参数显隐，以及切换内置动效或推送本地 GIF / 图片。</div>
     <div class="card" id="displayCard">
       <div class="card-head">
         <h2>屏幕显示</h2>
@@ -754,8 +823,8 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="3">3 · 动态屏保（纯全屏展示）</option>
             <option value="4">4 · 网络信息</option>
             <option value="5">5 · 游戏中心（仅手柄模式：DiRT / 欧卡2 / CS2）</option>
-            <option value="6">6 · 音乐中心（6 种播放器样式）</option>
-            <option value="7">7 · 时钟中心（7 表盘 / 4 倒计时动画 / 6 报警音 / 秒表）</option>
+            <option value="6">6 · 音乐中心（9 种播放器样式）</option>
+            <option value="7">7 · 时钟中心（7 表盘 / 时钟中心模块 / 倒计时）</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -784,18 +853,81 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="note" id="bootStyleStatus">尚未读取开机动画样式。</div>
       <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
       <div class="note">
-        编码器中间按键：<b>双击</b>切换下一个显示页面；<b>长按约 0.65 秒</b>打开屏幕“系统菜单”（中文界面）；
-        <b>短按</b>执行原配置动作（会延后约 0.3 秒等待双击判定）。
-        菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消；可切换显示页面、自动轮播、背光亮度、WiFi 开关、
-        在线天气、立即刷新天气、开机动画样式（4 种，固定播放）、按键声音、LED 指示灯、动态屏保内置动画（15 个预设）、时钟样式 / 计时蜂鸣 / 秒表 / 倒计时、清除自定义动画、恢复出厂设置。菜单打开时编码器只操作菜单、不自动轮播。
-        <b>游戏模式（第 6 页，v5.3 游戏中心）</b>只在手柄（GAMEPAD）模式下可用，切入手柄模式时自动显示：
-        页内<b>双击编码器</b>在 DiRT Rally 2.0 → 欧卡2 (ETS2) → CS2 之间切换游戏；页内<b>长按编码器</b>退出游戏页并回到最近一次普通页。
-        欧卡2 / CS2 遥测由电脑运行 <code>pc-tool/pc-agent.py</code> 自动桥接（ETS2 共享内存 + CS2 GSI → UDP 20779）；
-        电脑状态 / GIF 动画经 USB 串口推送；天气可由设备端 WiFi 直接在线获取，也可由电脑推送。
+        <b>编码器按键操作（v5.10.0）：</b><b>短按</b>执行原配置动作（会延后约 0.3 秒等待连击判定）；
+        <b>双击</b>切换下一个显示页面（游戏页内双击切换游戏：DiRT → 欧卡2 → CS2）；
+        游戏页内<b>三连击</b>进入当前游戏的专属设置页（仪表样式 + 每个参数独立显示 / 隐藏），设置页内旋转选择、短按切换、长按返回仪表盘；
+        <b>长按约 0.65 秒</b>打开当前页面的快捷设置（游戏页为退出游戏页，屏保页为动画选择器，时钟页为“时钟中心”）。
+        菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消。菜单打开时编码器只操作菜单、不自动轮播。
+        游戏中心（第 6 页）仅在手柄（GAMEPAD）模式下可用；欧卡2 / CS2 遥测由电脑运行 <code>pc-tool/pc-agent.py</code> 自动桥接（ETS2 共享内存 + CS2 GSI → UDP 20779）；电脑状态 / 动画帧经 USB 串口推送。
       </div>
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
       </div>
+    </div>
+
+    <!-- v5.10.0：页面样式与参数显隐 -->
+    <div class="card" id="styleCard">
+      <div class="card-head">
+        <h2>页面样式与参数显隐</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshStyles">刷新当前样式</button>
+      </div>
+      <div class="note" style="margin-top:0;margin-bottom:12px">
+        每套样式都会立即保存在设备 NVS 中，重启后保持。下面按页面分组：<b>主机监控</b>与<b>网络信息</b>各 4 套仪表板；<b>游戏中心</b>三个游戏各 3 套仪表样式且每个参数可单独显示 / 隐藏；<b>音乐中心</b>9 套播放器样式且歌名、歌手、歌词、进度、频谱、时间可分别开关。
+      </div>
+      <div class="style-grid">
+        <div class="style-group">
+          <h3><span class="dot"></span>主机监控（第 2 页）</h3>
+          <p>选择电脑 CPU / 内存 / 显卡 / 温度 / 网速的展示方式。</p>
+          <label class="field" for="pcStyleSel">主机监控样式
+            <span class="field-hint">经典三卡 / 环形仪表 / 极简大字 / 赛博条带</span>
+          </label>
+          <select id="pcStyleSel"></select>
+        </div>
+        <div class="style-group">
+          <h3><span class="dot" style="background:var(--green);box-shadow:0 0 8px var(--green)"></span>网络信息（第 5 页）</h3>
+          <p>选择 WiFi 状态 / 信号 / IP / 时间 / 天气 / 空气质量的展示方式。</p>
+          <label class="field" for="netStyleSel">网络信息样式
+            <span class="field-hint">经典卡片 / 信号仪表 / 数据面板 / 极简条带</span>
+          </label>
+          <select id="netStyleSel"></select>
+        </div>
+      </div>
+
+      <div class="style-grid" style="margin-top:14px">
+        <div class="style-group">
+          <h3><span class="dot" style="background:var(--amber);box-shadow:0 0 8px var(--amber)"></span>音乐中心（第 7 页）</h3>
+          <p>9 套播放器样式；勾选的参数才会显示在屏幕上，隐藏后画面会自动腾出显示空间。</p>
+          <label class="field" for="musicStyleSel">播放器样式</label>
+          <select id="musicStyleSel"></select>
+          <div class="field" style="margin-top:10px;margin-bottom:0">显示参数 <span class="field-hint">取消勾选即可隐藏对应信息</span></div>
+          <div class="check-grid" id="musicVisGrid">
+            <label class="check-chip"><input type="checkbox" data-mv="0">歌名</label>
+            <label class="check-chip"><input type="checkbox" data-mv="1">歌手</label>
+            <label class="check-chip"><input type="checkbox" data-mv="2">歌词</label>
+            <label class="check-chip"><input type="checkbox" data-mv="3">进度条</label>
+            <label class="check-chip"><input type="checkbox" data-mv="4">频谱</label>
+            <label class="check-chip"><input type="checkbox" data-mv="5">时间</label>
+          </div>
+        </div>
+        <div class="style-group">
+          <h3><span class="dot" style="background:var(--red);box-shadow:0 0 8px var(--red)"></span>游戏中心参数显隐说明</h3>
+          <p>每个游戏的参数开关互相独立，对应仪表盘上的数据卡片。也可以在设备游戏页<b>三连击编码器</b>打开同一套设置。</p>
+          <div class="note" style="margin-top:0">
+            <b>DiRT 2.0：</b>车速 / 档位 / 转速 / 刹车与油门<br>
+            <b>欧卡2：</b>车速 / 档位 / 转速 / 油量 / 限速与定速 / 导航 / 休息<br>
+            <b>CS2：</b>生命与护甲 / 弹药 / 武器 / 击杀统计 / 金钱 / 回合与比分 / C4 状态
+          </div>
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:16px">游戏中心（第 6 页，仅手柄模式）<span class="field-hint">选择当前游戏仪表样式，并勾选要显示的参数</span></div>
+      <div id="gameCfgWrap"></div>
+
+      <div class="btnrow" style="margin-top:16px">
+        <button class="btn-primary" id="btnApplyStyles">保存全部样式设置</button>
+        <button class="btn-ghost" id="btnReloadStyles">重新读取</button>
+      </div>
+      <div class="style-status" id="styleStatus">连接设备后读取当前样式；未连接时也可先调整，连接后点击“保存全部样式设置”。</div>
     </div>
 
     <div class="card" id="gifCard">
@@ -833,13 +965,13 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp">
         </div>
         <div class="grow" style="min-width:110px;max-width:150px">
-          <label class="field" for="gifFps">GIF 播放帧率（1–15；实时推流节奏上限 8fps）</label>
+          <label class="field" for="gifFps">GIF 播放帧率（1–15；实时推流与保存上传的节奏上限 8fps，保存后按设定帧率播放）</label>
           <input type="number" id="gifFps" min="1" max="15" step="1" value="10" style="width:100%">
         </div>
       </div>
       <label class="switch" style="margin-top:10px">
         <input type="checkbox" id="gifSave">
-        保存到设备（v5.9.0：写入 LittleFS，断电后按设定帧率自动循环播放，最多 60 帧 / 约 2.4MB）
+        保存到设备（v5.10.0：写入 LittleFS，断电后按设定帧率自动循环播放，最多 60 帧 / 约 2.4MB）
       </label>
       <div class="note" id="animStoreStatus">离线动画：尚未读取（v5.9.0 固件支持）。</div>
       <div class="note" id="gifStatus">尚未选择文件。单张静态图片只发送 1 帧并一直显示（不再循环推流）；GIF 循环播放。选择文件后由浏览器解析并等比缩放居中到 160×128（黑边填充），通过 ANIMSTREAM 协议发送到设备动态屏保页。</div>
@@ -853,10 +985,16 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         推流期间串口由本页占用：配置工具的其他轮询 / 命令会暂停，设备只接收二进制动画帧；点“停止推流”或“断开设备”即结束并保持最后一帧。
         若启用了共享串口开机自启的 <code>pc-agent.py</code>，无需停止脚本（它会自动等待）；推流期间请保持本标签页在前台。
         勾选“保存到设备”时会把帧写入设备 LittleFS（<code>/anim/custom.anim</code>），上传完成后由设备本地循环播放，重启 / 断电不丢失；未勾选时自定义帧只在内存，重启后回到所选内置动画。可在动态屏保页长按选择内置动画，或用「清除离线动画」/「全部设置 → 清除自定义动画」恢复。
-        <b>流畅度（v5.9.2）：</b>实时推流每帧 40KB（约 90ms USB 传输），节奏自动限制在 <b>8fps</b> 并保证帧间至少 40ms 空闲；勾选“保存到设备”后由设备整段缓存到 PSRAM 按设定帧率（最高 15fps）直接推屏，不受实时推流带宽限制。
+        <b>流畅度与离线保存（v5.10.0）：</b>实时推流每帧 40KB（约 90ms USB 传输），节奏自动限制在 <b>8fps</b> 并保证帧间至少 40ms 空闲；勾选“保存到设备”时<b>上传阶段也采用同样的 8fps + 40ms 节奏</b>（写入设备的目标帧率仍为你设定的值），避免旧版逐帧背靠背写入导致帧字节错位、离线播放画面撕裂。固件侧同时把串口接收缓冲与显示缓冲解耦，整帧收齐后才切换显示。上传完成后由设备缓存在 PSRAM 并按设定帧率（最高 15fps）直接推屏。
+        <b>代码编译动画（v5.10.0）：</b>C++ / JS / PHP / Java / Python 编译动画改为全屏无限滚动的语法高亮源码 + 输入光标，不再显示语言徽章、进度条与构建日志；极光流带（预设 11）重做为分层帘幕 + 雪山剪影 + 湖面倒影。
       </div>
     </div>
 
+  </section>
+
+  <!-- ================= 网络与升级 ================= -->
+  <section class="tab" id="tab-network">
+    <div class="page-intro"><b>网络与在线升级：</b>配置设备 WiFi、城市 / 时区与在线天气（Open-Meteo + NTP），并通过 WiFi 执行 OTA 无线升级。保存 WiFi 会通过十六进制安全字段写入设备。</div>
     <div class="card" id="wifiCard">
       <div class="card-head">
         <h2>WiFi 与在线数据</h2>
@@ -950,6 +1088,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
     </div>
 
+  </section>
+
+  <!-- ================= 情景与助手 ================= -->
+  <section class="tab" id="tab-tools">
+    <div class="page-intro"><b>情景配置与桌面助手：</b>保存 / 切换按键方案，按前台程序自动切换（由 <code>pc-agent.py</code> 上报），或打开设备自带的局域网网页助手（通知、番茄钟、待办）。</div>
     <div class="card" id="profileCard">
       <div class="card-head">
         <h2>情景配置 Profiles / Scenes（v5.9.0）</h2>
@@ -1006,6 +1149,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
     </div>
 
+  </section>
+
+  <!-- ================= 备份与重置 ================= -->
+  <section class="tab" id="tab-backup">
+    <div class="page-intro"><b>备份、模板与重置：</b>导出 / 导入 JSON 配置（含按键、映射、高级触发、声音与屏幕 / 样式设置，不含 WiFi 密码），一键套用常用预设，或恢复出厂设置。</div>
     <div class="card">
       <div class="card-head">
         <h2>备份与恢复</h2>
@@ -1176,10 +1324,13 @@ const state = {
     clockStyle: 0, clockStyleName: '流光极简', clockTool: 'none',
     clockBeep: true, swRunning: false, swMs: 0, cdRunning: false, cdRemainSec: 300, cdSetMin: 5,
     wxStyle: 0, wxStyleName: '晴空卡片',
+    pcStyle: 0, pcStyleName: '经典三卡', netStyle: 0, netStyleName: '经典卡片',
+    musicVis: 63, gameStyle: 0, gameVis: 15, gameStyles: [0, 0, 0], gameVisAll: [15, 127, 127],
     wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
   },
   animPresets: [],
   games: [],
+  pcStyles: [], netStyles: [], musicStyles: [], gameGaugeStyles: [], gameSettings: [],
   // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
   wifi: {
     enabled: true, configured: false, state: 'off', ssid: '', ip: '', rssi: 0,
@@ -1247,14 +1398,28 @@ const gif = {
   playing: false, decoding: false, decoded: null, fileName: '', loopPromise: null,
   runId: 0, framesSent: 0
 };
+// v5.10.0：页面样式 / 参数显隐的兜底列表（旧固件 INFO? 未返回这些数组时使用；与固件能力位一致）
+const PC_STYLE_FALLBACK = [{id:0,name:'经典三卡'},{id:1,name:'环形仪表'},{id:2,name:'极简大字'},{id:3,name:'赛博条带'}];
+const NET_STYLE_FALLBACK = [{id:0,name:'经典卡片'},{id:1,name:'信号仪表'},{id:2,name:'数据面板'},{id:3,name:'极简条带'}];
+const MUSIC_STYLE_FALLBACK = [
+  {id:0,name:'流光唱片'},{id:1,name:'沉浸歌词'},{id:2,name:'霓虹电台'},{id:3,name:'频谱舞台'},
+  {id:4,name:'复古磁带'},{id:5,name:'声波星球'},{id:6,name:'极光律动'},{id:7,name:'黑胶特写'},{id:8,name:'歌词卡片'}
+];
+const GAME_GAUGE_FALLBACK = [{id:0,name:'经典仪表'},{id:1,name:'大字聚焦'},{id:2,name:'赛博条带'}];
+const GAME_PARAM_FALLBACK = {
+  dirt: ['车速', '档位', '转速', '刹车/油门'],
+  ets2: ['车速', '档位', '转速', '油量', '限速/定速', '导航', '休息'],
+  cs2: ['生命/护甲', '弹药', '武器', '击杀统计', '金钱', '回合/比分', 'C4 状态']
+};
+const MUSIC_VIS_LABELS = ['歌名', '歌手', '歌词', '进度条', '频谱', '时间'];
 
 // ===================== 界面版本切换 =====================
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.9.3';
+const TOOL_VERSION = '5.10.0';
 const UI_VERSIONS = [
-  { id: 'v5.9.3', label: 'v5.9.3 · 最新固件（HID 锁定屏幕提示 + 编码器 / pc-agent 稳定性加固；含 GIF 流畅播放、通知弹窗、OTA 升级 / 离线动画 / 情景配置 / 桌面助手等全部功能），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.10.0', label: 'v5.10.0 · 最新固件（页面样式面板 + 游戏三连击设置 + 音乐参数显隐 + 时钟中心；修复离线 GIF 撕裂；重做代码编译与极光动画；分组标签页 + 快速查找），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', label: 'v5.8.2 · 历史固件（异步天气 / 4 种开机动画 / 看门狗诊断 / WiFi 十六进制凭据）', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
@@ -1921,8 +2086,19 @@ function demoSeed() {
     clockStyle: 0, clockStyleName: '流光极简', clockTool: 'none',
     clockBeep: true, swRunning: false, swMs: 0, cdRunning: false, cdRemainSec: 300, cdSetMin: 5,
     wxStyle: 0, wxStyleName: '晴空卡片',
+    pcStyle: 0, pcStyleName: '经典三卡', netStyle: 0, netStyleName: '经典卡片',
+    musicVis: 63, gameStyle: 0, gameVis: 15, gameStyles: [0, 0, 0], gameVisAll: [15, 127, 127],
     wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
   };
+  state.pcStyles = PC_STYLE_FALLBACK.map(x => Object.assign({}, x));
+  state.netStyles = NET_STYLE_FALLBACK.map(x => Object.assign({}, x));
+  state.musicStyles = MUSIC_STYLE_FALLBACK.map(x => Object.assign({}, x));
+  state.gameGaugeStyles = GAME_GAUGE_FALLBACK.map(x => Object.assign({}, x));
+  state.gameSettings = [
+    { id: 0, key: 'dirt', style: 0, vis: 15, params: GAME_PARAM_FALLBACK.dirt.map((name, bit) => ({ bit, name })) },
+    { id: 1, key: 'ets2', style: 0, vis: 127, params: GAME_PARAM_FALLBACK.ets2.map((name, bit) => ({ bit, name })) },
+    { id: 2, key: 'cs2', style: 0, vis: 127, params: GAME_PARAM_FALLBACK.cs2.map((name, bit) => ({ bit, name })) }
+  ];
   state.animPresets = ANIM_PRESET_FALLBACK.map(x => ({ id: x.id, name: x.name }));
   state.games = [
     { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
@@ -1952,7 +2128,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.9.3', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.0', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -1971,7 +2147,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.9.3-demo', build: 'demo', protocol: 12,
+      version: '5.10.0-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -1986,7 +2162,8 @@ async function demoCommand(cmd) {
              'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools',
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
-             'ota', 'littlefs', 'anim-store', 'profiles', 'assistant'],
+             'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub'],
       bootStyles: BOOT_STYLE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       games: [
         { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
@@ -1995,10 +2172,17 @@ async function demoCommand(cmd) {
       animPresets: ANIM_PRESET_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       weatherStyles: [{id:0,name:'晴空卡片'},{id:1,name:'动态天空'},{id:2,name:'气象仪表'},{id:3,name:'雷达回波'}],
       clockStyles: [{id:0,name:'流光极简'},{id:1,name:'霓虹矩阵'},{id:2,name:'经典腕表'},{id:3,name:'巨幕秒数'},{id:4,name:'翻页时钟'},{id:5,name:'辉光管'},{id:6,name:'世界时钟'}],
-      musicStyles: [{id:0,name:'流光唱片'},{id:1,name:'沉浸歌词'},{id:2,name:'霓虹电台'},{id:3,name:'频谱舞台'},{id:4,name:'复古磁带'},{id:5,name:'声波星球'}],
+      musicStyles: MUSIC_STYLE_FALLBACK.map(x => Object.assign({}, x)),
       countdownStyles: [{id:0,name:'经典沙漏'},{id:1,name:'霓虹光环'},{id:2,name:'翻页大字'},{id:3,name:'心跳警报'}],
       alarmSounds: [{id:0,name:'滴嘟警报'},{id:1,name:'警车警报'},{id:2,name:'卡农'},{id:3,name:'致爱丽丝'},{id:4,name:'欢乐颂'},{id:5,name:'小星星'}],
       clockInfoStyles: [{id:0,name:'跟随表盘'},{id:1,name:'经典卡片'},{id:2,name:'霓虹胶囊'},{id:3,name:'翻页贴纸'},{id:4,name:'极简文字'}],
+      pcStyles: PC_STYLE_FALLBACK.map(x => Object.assign({}, x)),
+      netStyles: NET_STYLE_FALLBACK.map(x => Object.assign({}, x)),
+      gameGaugeStyles: GAME_GAUGE_FALLBACK.map(x => Object.assign({}, x)),
+      gameSettings: state.gameSettings.map(g => Object.assign({}, g, { params: g.params.map(p => Object.assign({}, p)) })),
+      musicVis: state.display.musicVis | 0,
+      pcStyle: state.display.pcStyle | 0,
+      netStyle: state.display.netStyle | 0,
       encActions: 10
     };
   }
@@ -2006,7 +2190,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.9.3-demo',
+      version: '5.10.0-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2064,6 +2248,13 @@ async function demoCommand(cmd) {
       clockBeep: d.clockBeep !== false, swRunning: !!d.swRunning, swMs: d.swMs || 0,
       cdRunning: !!d.cdRunning, cdRemainSec: d.cdRemainSec || 0, cdSetMin: d.cdSetMin || 5,
       wxStyle: d.wxStyle | 0, wxStyleName: d.wxStyleName || '晴空卡片',
+      pcStyle: d.pcStyle | 0, pcStyleName: d.pcStyleName || '经典三卡',
+      netStyle: d.netStyle | 0, netStyleName: d.netStyleName || '经典卡片',
+      musicVis: d.musicVis == null ? 63 : (d.musicVis | 0),
+      gameStyle: (d.gameStyles || [0, 0, 0])[d.gameSel | 0] | 0,
+      gameVis: (d.gameVisAll || [15, 127, 127])[d.gameSel | 0] | 0,
+      gameStyles: (d.gameStyles || [0, 0, 0]).slice(),
+      gameVisAll: (d.gameVisAll || [15, 127, 127]).slice(),
       wifi: (state.wifi || {}).state || 'off', wx: !!(state.wifi && state.wifi.wx),
       menu: false, tz: (state.wifi || {}).tz || 'CST-8',
       time: (state.wifi && state.wifi.timeSynced) ? (state.wifi.time || '') : ''
@@ -2300,6 +2491,47 @@ async function demoCommand(cmd) {
       if (!Number.isInteger(ng) || ng < 0 || ng > 2) throw new Error('bad game');
       d.gameSel = ng;
       d.gameName = ['dirt', 'ets2', 'cs2'][ng];
+      d.gameStyle = (d.gameStyles || [0, 0, 0])[ng] | 0;
+      d.gameVis = (d.gameVisAll || [15, 127, 127])[ng] | 0;
+    }
+    if (k.pcstyle !== undefined) {
+      const sv = String(k.pcstyle).trim().toLowerCase();
+      let n = sv === 'next' ? ((d.pcStyle | 0) + 1) % 4 : (sv === 'prev' ? ((d.pcStyle | 0) + 3) % 4 : Number(sv));
+      if (!Number.isInteger(n) || n < 0 || n >= 4) throw new Error('bad pcstyle');
+      d.pcStyle = n;
+      d.pcStyleName = PC_STYLE_FALLBACK[n].name;
+    }
+    if (k.netstyle !== undefined) {
+      const sv = String(k.netstyle).trim().toLowerCase();
+      let n = sv === 'next' ? ((d.netStyle | 0) + 1) % 4 : (sv === 'prev' ? ((d.netStyle | 0) + 3) % 4 : Number(sv));
+      if (!Number.isInteger(n) || n < 0 || n >= 4) throw new Error('bad netstyle');
+      d.netStyle = n;
+      d.netStyleName = NET_STYLE_FALLBACK[n].name;
+    }
+    if (k.gsel !== undefined || k.gstyle !== undefined || k.gvis !== undefined) {
+      const gs = k.gsel !== undefined ? String(k.gsel).trim().toLowerCase() : '';
+      const namedGame = { dirt: 0, dirt2: 0, rally: 0, ets2: 1, truck: 1, cs2: 2, csgo: 2 };
+      const gi = k.gsel !== undefined ? (namedGame[gs] !== undefined ? namedGame[gs] : Number(gs)) : (d.gameSel | 0);
+      if (!Number.isInteger(gi) || gi < 0 || gi > 2) throw new Error('bad gsel');
+      const styles = (d.gameStyles || [0, 0, 0]).slice();
+      const viss = (d.gameVisAll || [15, 127, 127]).slice();
+      if (k.gstyle !== undefined) {
+        const n = Number(k.gstyle);
+        if (!Number.isInteger(n) || n < 0 || n > 2) throw new Error('bad gstyle');
+        styles[gi] = n;
+        if (state.gameSettings[gi]) state.gameSettings[gi].style = n;
+      }
+      if (k.gvis !== undefined) {
+        const mask = Number(k.gvis);
+        const maxMask = gi === 0 ? 15 : 127;
+        if (!Number.isInteger(mask) || mask < 0 || mask > 127) throw new Error('bad gvis');
+        viss[gi] = mask & maxMask;
+        if (state.gameSettings[gi]) state.gameSettings[gi].vis = viss[gi];
+      }
+      d.gameStyles = styles;
+      d.gameVisAll = viss;
+      d.gameStyle = styles[d.gameSel | 0] | 0;
+      d.gameVis = viss[d.gameSel | 0] | 0;
     }
     return 'OK';
   }
@@ -2324,6 +2556,7 @@ async function demoCommand(cmd) {
     const ms = state.display.musicStyle | 0;
     return {
       style: ms, styleName: state.display.musicStyleName || '流光唱片',
+      vis: state.display.musicVis == null ? 63 : (state.display.musicVis | 0),
       active: !!state.display.music, playing: false,
       title: state.display.musicTitle || '', artist: '',
       level: 0, beat: 0, audioActive: false, spectrum: Array(16).fill(0)
@@ -2332,14 +2565,22 @@ async function demoCommand(cmd) {
   if (cmd.startsWith('MUSIC ')) {
     const k = kvParse(cmd.slice(6));
     const sv = String(k.style !== undefined ? k.style : '').trim().toLowerCase();
-    if (!sv) throw new Error('missing style');
-    let n;
-    if (sv === 'next') n = ((state.display.musicStyle | 0) + 1) % 6;
-    else if (sv === 'prev') n = ((state.display.musicStyle | 0) + 5) % 6;
-    else n = Number(sv);
-    if (!Number.isInteger(n) || n < 0 || n >= 6) throw new Error('bad style');
-    state.display.musicStyle = n;
-    state.display.musicStyleName = ['流光唱片', '沉浸歌词', '霓虹电台', '频谱舞台', '复古磁带', '声波星球'][n];
+    const visGiven = k.vis !== undefined;
+    if (!sv && !visGiven) throw new Error('missing style');
+    if (sv) {
+      let n;
+      if (sv === 'next') n = ((state.display.musicStyle | 0) + 1) % 9;
+      else if (sv === 'prev') n = ((state.display.musicStyle | 0) + 8) % 9;
+      else n = Number(sv);
+      if (!Number.isInteger(n) || n < 0 || n >= 9) throw new Error('bad style');
+      state.display.musicStyle = n;
+      state.display.musicStyleName = MUSIC_STYLE_FALLBACK[n].name;
+    }
+    if (visGiven) {
+      const v = Number(k.vis);
+      if (!Number.isInteger(v) || v < 0 || v > 63) throw new Error('bad vis');
+      state.display.musicVis = v;
+    }
     return 'OK';
   }
   if (cmd === 'WX?') {
@@ -2603,8 +2844,9 @@ async function demoConnect() {
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
-                'ota', 'littlefs', 'anim-store', 'profiles', 'assistant'];
-  state.version = '5.9.3-demo';
+                'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub'];
+  state.version = '5.10.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3202,6 +3444,9 @@ function renderDisplay() {
       }
     }
     if (d.music !== undefined) parts.push('音乐中心：' + (d.music ? ('已收到 · ' + (d.musicTitle || '正在播放')) : (d.musicBridge ? '等待电脑音乐' : '未收到')) + (d.musicStyleName ? ' · 样式 ' + d.musicStyleName : ''));
+    if (d.pcStyle !== undefined || d.pcStyleName) parts.push('主机样式：' + (d.pcStyleName || '经典三卡'));
+    if (d.netStyle !== undefined || d.netStyleName) parts.push('网络样式：' + (d.netStyleName || '经典卡片'));
+    if (d.musicVis !== undefined) parts.push('音乐显示参数掩码：0x' + ('0' + ((d.musicVis | 0) & 63).toString(16)).slice(-2));
     if (d.clockStyle !== undefined) parts.push('时钟中心：' + (d.clockStyleName || '流光极简') + (d.clockTool === 'stopwatch' ? ' · 秒表全屏界面' : (d.clockTool === 'countdown' ? ' · 倒计时全屏界面' : '')) + (d.swRunning ? ' · 秒表运行中' : '') + (d.cdRunning ? ' · 倒计时运行中' : ''));
     if (d.wifi !== undefined) parts.push('WiFi：' + (WIFI_STATE_LABEL[d.wifi] || d.wifi));
     if (d.wx !== undefined) parts.push('在线天气：' + (d.wx ? '开启' : '关闭'));
@@ -3257,6 +3502,15 @@ async function refreshDisplay() {
         animStoredFps: Number(r.animStoredFps) || 0,
         wxStyle: Number.isFinite(Number(r.wxStyle)) ? Number(r.wxStyle) : (state.display.wxStyle | 0),
         wxStyleName: r.wxStyleName || state.display.wxStyleName || '晴空卡片',
+        pcStyle: Number.isFinite(Number(r.pcStyle)) ? Number(r.pcStyle) : (state.display.pcStyle | 0),
+        pcStyleName: r.pcStyleName || styleNameFrom(state.pcStyles, PC_STYLE_FALLBACK, Number.isFinite(Number(r.pcStyle)) ? Number(r.pcStyle) : (state.display.pcStyle | 0)),
+        netStyle: Number.isFinite(Number(r.netStyle)) ? Number(r.netStyle) : (state.display.netStyle | 0),
+        netStyleName: r.netStyleName || styleNameFrom(state.netStyles, NET_STYLE_FALLBACK, Number.isFinite(Number(r.netStyle)) ? Number(r.netStyle) : (state.display.netStyle | 0)),
+        musicVis: Number.isFinite(Number(r.musicVis)) ? (Number(r.musicVis) & 63) : (state.display.musicVis == null ? 63 : (state.display.musicVis | 0)),
+        gameStyle: Number.isFinite(Number(r.gameStyle)) ? Number(r.gameStyle) : (state.display.gameStyle | 0),
+        gameVis: Number.isFinite(Number(r.gameVis)) ? Number(r.gameVis) : (state.display.gameVis | 0),
+        gameStyles: Array.isArray(r.gameStyles) && r.gameStyles.length === 3 ? r.gameStyles.map(v => Number(v) | 0) : (state.display.gameStyles || [0, 0, 0]),
+        gameVisAll: Array.isArray(r.gameVisAll) && r.gameVisAll.length === 3 ? r.gameVisAll.map(v => Number(v) | 0) : (state.display.gameVisAll || [15, 127, 127]),
         cdStyle: Number.isFinite(Number(r.cdStyle)) ? Number(r.cdStyle) : (state.display.cdStyle | 0),
         clockTool: r.clockTool || 'none',
         clockBeep: r.clockBeep !== undefined ? !!r.clockBeep : state.display.clockBeep,
@@ -3275,6 +3529,148 @@ async function refreshDisplay() {
     renderDisplay();
     renderGifCard();
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
+}
+
+// ===================== v5.10.0 页面样式与参数显隐 =====================
+function styleNameFrom(list, fallback, id) {
+  const src = (Array.isArray(list) && list.length) ? list : fallback;
+  const hit = src.find(x => Number(x.id) === Number(id));
+  return hit ? hit.name : ((fallback[id] && fallback[id].name) || ('样式 ' + id));
+}
+function renderStyleCard() {
+  const card = $('styleCard');
+  if (!card) return;
+  const d = state.display || {};
+  const pcSel = $('pcStyleSel');
+  if (pcSel) {
+    pcSel.innerHTML = (state.pcStyles && state.pcStyles.length ? state.pcStyles : PC_STYLE_FALLBACK)
+      .map(x => '<option value="' + x.id + '">' + x.id + ' · ' + escHtml(x.name) + '</option>').join('');
+    pcSel.value = String(Math.max(0, Math.min(3, d.pcStyle | 0)));
+  }
+  const netSel = $('netStyleSel');
+  if (netSel) {
+    netSel.innerHTML = (state.netStyles && state.netStyles.length ? state.netStyles : NET_STYLE_FALLBACK)
+      .map(x => '<option value="' + x.id + '">' + x.id + ' · ' + escHtml(x.name) + '</option>').join('');
+    netSel.value = String(Math.max(0, Math.min(3, d.netStyle | 0)));
+  }
+  const msSel = $('musicStyleSel');
+  if (msSel) {
+    const list = (state.musicStyles && state.musicStyles.length >= 9) ? state.musicStyles : MUSIC_STYLE_FALLBACK;
+    msSel.innerHTML = list.map(x => '<option value="' + x.id + '">' + x.id + ' · ' + escHtml(x.name) + '</option>').join('');
+    msSel.value = String(Math.max(0, Math.min(list.length - 1, d.musicStyle | 0)));
+  }
+  const mv = d.musicVis == null ? 63 : (d.musicVis | 0);
+  $$('#musicVisGrid input[data-mv]').forEach(cb => {
+    const bit = Number(cb.dataset.mv);
+    cb.checked = (mv & (1 << bit)) !== 0;
+    if (cb.parentElement) cb.parentElement.classList.toggle('on', cb.checked);
+  });
+
+  // 三个游戏各自的样式 + 参数显隐（独立保存）
+  const wrap = $('gameCfgWrap');
+  if (wrap) {
+    const keys = ['dirt', 'ets2', 'cs2'];
+    const titles = ['DiRT 2.0', '欧卡2', 'CS2'];
+    const gauge = (state.gameGaugeStyles && state.gameGaugeStyles.length) ? state.gameGaugeStyles : GAME_GAUGE_FALLBACK;
+    const styles = (d.gameStyles && d.gameStyles.length === 3) ? d.gameStyles : [0, 0, 0];
+    const viss = (d.gameVisAll && d.gameVisAll.length === 3) ? d.gameVisAll : [15, 127, 127];
+    let html = '';
+    for (let g = 0; g < 3; g++) {
+      const meta = (state.games || []).find(x => Number(x.id) === g);
+      const title = meta && meta.name ? meta.name : titles[g];
+      const key = meta && meta.key ? meta.key : keys[g];
+      const gs = (state.gameSettings || []).find(x => Number(x.id) === g);
+      const params = (gs && Array.isArray(gs.params) && gs.params.length)
+        ? gs.params.map(p => ({ bit: Number(p.bit), name: p.name }))
+        : GAME_PARAM_FALLBACK[key].map((name, bit) => ({ bit, name }));
+      const vis = viss[g] | 0;
+      const opts = gauge.map(x => '<option value="' + x.id + '">' + x.id + ' · ' + escHtml(x.name) + '</option>').join('');
+      const checks = params.map(p =>
+        '<label class="check-chip' + ((vis & (1 << p.bit)) ? ' on' : '') + '"><input type="checkbox" data-gvis="' + g + '" data-bit="' + p.bit + '"' +
+        ((vis & (1 << p.bit)) ? ' checked' : '') + '>' + escHtml(p.name) + '</label>').join('');
+      html += '<div class="game-cfg-block" data-game="' + g + '">' +
+        '<div class="game-cfg-head"><b>' + g + ' · ' + escHtml(title) + '</b><span>样式 + 参数显隐（互相独立）</span></div>' +
+        '<div class="row" style="align-items:flex-end">' +
+          '<div class="grow" style="min-width:170px"><label class="field" for="gameStyleSel' + g + '" style="margin-top:0">仪表样式</label>' +
+          '<select id="gameStyleSel' + g + '">' + opts + '</select></div>' +
+          '<div class="grow" style="min-width:240px;flex:2"><div class="field" style="margin-top:0">显示参数</div>' +
+          '<div class="check-grid" style="margin-top:0">' + checks + '</div></div>' +
+        '</div></div>';
+    }
+    wrap.innerHTML = html;
+    for (let g = 0; g < 3; g++) {
+      const sel = $('gameStyleSel' + g);
+      if (sel) sel.value = String(Math.max(0, Math.min(gauge.length - 1, styles[g] | 0)));
+    }
+  }
+}
+
+async function refreshStyleCard() {
+  if (!serial.port && !demo.active) { renderStyleCard(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) { renderStyleCard(); return; }
+  await refreshDisplay();
+  if (state.caps.includes('music-style')) { try { await send('MUSIC?', 3000); } catch (e) {} }
+  renderStyleCard();
+}
+
+async function applyStyles() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) {
+    toast('当前固件不支持页面样式设置（需要 v5.10.0 及以上固件）', true);
+    return;
+  }
+  const pc = Number($('pcStyleSel') && $('pcStyleSel').value) || 0;
+  const net = Number($('netStyleSel') && $('netStyleSel').value) || 0;
+  const music = Number($('musicStyleSel') && $('musicStyleSel').value) || 0;
+  let vis = 0;
+  $$('#musicVisGrid input[data-mv]').forEach(cb => { if (cb.checked) vis |= (1 << Number(cb.dataset.mv)); });
+  const cmds = [];
+  cmds.push({ label: '主机/网络样式', cmd: 'DISP pcstyle=' + pc + ';netstyle=' + net });
+  const masks = [0, 0, 0];
+  const gstyles = [0, 0, 0];
+  for (let g = 0; g < 3; g++) {
+    const sel = $('gameStyleSel' + g);
+    gstyles[g] = sel ? (Number(sel.value) || 0) : 0;
+    let mask = 0;
+    $$('#gameCfgWrap input[data-gvis="' + g + '"]').forEach(cb => { if (cb.checked) mask |= (1 << Number(cb.dataset.bit)); });
+    masks[g] = mask;
+    cmds.push({ label: '游戏 ' + g + ' 样式', cmd: 'DISP gsel=' + g + ';gstyle=' + gstyles[g] + ';gvis=' + mask });
+  }
+  cmds.push({ label: '音乐样式/显隐', cmd: 'MUSIC style=' + music + ';vis=' + vis });
+
+  const failed = [];
+  const st = $('styleStatus');
+  for (const item of cmds) {
+    try {
+      const r = await send(item.cmd, 4000);
+      if (r !== 'OK' && !(typeof r === 'string' && r.startsWith('OK'))) failed.push(item.label + '（' + r + '）');
+    } catch (e) {
+      failed.push(item.label + '（' + (e && e.message ? e.message : e) + '）');
+    }
+  }
+  // 同步本地状态，界面立即反映已保存值
+  state.display.pcStyle = pc;
+  state.display.pcStyleName = styleNameFrom(state.pcStyles, PC_STYLE_FALLBACK, pc);
+  state.display.netStyle = net;
+  state.display.netStyleName = styleNameFrom(state.netStyles, NET_STYLE_FALLBACK, net);
+  state.display.musicStyle = music;
+  state.display.musicStyleName = styleNameFrom(state.musicStyles, MUSIC_STYLE_FALLBACK, music);
+  state.display.musicVis = vis;
+  state.display.gameStyles = gstyles.slice();
+  state.display.gameVisAll = masks.slice();
+  state.display.gameStyle = gstyles[state.display.gameSel | 0] | 0;
+  state.display.gameVis = masks[state.display.gameSel | 0] | 0;
+  if (Array.isArray(state.gameSettings)) {
+    state.gameSettings.forEach((gs, g) => { if (g < 3) { gs.style = gstyles[g]; gs.vis = masks[g]; } });
+  }
+  renderStyleCard();
+  renderDisplay();
+  if (serial.port || demo.active) { try { await refreshDisplay(); } catch (e) {} }
+  const summary = '当前样式：主机「' + state.display.pcStyleName + '」 · 网络「' + state.display.netStyleName + '」 · 音乐「' + state.display.musicStyleName + '」 · 音乐显隐 0x' +
+    ('0' + vis.toString(16)).slice(-2) + ' · 游戏可见参数掩码 ' + masks.join(' / ') + '。';
+  if (st) st.textContent = (failed.length ? ('部分保存失败：' + failed.join('；') + '。') : '已全部保存到设备。') + summary;
+  if (failed.length) toast('部分样式设置保存失败：' + failed.join('；'), true);
+  else toast('页面样式与显隐设置已保存');
 }
 
 async function applyDisplay() {
@@ -3549,11 +3945,21 @@ async function startGifStream() {
     const writer = serial.writer;
     let errText = '';
     try {
+      // v5.10.0：保存离线动画与实时推流采用同一节奏上限（≤8fps 且每帧后至少 40ms 空闲）。
+      // 旧实现背靠背写入 + 固定 90ms 间隔，会超出设备 USB 接收与 PSRAM 拷贝能力，
+      // 导致帧字节错位、存到 Flash 的动画播放时画面撕裂。
+      const paceFps = Math.min(fps, 8);
+      const frameMs = 1000 / paceFps;
+      let nextAt = performance.now();
       for (let i = 0; i < frames.length; i++) {
         await writer.write(frames[i]);
         gif.framesSent++;
-        setGifStatus('正在保存到设备：' + gif.fileName + ' · 第 ' + (i + 1) + '/' + frames.length + ' 帧…');
-        await delay(90);
+        setGifStatus('正在保存到设备：' + gif.fileName + ' · 第 ' + (i + 1) + '/' + frames.length + ' 帧 · ' + paceFps + ' fps' +
+          (fps > paceFps ? '（设定 ' + fps + ' fps，保存节奏上限 ' + paceFps + ' fps，播放仍按 ' + fps + ' fps）' : '') + '…');
+        const now = performance.now();
+        nextAt = Math.max(nextAt + frameMs, now + 40);
+        const wait = nextAt - now;
+        if (wait > 0) await delay(wait);
       }
       const okp = waitDeviceOk(9000);
       await writer.write(ANIM_END_BYTES);
@@ -4093,6 +4499,7 @@ function renderAll() {
   renderAdvanced();
   renderSound();
   renderDisplay();
+  renderStyleCard();
   renderGifCard();
   renderWifi();
   renderBootStyle();
@@ -4186,6 +4593,11 @@ async function refreshAll() {
     state.caps = Array.isArray(info.caps) ? info.caps : [];
     state.animPresets = Array.isArray(info.animPresets) ? info.animPresets : [];
     state.games = Array.isArray(info.games) ? info.games : [];
+    state.pcStyles = Array.isArray(info.pcStyles) && info.pcStyles.length ? info.pcStyles : [];
+    state.netStyles = Array.isArray(info.netStyles) && info.netStyles.length ? info.netStyles : [];
+    state.musicStyles = Array.isArray(info.musicStyles) && info.musicStyles.length ? info.musicStyles : [];
+    state.gameGaugeStyles = Array.isArray(info.gameGaugeStyles) && info.gameGaugeStyles.length ? info.gameGaugeStyles : [];
+    if (Array.isArray(info.gameSettings) && info.gameSettings.length) state.gameSettings = info.gameSettings;
     state.device = {
       serial: info.serial || '',
       manufacturer: info.manufacturer || '',
@@ -4255,6 +4667,7 @@ async function refreshAll() {
 
     if (state.caps.includes('display')) await refreshDisplay();
     else renderDisplay();
+    renderStyleCard();
     if (state.caps.includes('wifi')) await refreshWifi();
     else renderWifi();
     await refreshFs();
@@ -5016,7 +5429,11 @@ async function exportConfig() {
           auto: !!state.display.auto, bright: state.display.bright | 0,
           wxStyle: state.display.wxStyle | 0, musicStyle: state.display.musicStyle | 0,
           clockStyle: state.display.clockStyle | 0, clockBeep: state.display.clockBeep !== false,
-          animPreset: state.display.animPreset | 0
+          animPreset: state.display.animPreset | 0,
+          pcStyle: state.display.pcStyle | 0, netStyle: state.display.netStyle | 0,
+          musicVis: state.display.musicVis == null ? 63 : (state.display.musicVis | 0),
+          gameStyles: (state.display.gameStyles || [0, 0, 0]).slice(),
+          gameVisAll: (state.display.gameVisAll || [15, 127, 127]).slice()
         },
         wifi: state.wifi ? {
           ssid: state.wifi.ssid || '', enabled: state.wifi.enabled !== false, wx: state.wifi.wx !== false,
@@ -5106,10 +5523,25 @@ async function applyConfigData(data) {
     const d = st.display;
     await tryCmd('DISP auto=' + (d.auto ? 1 : 0) + ';bright=' + Math.max(0, Math.min(100, Number(d.bright) || 0)));
     if (d.wxStyle !== undefined) await tryCmd('WX style=' + (Number(d.wxStyle) | 0));
-    if (d.musicStyle !== undefined) await tryCmd('MUSIC style=' + (Number(d.musicStyle) | 0));
+    if (d.musicStyle !== undefined) await tryCmd('MUSIC style=' + (Number(d.musicStyle) | 0) + (d.musicVis !== undefined ? ';vis=' + (Number(d.musicVis) & 63) : ''));
+    else if (d.musicVis !== undefined) await tryCmd('MUSIC vis=' + (Number(d.musicVis) & 63));
     if (d.clockStyle !== undefined) await tryCmd('CLOCK style=' + (Number(d.clockStyle) | 0));
     if (d.clockBeep !== undefined) await tryCmd('CLOCK beep=' + (d.clockBeep ? 1 : 0));
     if (d.animPreset !== undefined) await tryCmd('ANIM preset=' + (Number(d.animPreset) | 0));
+    if (d.pcStyle !== undefined || d.netStyle !== undefined) {
+      let cmd = 'DISP';
+      if (d.pcStyle !== undefined) cmd += ' pcstyle=' + (Number(d.pcStyle) | 0);
+      if (d.netStyle !== undefined) cmd += (cmd.length > 4 ? ';' : ' ') + 'netstyle=' + (Number(d.netStyle) | 0);
+      await tryCmd(cmd);
+    }
+    if (Array.isArray(d.gameStyles) || Array.isArray(d.gameVisAll)) {
+      for (let g = 0; g < 3; g++) {
+        const parts = ['gsel=' + g];
+        if (Array.isArray(d.gameStyles) && d.gameStyles[g] !== undefined) parts.push('gstyle=' + (Number(d.gameStyles[g]) | 0));
+        if (Array.isArray(d.gameVisAll) && d.gameVisAll[g] !== undefined) parts.push('gvis=' + (Number(d.gameVisAll[g]) | 0));
+        await tryCmd('DISP ' + parts.join(';'));
+      }
+    }
   }
   if (st.wifi && state.caps.includes('wifi')) {
     const w = st.wifi;
@@ -5249,6 +5681,87 @@ async function factoryReset() {
   }
 }
 
+// ===================== v5.10.0 全局快速查找设置卡片 =====================
+const TAB_LABELS = {
+  macro: '宏按键', neutral: '键盘映射', custom: '自定义快捷键', advanced: '高级触发', sound: '声音',
+  device: '设备状态', display: '屏幕与动画', network: '网络与升级', tools: '情景与助手', backup: '备份与重置'
+};
+let qfMatched = [];
+function qfCardTitle(card) {
+  const h = card.querySelector('.card-head h2, h2');
+  return h ? h.textContent.replace(/\s+/g, ' ').trim() : '设置';
+}
+function qfCardTab(card) {
+  const sec = card.closest('.tab');
+  return sec ? sec.id.replace('tab-', '') : '';
+}
+function qfClose() {
+  const r = $('qfResults');
+  if (r) r.hidden = true;
+  qfMatched = [];
+}
+function qfJump(card) {
+  const tab = qfCardTab(card);
+  if (tab) switchTab(tab);
+  qfClose();
+  const input = $('settingsSearch');
+  if (input) input.value = qfCardTitle(card);
+  setTimeout(() => {
+    try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { card.scrollIntoView(); }
+    card.classList.add('qf-hit');
+    setTimeout(() => card.classList.remove('qf-hit'), 1900);
+  }, 70);
+}
+function initSettingsSearch() {
+  const input = $('settingsSearch');
+  const box = $('qfResults');
+  if (!input || !box) return;
+  const run = () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { box.hidden = true; qfMatched = []; return; }
+    const terms = q.split(/\s+/).filter(Boolean);
+    const cards = $$('.tab .card');
+    qfMatched = cards.filter(card => {
+      const title = qfCardTitle(card).toLowerCase();
+      const hay = (title + ' ' + card.textContent).toLowerCase().replace(/\s+/g, ' ');
+      return terms.every(t => hay.includes(t));
+    }).slice(0, 10);
+    box.innerHTML = '';
+    if (!qfMatched.length) {
+      const d = document.createElement('div');
+      d.className = 'qf-empty';
+      d.textContent = '没有找到匹配的设置，试试更短的关键词（如“亮度”“WiFi”“游戏”“音乐”“GIF”）。';
+      box.appendChild(d);
+      box.hidden = false;
+      return;
+    }
+    qfMatched.forEach(card => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qf-item';
+      const span = document.createElement('span');
+      span.textContent = qfCardTitle(card);
+      const sm = document.createElement('small');
+      sm.textContent = TAB_LABELS[qfCardTab(card)] || '';
+      b.appendChild(span);
+      b.appendChild(sm);
+      b.onclick = () => qfJump(card);
+      box.appendChild(b);
+    });
+    box.hidden = false;
+  };
+  input.addEventListener('input', run);
+  input.addEventListener('focus', run);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (qfMatched[0]) qfJump(qfMatched[0]); }
+    else if (e.key === 'Escape') { input.blur(); qfClose(); }
+  });
+  document.addEventListener('click', (e) => {
+    const wrap = $('quickFind');
+    if (wrap && !wrap.contains(e.target)) qfClose();
+  });
+}
+
 // ===================== 标签页 / 绑定 =====================
 function switchTab(name) {
   if (name !== 'custom' && state.keyPickerOpen) closeKeyPicker();
@@ -5259,7 +5772,10 @@ function switchTab(name) {
   if (name === 'neutral') renderNeutral();
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
-  if (name === 'device') { renderLayout(); renderDisplay(); renderGifCard(); renderWifi(); refreshStatus(); }
+  if (name === 'device') { renderLayout(); refreshStatus(); }
+  if (name === 'display') { renderDisplay(); renderGifCard(); renderStyleCard(); }
+  if (name === 'network') renderWifi();
+  if (name === 'tools') { if (serial.port || demo.active) { if (state.caps.includes('profiles')) refreshProfiles().catch(() => {}); } }
 }
 
 function initMacUi() {
@@ -5295,6 +5811,7 @@ function init() {
   setOptions($('manualIdx'), Array.from({ length: 10 }, (_, i) => ({ value: i, label: '按键 ' + (i + 1) })), 0);
 
   $$('.tabs button').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
+  initSettingsSearch();
 
   // 可视化键盘选择弹窗
   buildKbBoard();
@@ -5394,6 +5911,26 @@ function init() {
     if (state.caps.includes('display')) toast('已刷新屏幕状态');
   };
   $('btnApplyDisplay').onclick = applyDisplay;
+  if ($('btnApplyStyles')) $('btnApplyStyles').onclick = applyStyles;
+  if ($('btnRefreshStyles')) $('btnRefreshStyles').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshStyleCard();
+    const st = $('styleStatus');
+    if (st) st.textContent = '已从设备读取当前样式：主机「' + ((state.display || {}).pcStyleName || '-') + '」 · 网络「' + ((state.display || {}).netStyleName || '-') + '」 · 音乐「' + ((state.display || {}).musicStyleName || '-') + '」。';
+    toast('已刷新页面样式');
+  };
+  if ($('btnReloadStyles')) $('btnReloadStyles').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshStyleCard();
+    toast('已重新读取样式设置');
+  };
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t && t.matches && t.matches('.check-chip input')) {
+      const chip = t.closest('.check-chip');
+      if (chip) chip.classList.toggle('on', t.checked);
+    }
+  });
   if ($('btnApplyBootStyle')) $('btnApplyBootStyle').onclick = applyBootStyle;
   // v5.2/v5.3 动态屏保页：内置动画切换 + 本地 GIF / 图片推流
   $('gifFile').onchange = onGifFileChange;
@@ -5473,7 +6010,9 @@ setInterval(async () => {
 
 setInterval(async () => {
   if (!serial.port || serial.pending || gif.playing) return;
-  if ($('tab-device').classList.contains('active')) {
+  const onDevice = $('tab-device') && $('tab-device').classList.contains('active');
+  const onDisplay = $('tab-display') && $('tab-display').classList.contains('active');
+  if (onDevice || onDisplay) {
     await refreshStatus();
     if (!serial.pending && state.caps.includes('display')) await refreshDisplay();
     if (!serial.pending && state.caps.includes('wifi') && !state.wifiFormDirty) await refreshWifi();
