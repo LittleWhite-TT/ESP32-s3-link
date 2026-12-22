@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.10.2 更新（配置工具界面精简与布局修复）**：
+① **配置工具精简**：在线配置工具移除大段解释性文案（页面简介、卡片说明、按钮下长提示、冗长状态文字等），只保留字段、按钮与必要状态；功能说明统一收录在 `README.md` 与 `docs/` 文档中。
+② **界面版本下拉框只显示版本号**：`v5.10.2` / `v5.8.2` / `v4.0.0` / `v3.0.0` / `v2.0-usb`，不再拼接长描述。
+③ **布局修复**：修复顶部版本选择器导致的页头溢出；桌面端 10 个标签页保持单行，窄屏自动 5 列 / 2 列网格；页面样式三卡、游戏设置、音乐参数显隐、复选框与输入框样式统一对齐，按钮和标签不再被截断。
+④ **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` 助手开关统一升到 **v5.10.2**（固件仅版本号变化，串口 **protocol 13** 与全部功能不变）。
+
 **v5.10.1 更新（修复 v5.10.0 编译失败 + pc-agent 助手开关）**：
 ① **修复 v5.10.0 无法编译**：v5.10.0 在 `gameGaugeStyleNameCn()` 等位置新增了函数定义，Arduino 预处理器把自动生成的函数原型统一插到了文件前部，导致 `bool animStoreReadHeader(AnimStoreHeader& hdr);` 出现在 `struct AnimStoreHeader` 定义之前（`'AnimStoreHeader' was not declared in this scope`），GitHub Actions 构建失败、也没有生成 Release。v5.10.1 在文件前部补上 `struct AnimStoreHeader;` 前向声明，问题解决；v5.10.0 的全部功能保持不变（串口 **protocol 13**）。
 ② **修复 pc-agent 无法连接 v5.10.x 固件**：v5.10.0 的 `INFO?` 响应（protocol 13 新增字段）单行达到约 4173 字节，超过 pc-agent 串口读取里 4096 字节的“单行上限”，握手被清空缓冲 → 日志一直刷「INFO? 没有返回 JSON」。v5.10.1 把单行上限提高到 65536 字节、`INFO?` 等待放宽到 3 秒，并在握手失败时清空残留回复后最多重试 4 次（避免暂停 → 立即启动时受上一条连接残留回复影响），pc-agent 正常连接固件 v5.10.1。
@@ -118,7 +124,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.10.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.10.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
 > **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.1-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.9.3.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >

@@ -29,7 +29,7 @@ h2{font-size:15px;font-weight:700;color:#f8fafc;letter-spacing:.01em}
 button,select,input{font-family:inherit}
 button{cursor:pointer;border:none;border-radius:11px;font-size:13px;font-weight:600;line-height:1.2;
   padding:10px 16px;min-height:40px;transition:transform .1s,filter .15s,box-shadow .15s,background .15s,border-color .15s;white-space:nowrap}
-button:disabled{opacity:.45;cursor:not-allowed}
+button:disabled{opacity:.55;cursor:not-allowed}
 button:hover:not(:disabled){filter:brightness(1.1)}
 button:active:not(:disabled){transform:translateY(1px)}
 button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid rgba(129,140,248,.75);outline-offset:2px}
@@ -47,16 +47,16 @@ header{max-width:1100px;margin:0 auto 18px;display:flex;align-items:center;justi
   gap:16px;flex-wrap:wrap;padding:14px 18px;border-radius:20px;
   background:linear-gradient(180deg,rgba(23,33,54,.86),rgba(13,20,35,.86));
   border:1px solid var(--line);box-shadow:var(--shadow);backdrop-filter:blur(12px)}
-.brand{display:flex;align-items:center;gap:14px;min-width:0}
+.brand{display:flex;align-items:center;gap:14px;min-width:0;flex:1 1 300px}
 .logo-mark{width:46px;height:46px;flex-shrink:0;border-radius:14px;display:grid;place-items:center;
   background:linear-gradient(135deg,#6366f1,#22d3ee);color:#fff;box-shadow:0 10px 26px rgba(99,102,241,.38)}
 .logo-mark svg{width:24px;height:24px}
-.brand-text{min-width:0}
+.brand-text{min-width:0;flex:1 1 auto}
 .brand small{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400}
-/* 界面版本切换（同一链接内切换对应固件版本的界面） */
-.ui-switch{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12px;color:var(--dim);flex-wrap:wrap}
-.ui-switch label{color:var(--muted);font-weight:600}
-.ui-switch select{width:auto;min-height:32px;padding:4px 28px 4px 10px;font-size:12px;border-radius:9px}
+/* 界面版本切换（同一链接内切换对应固件版本的界面，只显示版本号） */
+.ui-switch{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12px;color:var(--muted);min-width:0;max-width:100%}
+.ui-switch label{color:var(--muted);font-weight:600;white-space:nowrap}
+.ui-switch select{width:auto;max-width:100%;min-width:0;min-height:32px;padding:4px 28px 4px 10px;font-size:12px;border-radius:9px}
 body.legacy-mode>header,body.legacy-mode>.wrap{display:none}
 body.legacy-mode{padding-bottom:12px}
 #legacyShell{max-width:1200px;margin:0 auto}
@@ -97,7 +97,7 @@ body.legacy-mode{padding-bottom:12px}
 button.dirty::after{content:" *";color:#fbbf24}
 
 /* 演示模式入口 */
-a.demo-link{color:#5eead4;text-decoration:none;font-weight:600;border-bottom:1px dashed rgba(94,234,212,.5)}
+a.demo-link{color:#5eead4;text-decoration:none;font-weight:600;border-bottom:1px dashed rgba(94,234,212,.5);white-space:nowrap}
 a.demo-link:hover{color:#99f6e4;border-bottom-style:solid}
 
 /* ===== 顶部状态条 ===== */
@@ -114,13 +114,13 @@ a.demo-link:hover{color:#99f6e4;border-bottom-style:solid}
 .stat b{display:block;font-size:13px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ===== 标签导航 ===== */
-.tabs{position:sticky;top:10px;z-index:60;display:flex;gap:5px;overflow-x:auto;padding:7px;margin-bottom:18px;
+.tabs{position:sticky;top:8px;z-index:60;display:flex;gap:4px;overflow-x:auto;padding:6px;margin-bottom:16px;
   background:rgba(12,19,33,.86);border:1px solid var(--line);border-radius:16px;
   box-shadow:0 12px 34px rgba(0,0,0,.38);backdrop-filter:blur(16px);scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
-.tabs button{display:inline-flex;align-items:center;gap:7px;background:transparent;color:var(--muted);
-  flex-shrink:0;min-height:38px;padding:8px 14px;border-radius:11px;font-weight:600}
-.tabs button svg{width:16px;height:16px;flex-shrink:0;opacity:.85}
+.tabs button{display:inline-flex;align-items:center;justify-content:center;gap:5px;background:transparent;color:var(--muted);
+  flex:1 1 auto;min-height:36px;padding:7px 8px;border-radius:10px;font-weight:600;font-size:12px;white-space:nowrap}
+.tabs button svg{width:15px;height:15px;flex-shrink:0;opacity:.85}
 .tabs button:hover:not(:disabled){background:rgba(148,163,184,.1);color:var(--text);filter:none}
 .tabs button.active{background:linear-gradient(135deg,#6366f1,#4f7cff);color:#fff;box-shadow:0 6px 18px rgba(79,124,255,.34)}
 .tabs button.active svg{opacity:1}
@@ -171,14 +171,19 @@ input[type=range]{accent-color:#6366f1;cursor:pointer;height:24px;vertical-align
 .keycard .acts button{flex:1;padding:5px 4px;min-height:30px;font-size:12px}
 .keycard select{width:100%;margin-top:2px}
 
-select,input[type=text]{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line2);
+select,input[type=text],input[type=number],input[type=password],input[type=search]{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line2);
   background-color:#0e1728;color:#f1f5f9;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s}
 select{appearance:none;-webkit-appearance:none;padding-right:32px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 11px center}
-select:hover,input[type=text]:hover{border-color:rgba(148,163,184,.4)}
-select:focus,input[type=text]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.2)}
+select:hover,input[type=text]:hover,input[type=number]:hover,input[type=password]:hover{border-color:rgba(148,163,184,.4)}
+select:focus,input[type=text]:focus,input[type=number]:focus,input[type=password]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.2)}
+select:disabled,input:disabled{opacity:.6;cursor:not-allowed}
 select option{background:#0e1728;color:#f1f5f9}
+input[type=file]{max-width:100%;font-size:12px;color:var(--muted)}
+input[type=file]::file-selector-button{font-family:inherit;font-size:12px;font-weight:600;color:#dbe4f5;background:rgba(148,163,184,.12);border:1px solid var(--line2);border-radius:9px;padding:7px 12px;margin-right:10px;cursor:pointer}
+input[type=file]::file-selector-button:hover{background:rgba(148,163,184,.2)}
+input[type=file]:disabled{opacity:.55}
 label.field{display:block;font-size:12px;color:var(--muted);font-weight:600;margin:14px 0 6px}
 label.field .req{font-size:10px;font-weight:700;color:#fca5a5;background:rgba(244,63,94,.14);
   border:1px solid rgba(244,63,94,.3);border-radius:999px;padding:1px 7px;margin-left:4px;vertical-align:1px}
@@ -192,7 +197,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .row .grow{flex:1;min-width:180px}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
-.btnrow button{flex:1;min-width:130px}
+.btnrow button{flex:1 1 140px;min-width:120px;white-space:normal;line-height:1.3}
 .learnbar{display:none;margin-top:14px;padding:13px;border:1px dashed rgba(167,139,250,.65);
   border-radius:12px;background:rgba(76,29,149,.22);color:#ddd6fe;font-size:13px;text-align:center}
 .learnbar.show{display:block;animation:softPulse 1.8s ease-in-out infinite}
@@ -204,7 +209,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 .adv-row>div:first-child{display:flex;justify-content:center}
 .adv-check{display:flex;gap:10px;justify-content:center;font-size:11px;color:var(--muted)}
 .adv-check label{display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
-.adv-check input{width:17px;height:17px;accent-color:#6366f1}
+.adv-check input{width:17px;height:17px;flex-shrink:0;accent-color:#6366f1}
 
 /* ===== 自定义快捷键 ===== */
 .custom-layout{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:16px;align-items:start}
@@ -326,7 +331,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 .status-grid span{display:block;font-size:11px;color:var(--dim)}
 .status-grid b{display:block;margin-top:3px;font-size:13px;color:#eef3ff;word-break:break-all}
 .switch{display:flex;align-items:center;gap:10px;font-size:13px;color:#dbe4f5;cursor:pointer;font-weight:600}
-.switch input{width:20px;height:20px;accent-color:#6366f1;cursor:pointer}
+.switch input{width:20px;height:20px;flex-shrink:0;accent-color:#6366f1;cursor:pointer}
 .preset-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .preset-grid button{width:100%}
 .toast{position:fixed;right:20px;bottom:22px;z-index:9999;background:#17223a;border:1px solid rgba(129,140,248,.4);
@@ -334,9 +339,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   opacity:0;transform:translateY(10px);pointer-events:none;transition:.2s;font-size:13px;max-width:min(380px,90vw);font-weight:600}
 .toast.show{opacity:1;transform:translateY(0)}
 .toast.err{border-color:rgba(244,63,94,.55);background:#2a1220;color:#fecdd3}
-/* ===== v5.10.0：布局重构 —— 分组标签页 + 快速查找 + 样式设置面板 ===== */
-.tabs{flex-wrap:wrap;overflow:visible;row-gap:5px;top:8px}
-.tabs button{min-height:36px}
+/* ===== 快速查找 + 样式设置面板 ===== */
 .quickfind{margin:0 0 14px;position:relative}
 .quickfind-box{display:flex;align-items:center;gap:10px;padding:7px 12px;border-radius:14px;
   background:linear-gradient(180deg,rgba(23,33,54,.86),rgba(12,19,33,.9));border:1px solid var(--line);
@@ -354,27 +357,36 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 .qf-empty{padding:10px 12px;font-size:12px;color:var(--dim)}
 .tab .card{scroll-margin-top:150px;transition:box-shadow .3s,border-color .3s}
 .tab .card.qf-hit{border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.25),0 20px 50px rgba(0,0,0,.4)}
-.page-intro{font-size:12px;color:var(--muted);line-height:1.7;margin:-4px 0 14px;padding:11px 14px;border-radius:13px;
-  background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.22)}
-.page-intro b{color:#c7d2fe}
-.field-help{font-size:11px;color:var(--dim);margin-top:5px;line-height:1.6}
-.style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.style-group{background:rgba(11,18,32,.62);border:1px solid var(--line);border-radius:14px;padding:13px 14px}
-.style-group h3{font-size:13px;font-weight:700;color:#eef3ff;display:flex;align-items:center;gap:8px;margin-bottom:4px}
-.style-group h3 .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan)}
-.style-group>p{font-size:11px;color:var(--dim);line-height:1.6;margin-bottom:10px}
-.style-group .field{margin-top:9px}
-.check-grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.check-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:9px;
-  background:rgba(8,13,24,.55);border:1px solid var(--line2);font-size:12px;color:#dbe4f5;cursor:pointer;user-select:none}
-.check-chip input{width:15px;height:15px;accent-color:#6366f1;cursor:pointer}
+.style-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.style-group{display:flex;flex-direction:column;min-width:0;background:rgba(11,18,32,.62);border:1px solid var(--line);border-radius:14px;padding:13px 14px}
+.style-group h3{font-size:13px;font-weight:700;color:#eef3ff;display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.style-group h3 .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan);flex-shrink:0}
+.style-group .field{margin-top:0;margin-bottom:6px}
+.style-group select{width:100%}
+.check-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:2px}
+.check-chip{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:9px;min-width:0;
+  background:rgba(8,13,24,.55);border:1px solid var(--line2);font-size:12px;color:#dbe4f5;cursor:pointer;user-select:none;white-space:nowrap}
+.check-chip input{width:15px;height:15px;flex-shrink:0;accent-color:#6366f1;cursor:pointer}
 .check-chip.on{border-color:rgba(129,140,248,.6);background:rgba(99,102,241,.14);color:#fff}
-.game-cfg-block{padding:11px 12px;border-radius:12px;background:rgba(8,13,24,.5);border:1px solid var(--line);margin-top:10px}
-.game-cfg-block .game-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
-.game-cfg-block .game-cfg-head b{font-size:12px;color:#f1f5f9}
-.game-cfg-block .game-cfg-head span{font-size:11px;color:var(--dim)}
+.game-cfg-block{padding:12px 14px;border-radius:12px;background:rgba(8,13,24,.5);border:1px solid var(--line);margin-top:10px}
+.game-cfg-block .game-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
+.game-cfg-block .game-cfg-head b{font-size:12.5px;color:#f1f5f9}
+.game-cfg-body{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr);gap:10px 18px;align-items:start}
+.game-cfg-body .field{margin:0 0 6px;font-size:11px;color:var(--muted);font-weight:600}
+.game-cfg-body .check-grid{margin-top:0;gap:7px}
 .style-status{font-size:12px;color:var(--dim);margin-top:10px;line-height:1.6}
-@media(max-width:720px){.style-grid{grid-template-columns:1fr}.tabs{position:static}.quickfind-box .qf-hint{display:none}}
+@media(max-width:980px){
+  .tabs{position:static;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;overflow:visible}
+  .tabs button{width:100%;padding:7px 6px}
+  .style-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .style-grid>.style-group:nth-child(3){grid-column:span 2}
+  .quickfind-box .qf-hint{display:none}
+}
+@media(max-width:760px){
+  .game-cfg-body{grid-template-columns:1fr}
+  .style-grid{grid-template-columns:1fr}
+  .style-grid>.style-group:nth-child(3){grid-column:auto}
+}
 .divider{height:1px;background:var(--line2);margin:16px 0}
 @media(max-width:900px){
   .custom-layout{grid-template-columns:1fr}
@@ -393,8 +405,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   .adv-head{font-size:10px;padding:0 4px 6px}
   .adv-check{gap:6px;font-size:10px}
   .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:9px}
-  .tabs{top:6px;padding:6px;border-radius:14px}
-  .tabs button{padding:7px 11px;font-size:12px}
+  .tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
   .preset-grid{grid-template-columns:1fr}
   .modal{padding:15px;border-radius:16px}
   .modal-backdrop{padding:8px}
@@ -416,8 +427,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <span id="legacyInfo"></span>
     </div>
     <div class="ui-switch">
-      <label for="legacyUiVersion">界面版本</label>
-      <select id="legacyUiVersion" title="切换与设备固件版本对应的操作界面"></select>
+      <select id="legacyUiVersion" aria-label="界面版本" title="界面版本"></select>
     </div>
   </div>
   <iframe class="legacy-frame" id="legacyFrame" title="配置工具界面" allow="serial"></iframe>
@@ -431,11 +441,9 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>设备端 WiFi + USB 直连配置<span id="fwVersion"></span> · 工具 v5.10.1 · <a class="demo-link" href="?demo=1">试试演示模式 →</a></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.2 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
-        <label for="uiVersion">界面版本</label>
-        <select id="uiVersion" title="在线工具界面版本，需与烧录的固件版本对应"></select>
-        <span>烧录了旧固件？在这里切到对应版本的界面</span>
+        <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
     </div>
   </div>
@@ -460,18 +468,18 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <button class="btn-ghost btn-sm" id="btnSwitchUi">切换界面</button>
   </div>
   <div class="banner lock" id="lockWarn" hidden>
-    <span><b>设备已锁定</b> · 现在按实体按键不会发送到电脑，可以放心测试</span>
-    <button class="btn-green btn-sm" id="btnUnlock">解锁并开始使用</button>
+    <span><b>设备已锁定</b></span>
+    <button class="btn-green btn-sm" id="btnUnlock">解锁</button>
   </div>
   <div class="banner info" id="demoWarn" hidden>
-    <span><b>演示模式</b> · 不会连接真实设备，所有改动只留在当前标签页，刷新即恢复示例配置</span>
+    <span><b>演示模式</b></span>
     <button class="btn-ghost btn-sm" id="btnExitDemo">退出演示</button>
   </div>
   <div class="banner warn" id="browserWarn" hidden>
-    当前浏览器不支持 Web Serial。请使用 <b>Chrome</b> 或 <b>Edge</b> 打开本页面（Firefox 与 macOS 的 Safari 均不支持）。
+    浏览器不支持 Web Serial，请使用 Chrome 或 Edge。
   </div>
   <div class="banner info" id="busyWarn" hidden>
-    连接提示：同一时间只能有一个程序占用串口。若提示“串口占用”，请关闭 Windows 辅助程序、Arduino 串口监视器和其他配置工具标签页；若仍失败，刷新本页（F5）后再连接。
+    串口被占用，请关闭 pc-agent、串口监视器或其他配置工具标签页。
   </div>
 
   <div class="statusbar">
@@ -530,16 +538,13 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   <div class="quickfind" id="quickFind">
     <div class="quickfind-box">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-      <input type="search" id="settingsSearch" placeholder="快速查找设置：输入关键词，例如 亮度、GIF、WiFi、音乐显隐、游戏仪表、倒计时、备份…" autocomplete="off" aria-label="查找设置">
-      <span class="qf-hint">回车跳转 · Esc 关闭</span>
+      <input type="search" id="settingsSearch" placeholder="查找设置" autocomplete="off" aria-label="查找设置">
     </div>
     <div class="qf-results" id="qfResults" hidden></div>
   </div>
 
   <div class="mac-note mac-global" id="macBanner" hidden>
-    <b>已识别 macOS</b>：修饰键显示为 <b>Command ⌘ / Option ⌥</b>（底层沿用同一组 HID 修饰位，固件无需改动）。
-    内置的复制 / 粘贴 / 显示桌面 / 任务视图等动作发送的是 <b>Windows 键位</b>；
-    需要 ⌘ 组合请到「自定义快捷键」页一键创建。
+    macOS：Win → Command ⌘，Alt → Option ⌥
   </div>
 
   <!-- ================= 宏按键 ================= -->
@@ -547,7 +552,6 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card">
       <div class="card-head">
         <h2>宏按键功能分配</h2>
-        <span class="hint">每个实体按键对应一个内置功能、自定义快捷键或“无动作”</span>
       </div>
       <div class="grid" id="macroGrid"></div>
       <div class="btnrow">
@@ -559,15 +563,14 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card">
       <div class="card-head">
         <h2>宏按键模式 · 编码器</h2>
-        <span class="hint">旋转与按下可分别设置</span>
       </div>
       <div class="row">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="macroEnc">旋转编码器（旋转）</label>
+          <label class="field" for="macroEnc">编码器旋转</label>
           <select id="macroEnc"></select>
         </div>
         <div class="grow" style="min-width:220px">
-          <label class="field" for="macroEncSw">旋转编码器（按下）</label>
+          <label class="field" for="macroEncSw">编码器按下</label>
           <select id="macroEncSw"></select>
         </div>
       </div>
@@ -579,26 +582,24 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card" id="gamepadMapCard">
       <div class="card-head">
         <h2>手柄模式 · 按键映射</h2>
-        <span class="hint">每个实体按键可映射成任意手柄按钮，也可以不映射</span>
       </div>
       <div class="grid" id="gamepadMapGrid"></div>
       <div class="btnrow">
-        <button class="btn-ghost btn-sm" id="btnResetGamepadMap">恢复默认（按键 1–10 对应按钮 1–10）</button>
+        <button class="btn-ghost btn-sm" id="btnResetGamepadMap">恢复默认映射</button>
       </div>
     </div>
 
     <div class="card">
       <div class="card-head">
         <h2>手柄模式 · 编码器</h2>
-        <span class="hint">把编码器当作摇杆或方向键</span>
       </div>
       <div class="row">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="gamepadEnc">旋转编码器（旋转）</label>
+          <label class="field" for="gamepadEnc">编码器旋转</label>
           <select id="gamepadEnc"></select>
         </div>
         <div class="grow" style="min-width:220px">
-          <label class="field" for="gamepadEncSw">旋转编码器（按下）</label>
+          <label class="field" for="gamepadEncSw">编码器按下</label>
           <select id="gamepadEncSw"></select>
         </div>
       </div>
@@ -612,8 +613,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   <section class="tab" id="tab-neutral">
     <div class="card">
       <div class="card-head">
-        <h2>键盘映射（NEUTRAL 模式）</h2>
-        <span class="hint">可直接选内置动作 / 自定义快捷键，或点“学习”录下电脑键盘组合键</span>
+        <h2>键盘映射</h2>
       </div>
       <div class="grid" id="mapGrid"></div>
       <div class="learnbar" id="learnBar">
@@ -628,16 +628,15 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
     <div class="card">
       <div class="card-head">
-        <h2>手动设置某个按键</h2>
-        <span class="hint">精确指定修饰键、按键和显示名称</span>
+        <h2>手动设置</h2>
       </div>
       <div class="row">
         <div class="grow">
-          <label class="field" for="manualIdx">映射到哪个实体按键</label>
+          <label class="field" for="manualIdx">实体按键</label>
           <select id="manualIdx"></select>
         </div>
         <div class="grow">
-          <label class="field" for="manualName">名称（可留空自动生成）</label>
+          <label class="field" for="manualName">名称</label>
           <input type="text" id="manualName" maxlength="40" placeholder="例如：截图">
         </div>
       </div>
@@ -659,15 +658,14 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card">
       <div class="card-head">
         <h2>键盘映射模式 · 编码器</h2>
-        <span class="hint">滚轮、缩放、桌面切换等</span>
       </div>
       <div class="row">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="neutralEnc">旋转编码器（旋转）</label>
+          <label class="field" for="neutralEnc">编码器旋转</label>
           <select id="neutralEnc"></select>
         </div>
         <div class="grow" style="min-width:220px">
-          <label class="field" for="neutralEncSw">旋转编码器（按下）</label>
+          <label class="field" for="neutralEncSw">编码器按下</label>
           <select id="neutralEncSw"></select>
         </div>
       </div>
@@ -686,11 +684,10 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <h2>新建 / 编辑自定义快捷键</h2>
             <span class="pill" id="customEditing">新建</span>
           </div>
-          <span class="hint">保存后可在任意动作下拉里选择</span>
         </div>
         <label class="field" for="customName">功能名称 <span class="req">必填</span></label>
-        <input type="text" id="customName" maxlength="40" placeholder="例如：打开浏览器 / 截图 / 新标签页">
-        <label class="field">修饰键 <span class="field-hint">可点选，也可在键盘弹窗里直接按组合键自动识别</span></label>
+        <input type="text" id="customName" maxlength="40" placeholder="例如：截图">
+        <label class="field">修饰键</label>
         <div class="mods" id="customMods">
           <button type="button" class="mod" data-mod="1">Ctrl</button>
           <button type="button" class="mod" data-mod="2">Shift</button>
@@ -700,11 +697,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         <label class="field">最后一个按键 <span class="req">必填</span></label>
         <button type="button" class="keypick-btn" id="customKeyBtn" aria-haspopup="dialog" aria-controls="keyModal">
           <span class="kp-val" id="customKeyVal"></span>
-          <span class="kp-action">打开键盘选择 →</span>
+          <span class="kp-action">选择按键 →</span>
         </button>
         <div class="custom-preview" id="customPreview"></div>
         <div class="btnrow">
-          <button class="btn-primary" id="btnSaveCustom">保存为快捷键功能</button>
+          <button class="btn-primary" id="btnSaveCustom">保存</button>
           <button class="btn-ghost" id="btnClearCustom">清空表单</button>
         </div>
       </div>
@@ -715,12 +712,10 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <h2>已保存的自定义功能</h2>
             <span class="pill" id="customCount">0 / 20</span>
           </div>
-          <span class="hint">绑定位置会自动统计</span>
         </div>
         <div class="list" id="customList"></div>
         <div class="mac-tools" id="macTools" hidden>
           <b>macOS 快捷键工具</b>
-          <p>内置的“复制 / 粘贴 / 显示桌面”等动作按 Windows 键位发送。macOS 里 <b>Win 键 = Command ⌘</b>、<b>Alt 键 = Option ⌥</b>，可一键创建 Command 版本的自定义快捷键：</p>
           <button type="button" class="btn-ghost btn-sm" id="btnMacPreset">创建 ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z / ⌘S</button>
         </div>
       </div>
@@ -732,7 +727,6 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card">
       <div class="card-head">
         <h2>双击 / 长按触发</h2>
-        <span class="hint">宏按键与键盘映射模式均生效；不勾选时保持“按下立即执行”</span>
       </div>
       <div class="adv-head">
         <span>按键</span><span>双击动作</span><span>长按动作</span><span>启用</span>
@@ -749,13 +743,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card">
       <div class="card-head">
         <h2>声音反馈</h2>
-        <span class="hint">三个模式均生效</span>
       </div>
       <label class="switch">
         <input type="checkbox" id="soundEnabled">
-        按键时蜂鸣器响一声
+        按键提示音
       </label>
-      <div class="note">修改后立即保存到设备，无需再点保存按钮。</div>
       <div class="btnrow">
         <button class="btn-ghost" id="btnTestSound">测试蜂鸣器</button>
       </div>
@@ -764,11 +756,9 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
   <!-- ================= 设备状态 ================= -->
   <section class="tab" id="tab-device">
-    <div class="page-intro"><b>设备状态与按键布局：</b>这里查看实体按键布局总览（按下按键会高亮）以及固件、内存、重启诊断信息。屏幕、动画、WiFi、情景与备份已分别整理到上方对应的标签页，也可以用页面顶部的“快速查找”直接跳转。</div>
     <div class="card">
       <div class="card-head">
         <h2>按键布局总览</h2>
-        <span class="hint">按下实体按键时对应格子会亮起</span>
       </div>
       <div class="layout-toolbar">
         <div class="seg" id="layoutModes" role="group" aria-label="布局预览模式">
@@ -807,7 +797,6 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
   <!-- ================= 屏幕与动画 ================= -->
   <section class="tab" id="tab-display">
-    <div class="page-intro"><b>屏幕与动画：</b>设备屏幕为 ST7735S 160×128 横屏。这里可以切换当前页面、背光、自动轮播、开机动画，设置主机 / 网络 / 游戏 / 音乐页面的样式与参数显隐，以及切换内置动效或推送本地 GIF / 图片。</div>
     <div class="card" id="displayCard">
       <div class="card-head">
         <h2>屏幕显示</h2>
@@ -815,16 +804,16 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <div class="row">
         <div class="grow" style="min-width:200px">
-          <label class="field" for="dispPage">当前页面（ST7735S 160×128 横屏）</label>
+          <label class="field" for="dispPage">当前页面</label>
           <select id="dispPage">
             <option value="0">0 · 设备概览</option>
             <option value="1">1 · 主机监控</option>
             <option value="2">2 · 天气信息</option>
-            <option value="3">3 · 动态屏保（纯全屏展示）</option>
+            <option value="3">3 · 动态屏保</option>
             <option value="4">4 · 网络信息</option>
-            <option value="5">5 · 游戏中心（仅手柄模式：DiRT / 欧卡2 / CS2）</option>
-            <option value="6">6 · 音乐中心（9 种播放器样式）</option>
-            <option value="7">7 · 时钟中心（7 表盘 / 时钟中心模块 / 倒计时）</option>
+            <option value="5">5 · 游戏中心</option>
+            <option value="6">6 · 音乐中心</option>
+            <option value="7">7 · 时钟中心</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -834,32 +823,25 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <label class="switch" style="margin-top:14px">
         <input type="checkbox" id="dispAuto">
-        每 8 秒自动轮播可用页面（正在推流动画或屏幕菜单打开时暂停）
+        自动轮播（8 秒）
       </label>
       <div class="row" id="bootStyleRow" style="margin-top:14px">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="bootStyleSel">开机动画样式（v5.8.2：固定播放，不可关闭；4 种风格）</label>
+          <label class="field" for="bootStyleSel">开机动画样式</label>
           <select id="bootStyleSel">
-            <option value="0">0 · 经典霓虹（星点粒子 + 霓虹环，5 秒）</option>
-            <option value="1">1 · 极简脉冲（呼吸光环 + 细进度线）</option>
-            <option value="2">2 · 终端启动（BIOS 日志 + 光标）</option>
-            <option value="3">3 · 像素方块（8-bit 像素字 + 方块进度条）</option>
+            <option value="0">0 · 经典霓虹</option>
+            <option value="1">1 · 极简脉冲</option>
+            <option value="2">2 · 终端启动</option>
+            <option value="3">3 · 像素方块</option>
           </select>
         </div>
         <div class="grow" style="min-width:120px;max-width:180px;display:flex;align-items:flex-end">
-          <button class="btn-ghost" id="btnApplyBootStyle" style="width:100%">应用开机动画样式</button>
+          <button class="btn-ghost" id="btnApplyBootStyle" style="width:100%">应用</button>
         </div>
       </div>
-      <div class="note" id="bootStyleStatus">尚未读取开机动画样式。</div>
-      <div class="note" id="dispStatus">尚未读取屏幕状态。</div>
-      <div class="note">
-        <b>编码器按键操作（v5.10.0）：</b><b>短按</b>执行原配置动作（会延后约 0.3 秒等待连击判定）；
-        <b>双击</b>切换下一个显示页面（游戏页内双击切换游戏：DiRT → 欧卡2 → CS2）；
-        游戏页内<b>三连击</b>进入当前游戏的专属设置页（仪表样式 + 每个参数独立显示 / 隐藏），设置页内旋转选择、短按切换、长按返回仪表盘；
-        <b>长按约 0.65 秒</b>打开当前页面的快捷设置（游戏页为退出游戏页，屏保页为动画选择器，时钟页为“时钟中心”）。
-        菜单内：<b>旋转</b>移动光标 / 调值，<b>短按</b>确认，<b>长按</b>返回或取消。菜单打开时编码器只操作菜单、不自动轮播。
-        游戏中心（第 6 页）仅在手柄（GAMEPAD）模式下可用；欧卡2 / CS2 遥测由电脑运行 <code>pc-tool/pc-agent.py</code> 自动桥接（ETS2 共享内存 + CS2 GSI → UDP 20779）；电脑状态 / 动画帧经 USB 串口推送。
-      </div>
+      <div class="note" id="bootStyleStatus">未读取。</div>
+      <div class="note" id="dispStatus">未读取。</div>
+
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
       </div>
@@ -869,37 +851,25 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card" id="styleCard">
       <div class="card-head">
         <h2>页面样式与参数显隐</h2>
-        <button class="btn-ghost btn-sm" id="btnRefreshStyles">刷新当前样式</button>
+        <button class="btn-ghost btn-sm" id="btnRefreshStyles">刷新</button>
       </div>
-      <div class="note" style="margin-top:0;margin-bottom:12px">
-        每套样式都会立即保存在设备 NVS 中，重启后保持。下面按页面分组：<b>主机监控</b>与<b>网络信息</b>各 4 套仪表板；<b>游戏中心</b>三个游戏各 3 套仪表样式且每个参数可单独显示 / 隐藏；<b>音乐中心</b>9 套播放器样式且歌名、歌手、歌词、进度、频谱、时间可分别开关。
-      </div>
+
       <div class="style-grid">
         <div class="style-group">
-          <h3><span class="dot"></span>主机监控（第 2 页）</h3>
-          <p>选择电脑 CPU / 内存 / 显卡 / 温度 / 网速的展示方式。</p>
-          <label class="field" for="pcStyleSel">主机监控样式
-            <span class="field-hint">经典三卡 / 环形仪表 / 极简大字 / 赛博条带</span>
-          </label>
+          <h3><span class="dot"></span>主机监控</h3>
+          <label class="field" for="pcStyleSel">样式</label>
           <select id="pcStyleSel"></select>
         </div>
         <div class="style-group">
-          <h3><span class="dot" style="background:var(--green);box-shadow:0 0 8px var(--green)"></span>网络信息（第 5 页）</h3>
-          <p>选择 WiFi 状态 / 信号 / IP / 时间 / 天气 / 空气质量的展示方式。</p>
-          <label class="field" for="netStyleSel">网络信息样式
-            <span class="field-hint">经典卡片 / 信号仪表 / 数据面板 / 极简条带</span>
-          </label>
+          <h3><span class="dot" style="background:var(--green);box-shadow:0 0 8px var(--green)"></span>网络信息</h3>
+          <label class="field" for="netStyleSel">样式</label>
           <select id="netStyleSel"></select>
         </div>
-      </div>
-
-      <div class="style-grid" style="margin-top:14px">
         <div class="style-group">
-          <h3><span class="dot" style="background:var(--amber);box-shadow:0 0 8px var(--amber)"></span>音乐中心（第 7 页）</h3>
-          <p>9 套播放器样式；勾选的参数才会显示在屏幕上，隐藏后画面会自动腾出显示空间。</p>
+          <h3><span class="dot" style="background:var(--amber);box-shadow:0 0 8px var(--amber)"></span>音乐中心</h3>
           <label class="field" for="musicStyleSel">播放器样式</label>
           <select id="musicStyleSel"></select>
-          <div class="field" style="margin-top:10px;margin-bottom:0">显示参数 <span class="field-hint">取消勾选即可隐藏对应信息</span></div>
+          <div class="field" style="margin-top:10px;margin-bottom:0">显示参数</div>
           <div class="check-grid" id="musicVisGrid">
             <label class="check-chip"><input type="checkbox" data-mv="0">歌名</label>
             <label class="check-chip"><input type="checkbox" data-mv="1">歌手</label>
@@ -909,34 +879,25 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <label class="check-chip"><input type="checkbox" data-mv="5">时间</label>
           </div>
         </div>
-        <div class="style-group">
-          <h3><span class="dot" style="background:var(--red);box-shadow:0 0 8px var(--red)"></span>游戏中心参数显隐说明</h3>
-          <p>每个游戏的参数开关互相独立，对应仪表盘上的数据卡片。也可以在设备游戏页<b>三连击编码器</b>打开同一套设置。</p>
-          <div class="note" style="margin-top:0">
-            <b>DiRT 2.0：</b>车速 / 档位 / 转速 / 刹车与油门<br>
-            <b>欧卡2：</b>车速 / 档位 / 转速 / 油量 / 限速与定速 / 导航 / 休息<br>
-            <b>CS2：</b>生命与护甲 / 弹药 / 武器 / 击杀统计 / 金钱 / 回合与比分 / C4 状态
-          </div>
-        </div>
       </div>
 
-      <div class="field" style="margin-top:16px">游戏中心（第 6 页，仅手柄模式）<span class="field-hint">选择当前游戏仪表样式，并勾选要显示的参数</span></div>
+      <div class="field" style="margin-top:16px">游戏中心</div>
       <div id="gameCfgWrap"></div>
 
       <div class="btnrow" style="margin-top:16px">
         <button class="btn-primary" id="btnApplyStyles">保存全部样式设置</button>
         <button class="btn-ghost" id="btnReloadStyles">重新读取</button>
       </div>
-      <div class="style-status" id="styleStatus">连接设备后读取当前样式；未连接时也可先调整，连接后点击“保存全部样式设置”。</div>
+      <div class="style-status" id="styleStatus">未读取。</div>
     </div>
 
     <div class="card" id="gifCard">
       <div class="card-head">
-        <h2>动态屏保 · 内置动画 / 本地 GIF / 图片推流（v5.5）</h2>
+        <h2>动态屏保 · 动画与图片</h2>
       </div>
       <div class="row" id="animPresetRow">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="animPresetSel">内置动画（没有自定义帧时循环播放，共 15 个；屏保页长按也可选择）</label>
+          <label class="field" for="animPresetSel">内置动画</label>
           <select id="animPresetSel">
             <option value="0">代码雨 01</option>
             <option value="1">C++ 编译 02</option>
@@ -959,42 +920,34 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           <button class="btn-ghost" id="btnAnimPreset" style="width:100%">应用内置动画</button>
         </div>
       </div>
-      <div class="row">
+      <div class="row" style="align-items:flex-end">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="gifFile">选择本地 GIF / PNG / JPG / WebP（浏览器内解析，无需 pc-agent.py）</label>
+          <label class="field" for="gifFile">本地图片 / GIF</label>
           <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp">
         </div>
         <div class="grow" style="min-width:110px;max-width:150px">
-          <label class="field" for="gifFps">GIF 播放帧率（1–15；实时推流与保存上传的节奏上限 8fps，保存后按设定帧率播放）</label>
+          <label class="field" for="gifFps">帧率（1–15）</label>
           <input type="number" id="gifFps" min="1" max="15" step="1" value="10" style="width:100%">
         </div>
       </div>
       <label class="switch" style="margin-top:10px">
         <input type="checkbox" id="gifSave">
-        保存到设备（v5.10.0：写入 LittleFS，断电后按设定帧率自动循环播放，最多 60 帧 / 约 2.4MB）
+        保存到设备（离线循环）
       </label>
-      <div class="note" id="animStoreStatus">离线动画：尚未读取（v5.9.0 固件支持）。</div>
-      <div class="note" id="gifStatus">尚未选择文件。单张静态图片只发送 1 帧并一直显示（不再循环推流）；GIF 循环播放。选择文件后由浏览器解析并等比缩放居中到 160×128（黑边填充），通过 ANIMSTREAM 协议发送到设备动态屏保页。</div>
+      <div class="note" id="animStoreStatus">离线动画：未读取。</div>
+      <div class="note" id="gifStatus">未选择文件。</div>
       <div class="btnrow">
-        <button class="btn-primary" id="btnGifStart" disabled>显示图片 / 推流到动态屏保页</button>
+        <button class="btn-primary" id="btnGifStart" disabled>显示 / 推流到动态屏保页</button>
         <button class="btn-ghost" id="btnGifStop" disabled>停止推流</button>
         <button class="btn-ghost" id="btnAnimStoreClear" disabled>清除离线动画</button>
       </div>
-      <div class="note">
-        <b>文件限制（v5.3 防卡死）：</b>静态图片最大 <b>1 MB</b>、最大 <b>1000×1000 像素</b>（总面积 ≤ 1,000,000）；GIF 最大 4 MB、1000×1000 像素、最多 <b>10 帧</b>（v5.4 起降低上限以保证流畅不卡顿），超过会直接提示并拒绝解析。
-        推流期间串口由本页占用：配置工具的其他轮询 / 命令会暂停，设备只接收二进制动画帧；点“停止推流”或“断开设备”即结束并保持最后一帧。
-        若启用了共享串口开机自启的 <code>pc-agent.py</code>，无需停止脚本（它会自动等待）；推流期间请保持本标签页在前台。
-        勾选“保存到设备”时会把帧写入设备 LittleFS（<code>/anim/custom.anim</code>），上传完成后由设备本地循环播放，重启 / 断电不丢失；未勾选时自定义帧只在内存，重启后回到所选内置动画。可在动态屏保页长按选择内置动画，或用「清除离线动画」/「全部设置 → 清除自定义动画」恢复。
-        <b>流畅度与离线保存（v5.10.0）：</b>实时推流每帧 40KB（约 90ms USB 传输），节奏自动限制在 <b>8fps</b> 并保证帧间至少 40ms 空闲；勾选“保存到设备”时<b>上传阶段也采用同样的 8fps + 40ms 节奏</b>（写入设备的目标帧率仍为你设定的值），避免旧版逐帧背靠背写入导致帧字节错位、离线播放画面撕裂。固件侧同时把串口接收缓冲与显示缓冲解耦，整帧收齐后才切换显示。上传完成后由设备缓存在 PSRAM 并按设定帧率（最高 15fps）直接推屏。
-        <b>代码编译动画（v5.10.0）：</b>C++ / JS / PHP / Java / Python 编译动画改为全屏无限滚动的语法高亮源码 + 输入光标，不再显示语言徽章、进度条与构建日志；极光流带（预设 11）重做为分层帘幕 + 雪山剪影 + 湖面倒影。
-      </div>
+
     </div>
 
   </section>
 
   <!-- ================= 网络与升级 ================= -->
   <section class="tab" id="tab-network">
-    <div class="page-intro"><b>网络与在线升级：</b>配置设备 WiFi、城市 / 时区与在线天气（Open-Meteo + NTP），并通过 WiFi 执行 OTA 无线升级。保存 WiFi 会通过十六进制安全字段写入设备。</div>
     <div class="card" id="wifiCard">
       <div class="card-head">
         <h2>WiFi 与在线数据</h2>
@@ -1002,67 +955,62 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <div class="row">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="wifiSsid">WiFi 名称（SSID，最多 32 字节）</label>
-          <input type="text" id="wifiSsid" maxlength="32" placeholder="输入名称，或点右侧扫描后选择" autocomplete="off" spellcheck="false" style="width:100%">
+          <label class="field" for="wifiSsid">WiFi SSID</label>
+          <input type="text" id="wifiSsid" maxlength="32" placeholder="SSID" autocomplete="off" spellcheck="false" style="width:100%">
         </div>
         <div class="grow" style="min-width:140px;max-width:200px;display:flex;align-items:flex-end">
-          <button class="btn-ghost" id="btnWifiScan" style="width:100%">扫描附近 WiFi</button>
+          <button class="btn-ghost" id="btnWifiScan" style="width:100%">扫描</button>
         </div>
       </div>
       <select id="wifiScanList" size="5" hidden aria-label="扫描到的 WiFi 网络" style="width:100%;margin-top:8px"></select>
       <div class="row">
         <div class="grow" style="min-width:200px">
-          <label class="field" for="wifiPass">WiFi 密码（最多 64 字节，设备不会回传已保存密码）</label>
-          <input type="password" id="wifiPass" maxlength="64" placeholder="留空：网络不变则保留已保存密码" autocomplete="new-password" style="width:100%">
+          <label class="field" for="wifiPass">WiFi 密码</label>
+          <input type="password" id="wifiPass" maxlength="64" placeholder="留空保留原密码" autocomplete="new-password" style="width:100%">
         </div>
         <div class="grow" style="min-width:200px;display:flex;align-items:flex-end">
           <label class="switch" style="margin:0">
             <input type="checkbox" id="wifiClearPass">
-            清除密码（开放网络 / 不再使用已保存密码）
+            清除已保存密码
           </label>
         </div>
       </div>
       <div class="row">
         <div class="grow" style="min-width:160px">
-          <label class="field" for="wifiCity">城市（在线天气 / 显示用，最多 32 字节）</label>
-          <input type="text" id="wifiCity" maxlength="32" placeholder="例如 北京" autocomplete="off" style="width:100%">
+          <label class="field" for="wifiCity">城市</label>
+          <input type="text" id="wifiCity" maxlength="32" placeholder="深圳" autocomplete="off" style="width:100%">
         </div>
         <div class="grow" style="min-width:140px;max-width:180px">
           <label class="field" for="wifiLat">纬度（可选）</label>
-          <input type="text" id="wifiLat" maxlength="16" placeholder="如 39.90" inputmode="decimal" style="width:100%">
+          <input type="text" id="wifiLat" maxlength="16" placeholder="39.90" inputmode="decimal" style="width:100%">
         </div>
         <div class="grow" style="min-width:140px;max-width:180px">
           <label class="field" for="wifiLon">经度（可选）</label>
-          <input type="text" id="wifiLon" maxlength="16" placeholder="如 116.40" inputmode="decimal" style="width:100%">
+          <input type="text" id="wifiLon" maxlength="16" placeholder="116.40" inputmode="decimal" style="width:100%">
         </div>
       </div>
       <div class="row">
         <div class="grow" style="min-width:150px">
-          <label class="field" for="wifiInterval">天气刷新间隔（分钟，5–120）</label>
+          <label class="field" for="wifiInterval">天气刷新（分钟）</label>
           <input type="number" id="wifiInterval" min="5" max="120" step="1" value="15" style="width:100%">
         </div>
         <div class="grow" style="min-width:160px">
-          <label class="field" for="wifiTz">时区 TZ（POSIX 规则，默认 CST-8 = 北京时间）</label>
+          <label class="field" for="wifiTz">时区（TZ）</label>
           <input type="text" id="wifiTz" maxlength="40" value="CST-8" placeholder="CST-8" spellcheck="false" style="width:100%">
         </div>
       </div>
       <label class="switch" style="margin-top:14px">
         <input type="checkbox" id="wifiEnabled" checked>
-        启用设备 WiFi（上电自动连接已保存的网络，断线自动重连）
+        启用 WiFi
       </label>
       <label class="switch" style="margin-top:8px">
         <input type="checkbox" id="wifiWxEnabled" checked>
-        启用在线天气与校时（Open-Meteo 天气 + 空气质量 AQI / PM2.5 + NTP 时间）
+        在线天气与 NTP
       </label>
-      <div class="note" id="wifiStatus">尚未读取 WiFi 状态。</div>
-      <div class="note">
-        城市名用于地理编码与显示；也可同时填写纬度 / 经度（留空则按城市名解析）。<b>更改城市 / 经纬度 / 开关</b>后会立即重新获取天气。
-        WiFi 名称、密码、城市与时区以 <b>十六进制字段</b>（<code>ssid_hex</code> / <code>pass_hex</code> / <code>city_hex</code> / <code>tz_hex</code>）经 USB 串口写入设备 NVS（<code>macropad</code> 命名空间），
-        因此分号、等号、空格等特殊字符不再破坏协议；固件永远不会回传密码。旧固件（v5.8.1 及更早）自动回退为传统明文字段。
-        首次配置后每次上电自动重连，无需重复配置。在线天气由设备后台任务（FreeRTOS，独立于主循环）直接访问 Open-Meteo（无需 API Key）。
-      </div>
+      <div class="note" id="wifiStatus">未读取。</div>
+
       <div class="btnrow">
-        <button class="btn-primary" id="btnApplyWifi">保存并应用 WiFi</button>
+        <button class="btn-primary" id="btnApplyWifi">保存并应用</button>
         <button class="btn-ghost" id="btnWifiConnect">重新连接</button>
         <button class="btn-ghost" id="btnWifiRefreshWx">立即刷新天气</button>
         <button class="btn-ghost" id="btnWifiReset" style="color:#ff9a9a">清除 WiFi 配置</button>
@@ -1071,16 +1019,15 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
     <div class="card" id="otaCard">
       <div class="card-head">
-        <h2>OTA 无线升级（v5.9.0）</h2>
-        <span class="hint">设备通过 WiFi 下载镜像写入备用 OTA 分区，失败自动回滚</span>
+        <h2>OTA 无线升级</h2>
       </div>
       <div class="row">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="otaTag">目标版本（留空 = 最新版本，也可指定 vX.Y.Z）</label>
-          <input type="text" id="otaTag" maxlength="23" placeholder="例如 v5.9.0（留空自动读取 latest.json）" spellcheck="false" style="width:100%">
+          <label class="field" for="otaTag">目标版本</label>
+          <input type="text" id="otaTag" maxlength="23" placeholder="留空即最新" spellcheck="false" style="width:100%">
         </div>
       </div>
-      <div class="note" id="otaStatus">尚未检查（需要设备 WiFi 已连接；要求 8MB / 16MB Flash 模组与 v5.9.0 固件）。</div>
+      <div class="note" id="otaStatus">未检查。</div>
       <div class="btnrow">
         <button class="btn-ghost" id="btnOtaCheck">检查更新</button>
         <button class="btn-primary" id="btnOtaUpdate">开始 OTA 升级</button>
@@ -1092,25 +1039,24 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
   <!-- ================= 情景与助手 ================= -->
   <section class="tab" id="tab-tools">
-    <div class="page-intro"><b>情景配置与桌面助手：</b>保存 / 切换按键方案，按前台程序自动切换（由 <code>pc-agent.py</code> 上报），或打开设备自带的局域网网页助手（通知、番茄钟、待办）。</div>
     <div class="card" id="profileCard">
       <div class="card-head">
-        <h2>情景配置 Profiles / Scenes（v5.9.0）</h2>
+        <h2>情景配置</h2>
         <button class="btn-ghost btn-sm" id="btnProfileRefresh">刷新</button>
       </div>
       <div class="row">
         <div class="grow" style="min-width:180px">
-          <label class="field" for="profileName">方案名称（1–20 位字母 / 数字 / _ / -）</label>
+          <label class="field" for="profileName">方案名称</label>
           <input type="text" id="profileName" maxlength="20" placeholder="例如 vs / browser / default" spellcheck="false" style="width:100%">
         </div>
         <div class="grow" style="min-width:180px;display:flex;align-items:flex-end">
-          <button class="btn-primary" id="btnProfileSave" style="width:100%">保存当前按键配置为该方案</button>
+          <button class="btn-primary" id="btnProfileSave" style="width:100%">保存方案</button>
         </div>
       </div>
-      <div class="note" id="profileStatus">尚未读取方案列表。</div>
+      <div class="note" id="profileStatus">未读取。</div>
       <div class="row">
         <div class="grow" style="min-width:140px">
-          <label class="field" for="sceneMatch">前台程序名包含（小写，如 code / chrome / cs2）</label>
+          <label class="field" for="sceneMatch">程序名关键字</label>
           <input type="text" id="sceneMatch" maxlength="31" placeholder="code" spellcheck="false" style="width:100%">
         </div>
         <div class="grow" style="min-width:140px">
@@ -1123,45 +1069,37 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <label class="switch" style="margin-top:10px">
         <input type="checkbox" id="sceneEnabled" checked>
-        启用情景自动切换（pc-agent 上报前台程序名，设备自动加载匹配方案；无匹配时回退到 <code>default</code> 方案）
+        启用自动切换
       </label>
       <div class="note" id="sceneRules">尚无情景规则。</div>
       <div class="btnrow">
         <button class="btn-ghost" id="btnSceneClear">清除全部规则</button>
       </div>
-      <div class="note">
-        方案保存的是当前设备的按键行为：宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发（双击、长按）/ 编码器动作 / 按键声音；不包含 WiFi、屏幕样式等系统设置。
-        保存或加载方案不会清空其他方案；设备最多 12 个方案、16 条情景规则（LittleFS <code>/profiles/</code>）。
-        pc-agent 运行时（v5.9.0+，默认开启监听，<code>--no-scene-watch</code> 关闭）会在切换窗口时发送 <code>SCENE &lt;exe&gt;</code>，设备据此加载对应方案。
-      </div>
+
     </div>
 
     <div class="card" id="assistantCard">
       <div class="card-head">
-        <h2>桌面助手（v5.9.0，局域网）</h2>
+        <h2>桌面助手</h2>
       </div>
-      <div class="note" id="assistInfo">连接设备并连上 WiFi 后显示访问地址。</div>
+      <div class="note" id="assistInfo">未连接设备。</div>
       <div class="btnrow">
-        <a class="btn-ghost" id="assistLink" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">打开手机 / 电脑助手页面</a>
+        <a class="btn-ghost" id="assistLink" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">打开助手页面</a>
       </div>
-      <div class="note">
-        在手机或电脑浏览器打开 <code>http://设备IP/</code>：发送屏幕通知（中文弹窗 + 蜂鸣）、切换页面 / 亮度、番茄钟、待办清单（保存在设备 Flash）、快捷文本（设备以 USB 键盘输入 ASCII）。HTTP 服务由设备直接提供，不需要安装 App 或电脑端程序。
-      </div>
+
     </div>
 
   </section>
 
   <!-- ================= 备份与重置 ================= -->
   <section class="tab" id="tab-backup">
-    <div class="page-intro"><b>备份、模板与重置：</b>导出 / 导入 JSON 配置（含按键、映射、高级触发、声音与屏幕 / 样式设置，不含 WiFi 密码），一键套用常用预设，或恢复出厂设置。</div>
     <div class="card">
       <div class="card-head">
         <h2>备份与恢复</h2>
-        <span class="hint">JSON 文件包含按键、映射、自定义功能、高级触发、声音与屏幕 / 网络 / 样式设置（不含 WiFi 密码）</span>
       </div>
       <div class="row">
-        <button class="btn-ghost grow" id="btnExport">导出配置到文件</button>
-        <button class="btn-ghost grow" id="btnImport">从文件导入配置</button>
+        <button class="btn-ghost grow" id="btnExport">导出配置</button>
+        <button class="btn-ghost grow" id="btnImport">导入配置</button>
         <input type="file" id="fileImport" accept=".json,application/json" hidden>
       </div>
     </div>
@@ -1169,15 +1107,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="card">
       <div class="card-head">
         <h2>预设模板</h2>
-        <span class="hint">一键切换常用布局 · 会覆盖当前全部配置，建议先导出备份</span>
       </div>
       <div class="preset-grid">
         <button class="btn-ghost" data-preset="office">办公</button>
         <button class="btn-ghost" data-preset="media">媒体</button>
         <button class="btn-ghost" data-preset="game">游戏</button>
-      </div>
-      <div class="note">
-        预置了按键功能、键盘映射、手柄按钮和编码器；应用后仍可逐项修改。
       </div>
     </div>
 
@@ -1185,10 +1119,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="card-head">
         <h2>恢复出厂设置</h2>
       </div>
-      <div class="note" style="margin-bottom:12px">
-        清除设备内的按键、编码器、映射、自定义功能和声音设置，并自动重启。
-      </div>
-      <button class="btn-red" id="btnFactory" style="width:100%">恢复出厂配置</button>
+      <button class="btn-red" id="btnFactory" style="width:100%">恢复出厂</button>
     </div>
   </section>
 </div>
@@ -1199,18 +1130,18 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     <div class="modal-head">
       <div>
         <h3 id="keyModalTitle">选择最后一个按键</h3>
-        <p id="keyModalDesc">直接按下电脑键盘上的按键即可自动识别（可带 Ctrl / Shift / Alt / Win），也可以点击下方虚拟键盘；修饰键会自动同步到表单。按 Esc 关闭。</p>
+        <p id="keyModalDesc">按下键盘按键，或点击虚拟键盘（Esc 关闭）。</p>
       </div>
       <button type="button" class="btn-ghost btn-sm modal-close" id="keyModalClose">关闭</button>
     </div>
     <div class="key-listen">
       <span class="pulse-dot"></span>
-      <span id="keyListenText">等待按键输入… 按 Esc 取消</span>
+      <span id="keyListenText">等待按键… Esc 取消</span>
       <span class="key-listen-combo" id="keyModalCombo"></span>
     </div>
     <div class="kb-scroll"><div class="kb" id="kbBoard"></div></div>
     <div class="modal-foot">
-      <span class="hint" id="keyModalHint">点击 Ctrl / Shift / Alt / Win 可切换修饰键；Ctrl+T、Ctrl+W 等浏览器保留快捷键无法拦截时，直接点击虚拟键盘即可。</span>
+      <span class="hint" id="keyModalHint">⌘T、⌘W 等请点击虚拟键盘</span>
       <div class="modal-foot-actions">
         <button type="button" class="btn-ghost btn-sm" id="btnKeyModalClear">清除按键</button>
         <button type="button" class="btn-primary btn-sm" id="btnKeyModalDone">完成</button>
@@ -1417,13 +1348,13 @@ const MUSIC_VIS_LABELS = ['歌名', '歌手', '歌词', '进度条', '频谱', '
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.1';
+const TOOL_VERSION = '5.10.2';
 const UI_VERSIONS = [
-  { id: 'v5.10.1', label: 'v5.10.1 · 最新固件（修复 v5.10.0 在 Arduino 下编译失败；含页面样式面板 + 游戏三连击设置 + 音乐参数显隐 + 时钟中心 + 离线 GIF 撕裂修复 + 分组标签页 / 快速查找；配套 pc-agent 助手开关），兼容 v5.x', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.8.2', label: 'v5.8.2 · 历史固件（异步天气 / 4 种开机动画 / 看门狗诊断 / WiFi 十六进制凭据）', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
-  { id: 'v4.0.0', label: 'v4.0.0 · 旧固件（带屏幕）', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
-  { id: 'v3.0.0', label: 'v3.0.0 · 旧固件（无屏幕）', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
-  { id: 'v2.0-usb', label: 'v2.0-usb · 原始固件', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
+  { id: 'v5.10.2', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
+  { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
+  { id: 'v3.0.0', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
+  { id: 'v2.0-usb', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
 ];
 const CURRENT_UI = UI_VERSIONS[0];
 
@@ -1451,7 +1382,7 @@ function fillUiSelect(sel, selectedId) {
   UI_VERSIONS.forEach(v => {
     const opt = document.createElement('option');
     opt.value = v.id;
-    opt.textContent = v.label;
+    opt.textContent = v.id;
     sel.appendChild(opt);
   });
   sel.value = selectedId;
@@ -1538,18 +1469,15 @@ function initUiVersionSelect() {
 function initLegacyUi(entry) {
   document.body.classList.add('legacy-mode');
   document.title = 'ESP32-S3 按键配置工具 · ' + entry.id + ' 界面';
-  $('legacyInfo').textContent = '当前界面：' + entry.id + '（适配固件 v' +
-    entry.fwPrefixes[0] + 'x） · 同一链接内切换';
+  $('legacyInfo').textContent = '当前界面：' + entry.id + ' · 适配固件 v' + entry.fwPrefixes[0] + 'x';
   fillUiSelect($('legacyUiVersion'), entry.id);
   $('legacyUiVersion').onchange = () => switchUi($('legacyUiVersion').value);
 
   $('legacyFrame').src = archiveBasePath() + entry.archive;
 
-  let note = '此界面加载自归档文件 pc-tool/archive/' + entry.id +
-    '/config-tool.html（与 ' + entry.id + ' 发布时一致，未做改动）。' +
-    '如果设备固件是 v' + TOOL_VERSION + '，请切换回 ' + CURRENT_UI.id + ' 界面（连接后会自动识别固件版本并提示）。';
+  let note = '归档界面：pc-tool/archive/' + entry.id + '/config-tool.html。固件为 v' + TOOL_VERSION + ' 时请切回 ' + CURRENT_UI.id + '。';
   if (location.protocol === 'file:') {
-    note += ' 本地直接双击打开时若无法连接串口，可在 pc-tool 目录运行 python -m http.server 后通过 http://localhost:8000/config-tool.html 打开。';
+    note += ' 本地打开若无法连接串口，请在 pc-tool 目录运行 python -m http.server 后访问 http://localhost:8000/config-tool.html。';
   }
   $('legacyNote').textContent = note;
   $('legacyShell').hidden = false;
@@ -2128,7 +2056,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.1', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.2', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2147,7 +2075,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.1-demo', build: 'demo', protocol: 13,
+      version: '5.10.2-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2190,7 +2118,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.1-demo',
+      version: '5.10.2-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2770,21 +2698,21 @@ async function demoCommand(cmd) {
     return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.1' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.2' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.1'); o.pending = o.tag || 'v5.10.1'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.2'); o.pending = o.tag || 'v5.10.2'; }
     }
-    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.1' };
+    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.2' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.1', latest: 'v5.10.1', update: false };
+    return { current: '5.10.2', latest: 'v5.10.2', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.1'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.2'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -2846,15 +2774,14 @@ async function demoConnect() {
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
                 'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub'];
-  state.version = '5.10.1-demo';
+  state.version = '5.10.2-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
   $('lockWarn').hidden = true;
-  $('fwVersion').textContent = ' · 演示模式（不连接设备）';
+  $('fwVersion').textContent = '';
   updateConnUI();
   await refreshAll();
-  toast('演示模式：所有操作只在本页生效');
 }
 
 function demoExit() {
@@ -3230,7 +3157,7 @@ function renderNeutral() {
     // 统一的“这个键做什么”：内置动作 / 自定义快捷键 / 组合键，一个下拉搞定。
     // v2.0 里媒体键和自定义快捷键只能在“宏按键”页选，这里打通了。
     const sel = document.createElement('select');
-    const items = [{ value: COMBO_VALUE, label: '组合键（用“学习”设置）' }].concat(actionItems());
+    const items = [{ value: COMBO_VALUE, label: '组合键' }].concat(actionItems());
     setOptions(sel, items, m.action >= 0 ? m.action : COMBO_VALUE);
     sel.onchange = () => setKeyAction(i, Number(sel.value));
 
@@ -3287,7 +3214,7 @@ function renderCustomList() {
   if (cnt) cnt.textContent = state.customs.length + ' / 20';
   if (!state.customs.length) {
     box.innerHTML = '<div class="empty-state"><div class="empty-ico">⌨</div>' +
-      '<b>还没有自定义快捷键</b><span>在左侧填写功能名称，再用键盘选一个组合键保存</span></div>';
+      '<b>还没有自定义快捷键</b><span>在左侧填写名称并选择组合键后保存</span></div>';
     updateHero();
     return;
   }
@@ -3399,10 +3326,10 @@ function renderDisplay() {
     if (gameOpt) {
       gameOpt.disabled = (state.caps.length > 0 && !state.caps.includes('game-mode'));
       gameOpt.textContent = gameOpt.disabled
-        ? '5 · 游戏模式（需 v5.1.0+ 固件）'
+        ? '5 · 游戏中心（需 v5.1.0+ 固件）'
         : (state.caps.includes('game-hub')
-          ? '5 · 游戏中心（手柄模式：DiRT / 欧卡2 / CS2，双击换游戏 / 长按退出）'
-          : '5 · 游戏模式（仅手柄模式 DiRT Rally 2.0 仪表）');
+          ? '5 · 游戏中心（手柄模式）'
+          : '5 · 游戏模式（DiRT Rally 2.0）');
     }
   }
   const br = $('dispBright');
@@ -3415,19 +3342,19 @@ function renderDisplay() {
   const st = $('dispStatus');
   if (!st) return;
   if (!serial.port && !demo.active) {
-    st.textContent = '请先连接设备，再点“刷新”读取屏幕状态。';
+    st.textContent = '未连接设备。';
   } else if (state.caps.length > 0 && !state.caps.includes('display')) {
-    st.textContent = '当前固件不支持屏幕命令（需要 v4.0.0 及以上固件）。';
+    st.textContent = '需要 v4.0.0+ 固件。';
   } else if (!d.present) {
-    st.textContent = '未检测到屏幕：固件未完成 ST7735S 初始化，请检查 TFT 接线与 3.3V 供电后重启设备。';
+    st.textContent = '未检测到屏幕，请检查 TFT 接线与供电。';
   } else {
     const parts = [
-      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + ' 横屏（' + (d.pages || 6) + ' 页）',
+      'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + '（' + (d.pages || 6) + ' 页）',
       '当前第 ' + ((d.page | 0) + 1) + ' 页：' + (DISP_PAGE_NAMES[d.page | 0] || '未知'),
-      '离屏画布：' + (d.sprite ? '已启用' : '直接绘制'),
+      '离屏画布：' + (d.sprite ? '启用' : '直接绘制'),
       '电脑状态：' + (d.pc ? '已收到' : '未收到'),
       '天气：' + (d.weather ? '已收到' : '未收到'),
-      '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置动画）'),
+      '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置）'),
       '动态屏保：' + (d.animName || (ANIM_PRESET_FALLBACK[d.animPreset | 0] || ANIM_PRESET_FALLBACK[0]).name) +
         (state.caps.includes('anim-presets') ? '（# ' + ((d.animPreset | 0) + 1) + '/' + animPresetList().length + '）' : ''),
       '已收动画帧：' + (d.frames || 0)
@@ -3438,9 +3365,9 @@ function renderDisplay() {
       const stale = (gk === 'ets2' && d.gameEts2 !== undefined) ? d.gameEts2
         : (gk === 'cs2' && d.gameCs2 !== undefined) ? d.gameCs2 : d.game;
       if (state.caps.includes('game-hub')) {
-        parts.push('当前游戏：' + (gnames[gk] || 'DiRT 2.0') + '（' + (stale ? '遥测已收到' : '等待遥测数据') + '）');
+        parts.push('当前游戏：' + (gnames[gk] || 'DiRT 2.0') + '（' + (stale ? '遥测已收到' : '等待遥测') + '）');
       } else {
-        parts.push('游戏遥测：' + (d.game ? '已收到（DiRT Rally 2.0 仪表）' : '未收到（等待游戏启动动画）'));
+        parts.push('游戏遥测：' + (d.game ? '已收到' : '未收到'));
       }
     }
     if (d.music !== undefined) parts.push('音乐中心：' + (d.music ? ('已收到 · ' + (d.musicTitle || '正在播放')) : (d.musicBridge ? '等待电脑音乐' : '未收到')) + (d.musicStyleName ? ' · 样式 ' + d.musicStyleName : ''));
@@ -3455,7 +3382,7 @@ function renderDisplay() {
     if (d.psram) parts.push('PSRAM：可用');
     if (d.stream) parts.push('正在推流（串口二进制帧模式）');
     if (d.dropped) parts.push('因串口积压丢弃：' + d.dropped + ' 帧');
-    st.textContent = parts.join(' · ') + '。';
+    st.textContent = parts.join(' · ');
   }
 }
 
@@ -3589,12 +3516,12 @@ function renderStyleCard() {
         '<label class="check-chip' + ((vis & (1 << p.bit)) ? ' on' : '') + '"><input type="checkbox" data-gvis="' + g + '" data-bit="' + p.bit + '"' +
         ((vis & (1 << p.bit)) ? ' checked' : '') + '>' + escHtml(p.name) + '</label>').join('');
       html += '<div class="game-cfg-block" data-game="' + g + '">' +
-        '<div class="game-cfg-head"><b>' + g + ' · ' + escHtml(title) + '</b><span>样式 + 参数显隐（互相独立）</span></div>' +
-        '<div class="row" style="align-items:flex-end">' +
-          '<div class="grow" style="min-width:170px"><label class="field" for="gameStyleSel' + g + '" style="margin-top:0">仪表样式</label>' +
+        '<div class="game-cfg-head"><b>' + g + ' · ' + escHtml(title) + '</b></div>' +
+        '<div class="game-cfg-body">' +
+          '<div><label class="field" for="gameStyleSel' + g + '">仪表样式</label>' +
           '<select id="gameStyleSel' + g + '">' + opts + '</select></div>' +
-          '<div class="grow" style="min-width:240px;flex:2"><div class="field" style="margin-top:0">显示参数</div>' +
-          '<div class="check-grid" style="margin-top:0">' + checks + '</div></div>' +
+          '<div><div class="field">显示参数</div>' +
+          '<div class="check-grid">' + checks + '</div></div>' +
         '</div></div>';
     }
     wrap.innerHTML = html;
@@ -3616,7 +3543,7 @@ async function refreshStyleCard() {
 async function applyStyles() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('display')) {
-    toast('当前固件不支持页面样式设置（需要 v5.10.0 及以上固件）', true);
+    toast('需要 v5.10.0+ 固件', true);
     return;
   }
   const pc = Number($('pcStyleSel') && $('pcStyleSel').value) || 0;
@@ -3666,9 +3593,8 @@ async function applyStyles() {
   renderStyleCard();
   renderDisplay();
   if (serial.port || demo.active) { try { await refreshDisplay(); } catch (e) {} }
-  const summary = '当前样式：主机「' + state.display.pcStyleName + '」 · 网络「' + state.display.netStyleName + '」 · 音乐「' + state.display.musicStyleName + '」 · 音乐显隐 0x' +
-    ('0' + vis.toString(16)).slice(-2) + ' · 游戏可见参数掩码 ' + masks.join(' / ') + '。';
-  if (st) st.textContent = (failed.length ? ('部分保存失败：' + failed.join('；') + '。') : '已全部保存到设备。') + summary;
+  const summary = '主机：' + state.display.pcStyleName + ' · 网络：' + state.display.netStyleName + ' · 音乐：' + state.display.musicStyleName;
+  if (st) st.textContent = (failed.length ? ('部分保存失败：' + failed.join('；')) : '已保存到设备') + ' · ' + summary;
   if (failed.length) toast('部分样式设置保存失败：' + failed.join('；'), true);
   else toast('页面样式与显隐设置已保存');
 }
@@ -3676,17 +3602,17 @@ async function applyStyles() {
 async function applyDisplay() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('display')) {
-    toast('当前固件不支持屏幕设置（需要 v4.0.0 及以上固件）', true);
+    toast('需要 v4.0.0+ 固件', true);
     return;
   }
   const page = Number($('dispPage').value) || 0;
   if (page === 5) {
     if (state.caps.length > 0 && !state.caps.includes('game-mode')) {
-      toast('游戏模式页面需要 v5.1.0 及以上固件', true);
+      toast('需要 v5.1.0+ 固件', true);
       return;
     }
     if (!demo.active && state.mode !== 'gamepad') {
-      toast('游戏模式仅在手柄（GAMEPAD）模式下可用：请先把模式开关拨到手柄档位（切入手柄模式时屏幕会自动显示游戏模式）', true);
+      toast('游戏中心仅在手柄模式下可用，请把模式开关拨到手柄档位', true);
       return;
     }
   }
@@ -3727,7 +3653,7 @@ function renderAnimPresetSelect() {
     list.forEach(x => {
       const o = document.createElement('option');
       o.value = String(x.id);
-      o.textContent = x.name + (Number(x.id) === 0 ? '（默认）' : '');
+      o.textContent = x.name;
       sel.appendChild(o);
     });
     sel.dataset.sig = sig;
@@ -3751,7 +3677,7 @@ function renderGifCard() {
   if (fpsIn) fpsIn.disabled = gif.playing || single;
   if (startBtn) {
     startBtn.disabled = gif.playing || gif.decoding || !gif.decoded || !connected;
-    startBtn.textContent = single ? '显示图片到动态屏保页' : '开始推流到动态屏保页';
+    startBtn.textContent = single ? '显示到屏保页' : '推流到屏保页';
   }
   if (stopBtn) stopBtn.disabled = !gif.playing;
   renderAnimPresetSelect();
@@ -3845,17 +3771,17 @@ async function onGifFileChange(e) {
   gif.fileName = f.name || '';
   gif.decoding = true;
   renderGifCard();
-  setGifStatus('正在浏览器内解析 ' + gif.fileName + ' …');
+  setGifStatus('正在解析 ' + gif.fileName + ' …');
   try {
     const res = await decodeGifFile(f);
     gif.decoded = res;
     if (res.single) {
-      setGifStatus('已解析静态图片 ' + gif.fileName + '：160×128 RGB565 · 点击“显示图片到动态屏保页”（只发送 1 帧并保持显示，不再循环推流）');
-      toast('已解析静态图片，可显示到动态屏保页');
+      setGifStatus('已解析图片 ' + gif.fileName + ' · 160×128 · 1 帧');
+      toast('图片已解析');
     } else {
-      const extra = res.truncated ? ('（原 ' + res.total + ' 帧，仅取前 ' + res.frames.length + ' 帧）') : '';
-      setGifStatus('已解析 ' + gif.fileName + '：' + res.frames.length + ' 帧' + extra + ' · 160×128 RGB565 · 点击“开始推流到动态屏保页”');
-      toast('已解析 ' + res.frames.length + ' 帧，可开始推流');
+      const extra = res.truncated ? ('（共 ' + res.total + ' 帧，取前 ' + res.frames.length + ' 帧）') : '';
+      setGifStatus('已解析 ' + gif.fileName + ' · ' + res.frames.length + ' 帧' + extra + ' · 160×128');
+      toast('已解析 ' + res.frames.length + ' 帧');
     }
   } catch (err) {
     gif.decoded = null;
@@ -3894,16 +3820,16 @@ async function startGifStream() {
     if (save) {
       demo.animStore = { exists: true, frames: frames.length, fps, active: true };
       demo.fs.used = 40976 * frames.length + 8192;
-      setGifStatus('演示模式：已保存离线动画 ' + frames.length + ' 帧 @ ' + fps + ' fps（模拟，断电后自动循环播放）');
-      toast('演示模式：已保存到设备（模拟）');
+      setGifStatus('演示模式：已保存离线动画 ' + frames.length + ' 帧 @ ' + fps + ' fps（模拟）');
+      toast('演示模式：已保存（模拟）');
       await refreshFs();
       renderGifCard();
       return;
     }
     if (single) {
       gif.framesSent = 1;
-      setGifStatus('演示模式：静态图片已显示（模拟，仅发送 1 帧并保持显示）');
-      toast('演示模式：静态图片已显示（模拟）');
+      setGifStatus('演示模式：图片已显示（模拟）');
+      toast('演示模式：图片已显示（模拟）');
       renderGifCard();
       return;
     }
@@ -3915,7 +3841,7 @@ async function startGifStream() {
       let i = 0;
       while (gif.playing && gif.runId === runId) {
         gif.framesSent++;
-        setGifStatus('演示模式：模拟推流中 · 第 ' + (((i++) % frames.length) + 1) + '/' + frames.length + ' 帧 · ' + fps + ' fps（不会真正发送到设备）');
+        setGifStatus('演示模式：推流 ' + (((i++) % frames.length) + 1) + '/' + frames.length + ' · ' + fps + ' fps（模拟）');
         await delay(Math.max(30, Math.round(1000 / fps)));
       }
     })();
@@ -3954,8 +3880,8 @@ async function startGifStream() {
       for (let i = 0; i < frames.length; i++) {
         await writer.write(frames[i]);
         gif.framesSent++;
-        setGifStatus('正在保存到设备：' + gif.fileName + ' · 第 ' + (i + 1) + '/' + frames.length + ' 帧 · ' + paceFps + ' fps' +
-          (fps > paceFps ? '（设定 ' + fps + ' fps，保存节奏上限 ' + paceFps + ' fps，播放仍按 ' + fps + ' fps）' : '') + '…');
+        setGifStatus('保存中：' + (i + 1) + '/' + frames.length + ' · ' + paceFps + ' fps' +
+          (fps > paceFps ? '（设定 ' + fps + '）' : '') + '…');
         const now = performance.now();
         nextAt = Math.max(nextAt + frameMs, now + 40);
         const wait = nextAt - now;
@@ -3973,7 +3899,7 @@ async function startGifStream() {
       renderGifCard();
     }
     if (!errText) {
-      setGifStatus('已保存离线动画到设备：' + gif.fileName + '（' + frames.length + ' 帧 @ ' + fps + ' fps，断电 / 重启后自动循环播放）');
+      setGifStatus('已保存离线动画：' + gif.fileName + ' · ' + frames.length + ' 帧 @ ' + fps + ' fps');
       toast('离线动画已保存到设备');
       if (serial.port) { try { await refreshFs(); await refreshDisplay(); } catch (e) {} }
     } else {
@@ -4002,7 +3928,7 @@ async function startGifStream() {
       renderGifCard();
     }
     if (!errText) {
-      setGifStatus('静态图片已显示到动态屏保页：' + gif.fileName + '（直接显示并保持，不再循环推流；设备重启后恢复所选内置动画）');
+      setGifStatus('已显示图片：' + gif.fileName);
       toast('图片已显示到动态屏保页');
       if (serial.port) { try { await refreshDisplay(); } catch (e) {} }
     } else {
@@ -4024,7 +3950,7 @@ async function startGifStream() {
       while (gif.playing && gif.runId === runId && serial.writer === writer && serial.port) {
         await writer.write(frames[idx]);
         gif.framesSent++;
-        setGifStatus('推流中：' + gif.fileName + ' · 第 ' + (idx + 1) + '/' + frames.length + ' 帧 · ' + paceFps + ' fps' + (fps > paceFps ? '（设定 ' + fps + ' fps，实时推流上限 ' + paceFps + ' fps）' : '') + ' · 请保持本标签页在前台');
+        setGifStatus('推流中：' + (idx + 1) + '/' + frames.length + ' · ' + paceFps + ' fps' + (fps > paceFps ? '（设定 ' + fps + '）' : ''));
         idx = (idx + 1) % frames.length;
         const now = performance.now();
         nextAt = Math.max(nextAt + frameMs, now + 40);
@@ -4047,7 +3973,7 @@ async function applyAnimPreset() {
   if (gif.playing || gif.decoding) return;
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('anim-presets')) {
-    toast('内置动画切换需要 v5.3.0 及以上固件', true);
+    toast('需要 v5.3.0+ 固件', true);
     return;
   }
   const sel = $('animPresetSel');
@@ -4073,7 +3999,7 @@ async function stopGifStream(silent) {
   try { await loop; } catch (e) {}
 
   if (demo.active) {
-    setGifStatus('演示模式：已停止模拟推流');
+    setGifStatus('演示模式：已停止（模拟）');
     renderGifCard();
     if (!silent) toast('已停止演示推流');
     return;
@@ -4086,7 +4012,7 @@ async function stopGifStream(silent) {
     }
     if (!silent) toast('已停止动画推流，屏幕保持最后一帧');
     if (serial.port) {
-      setGifStatus('已停止推流（屏幕保持最后一帧；设备系统菜单“清除自定义动画”可恢复内置动画）');
+      setGifStatus('已停止推流，屏幕保持最后一帧');
       try { await refreshDisplay(); } catch (e) {}
     }
   } catch (e) {
@@ -4128,17 +4054,16 @@ function renderBootStyle() {
   const cur = state.bootStyle | 0;
   sel.value = String(cur);
   if (st) {
-    if (!supported) st.textContent = '当前固件不支持切换开机动画样式（需要 v5.8.2 及以上固件）。';
-    else if (!connected) st.textContent = '连接设备后读取当前开机动画样式。v5.8.2 起开机动画固定播放，可选 4 种风格。';
-    else st.textContent = '当前开机动画样式：' + cur + ' · ' + (state.bootStyleName || (list[cur] && list[cur].name) || '经典霓虹') +
-      '（固定播放，不可关闭；下次启动生效；屏上系统菜单「开机动画」或 BOOT 命令也可切换）';
+    if (!supported) st.textContent = '需要 v5.8.2+ 固件。';
+    else if (!connected) st.textContent = '未连接设备。';
+    else st.textContent = '当前：' + cur + ' · ' + (state.bootStyleName || (list[cur] && list[cur].name) || '经典霓虹') + '（下次启动生效）';
   }
 }
 
 async function applyBootStyle() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('boot-styles')) {
-    toast('当前固件不支持切换开机动画样式（需要 v5.8.2 及以上固件）', true);
+    toast('需要 v5.8.2+ 固件', true);
     return;
   }
   const style = Number($('bootStyleSel').value) || 0;
@@ -4178,31 +4103,30 @@ function renderWifi() {
   const st = $('wifiStatus');
   if (!st) return;
   if (!serial.port && !demo.active) {
-    st.textContent = '请先连接设备，再点“刷新”读取 WiFi 与在线数据状态。';
+    st.textContent = '未连接设备。';
   } else if (state.caps.length > 0 && !state.caps.includes('wifi')) {
-    st.textContent = '当前固件不支持 WiFi 配置（需要 v5.0.0 及以上固件）。';
+    st.textContent = '需要 v5.0.0+ 固件。';
   } else {
     const parts = [
-      'WiFi 开关：' + (w.enabled ? '开启' : '关闭'),
-      '状态：' + (WIFI_STATE_LABEL[w.state] || WIFI_STATE_LABEL.off)
+      'WiFi：' + (w.enabled ? '开启' : '关闭') + ' · ' + (WIFI_STATE_LABEL[w.state] || WIFI_STATE_LABEL.off)
     ];
     if (w.ssid) parts.push('网络：' + w.ssid + (w.pass ? '（演示模式：已保存密码）' : ''));
     if (w.state === 'connected') parts.push('IP：' + (w.ip || '--') + ' · 信号 ' + (w.rssi || 0) + ' dBm');
-    parts.push('在线天气：' + (w.wx ? '开启' : '关闭') + ' · 每 ' + (w.wxInterval || 15) + ' 分钟刷新');
+    parts.push('在线天气：' + (w.wx ? '开启' : '关闭') + ' · 每 ' + (w.wxInterval || 15) + ' 分钟');
     if (w.weather) {
-      const src = w.source === 'wifi' ? '设备端 WiFi 在线获取'
+      const src = w.source === 'wifi' ? '设备端在线'
         : (w.source === 'pc' ? '电脑推送' : (w.source || '--'));
-      parts.push('天气来源：' + src + (w.weatherAge ? '（' + w.weatherAge + ' 秒前更新）' : ''));
+      parts.push('天气来源：' + src + (w.weatherAge ? '（' + w.weatherAge + ' 秒前）' : ''));
     } else {
       parts.push('天气：尚未获取');
     }
-    parts.push('NTP 校时：' + (w.timeSynced ? ('已同步 ' + (w.time || '')) : '尚未同步') + ' · TZ ' + (w.tz || 'CST-8'));
+    parts.push('NTP：' + (w.timeSynced ? ('已同步 ' + (w.time || '')) : '未同步') + ' · TZ ' + (w.tz || 'CST-8'));
     parts.push('系统：LED 指示灯 ' + (w.led === false ? '关' : '开') + ' · 开机动画 ' +
       (w.bootStyle != null ? ('样式 ' + (w.bootStyle | 0) + ' ' + (w.bootStyleName || '') + '（固定播放）') : '固定播放'));
-    if (w.err) parts.push('最近错误：' + w.err + '（约 30 秒后自动重试）');
+    if (w.err) parts.push('错误：' + w.err);
     parts.push('连接 ' + (w.connects || 0) + ' 次 / 失败 ' + (w.failures || 0) + ' 次 / 断线 ' +
       (w.disconnects || 0) + ' 次 · 天气获取 ' + (w.wxFetches || 0) + ' 次（失败 ' + (w.wxFails || 0) + ' 次）');
-    st.textContent = parts.join(' · ') + '。' + (state.wifiFormDirty ? '（表单有未应用的修改）' : '');
+    st.textContent = parts.join(' · ') + (state.wifiFormDirty ? ' · 有未保存修改' : '');
   }
 }
 
@@ -4270,7 +4194,7 @@ function asciiToHex(s) {
 async function applyWifi() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('wifi')) {
-    toast('当前固件不支持 WiFi 配置（需要 v5.0.0 及以上固件）', true);
+    toast('需要 v5.0.0+ 固件', true);
     return;
   }
 
@@ -4391,7 +4315,7 @@ async function applyWifi() {
 async function scanWifi() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('wifi')) {
-    toast('当前固件不支持 WiFi 扫描（需要 v5.0.0 及以上固件）', true);
+    toast('需要 v5.0.0+ 固件', true);
     return;
   }
   const sel = $('wifiScanList');
@@ -4433,7 +4357,7 @@ async function wifiConnectNow() {
 async function wifiRefreshWeather() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   // 设备端会在下一次主循环里做阻塞 HTTP 获取（可能数秒），这里不立即发 WIFI? 以免超时
-  if (await runCmd('WIFI refresh', '已请求立即刷新在线天气（获取需要几秒，稍后点“刷新”查看）')) {
+  if (await runCmd('WIFI refresh', '已请求刷新天气，请稍后查看')) {
     if (demo.active) {
       await refreshWifi();
       if (state.caps.includes('display')) await refreshDisplay();
@@ -4443,7 +4367,7 @@ async function wifiRefreshWeather() {
 
 async function wifiReset() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (!confirm('清除已保存的 WiFi 名称与密码并断开连接？天气城市、时区与系统开关会保留。')) return;
+  if (!confirm('清除已保存的 WiFi 名称与密码并断开连接？')) return;
   if (!(await runCmd('WIFI reset', '已清除 WiFi 配置'))) return;
   $('wifiPass').value = '';
   $('wifiClearPass').checked = false;
@@ -4537,8 +4461,8 @@ function renderLayout() {
   if (hint) {
     const live = ['macro', 'gamepad', 'neutral'].includes(state.mode) ? state.mode : null;
     hint.textContent = (state.layoutPreview && state.layoutPreview !== live)
-      ? ('正在预览「' + (MODE_LABEL[mode] || mode) + '」模式 · 设备当前：' + (MODE_LABEL[live] || '未知'))
-      : ('跟随设备当前模式：' + (MODE_LABEL[mode] || '未知（默认预览键盘映射）'));
+      ? ('预览：' + (MODE_LABEL[mode] || mode) + ' · 设备：' + (MODE_LABEL[live] || '未知'))
+      : ('当前：' + (MODE_LABEL[mode] || '未知'));
   }
 
   const g = $('layoutGrid');
@@ -4623,7 +4547,7 @@ async function refreshAll() {
     }
     renderBootStyle();
     $('fwVersion').textContent = demo.active
-      ? ' · 演示模式（不连接设备）'
+      ? ''
       : (state.version ? (' · 固件 v' + state.version) : '');
     checkFirmwareUiMatch();
 
@@ -4689,14 +4613,14 @@ function renderOta(d) {
   const el = $('otaStatus');
   if (!el || !d) return;
   if (d.state === 'downloading') {
-    el.innerHTML = '正在升级 <b>' + escHtml(d.tag || '') + '</b>：<b>' + (d.progress | 0) + '%</b>（屏幕同步显示进度，请保持供电与 WiFi，勿断电…）';
+    el.innerHTML = '正在升级 <b>' + escHtml(d.tag || '') + '</b>：<b>' + (d.progress | 0) + '%</b>';
   } else if (d.state === 'done') {
     el.innerHTML = '升级完成（' + escHtml(d.tag || '') + '），设备即将重启…';
   } else if (d.state === 'error') {
     el.innerHTML = '升级失败：' + escHtml(d.message || '未知错误') + '（当前运行分区 <code>' + escHtml(d.partition || '?') + '</code>）';
   } else {
     el.innerHTML = '当前状态：空闲 · 运行分区 <code>' + escHtml(d.partition || '?') + '</code>' +
-      (d.pending ? ' · 待验证固件 <code>' + escHtml(d.pending) + '</code>（稳定运行 60 秒后确认；异常重启会自动回滚）' : '');
+      (d.pending ? ' · 待验证 <code>' + escHtml(d.pending) + '</code>' : '');
   }
 }
 function stopOtaPolling() {
@@ -4709,7 +4633,7 @@ function startOtaPolling() {
 async function pollOta(quiet) {
   if (!serial.port && !demo.active) return;
   if (state.caps.length && !state.caps.includes('ota')) {
-    if (!quiet) $('otaStatus').textContent = '当前固件不支持 OTA 无线升级（需要 v5.9.0 及以上固件）。';
+    if (!quiet) $('otaStatus').textContent = '需要 v5.9.0+ 固件。';
     return;
   }
   try {
@@ -4726,12 +4650,12 @@ async function pollOta(quiet) {
 }
 async function checkOta() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length && !state.caps.includes('ota')) { toast('当前固件不支持 OTA（需要 v5.9.0+）', true); return; }
-  $('otaStatus').textContent = '正在检查最新版本（需要设备 WiFi 已连接）…';
+  if (state.caps.length && !state.caps.includes('ota')) { toast('需要 v5.9.0+ 固件', true); return; }
+  $('otaStatus').textContent = '正在检查更新…';
   try {
     const r = await send('OTA check');
     $('otaStatus').innerHTML = '当前固件 v' + escHtml(r.current || '?') + ' · 最新版本 <code>' + escHtml(r.latest || '?') + '</code> · ' +
-      (r.update ? '<b style="color:#fbbf24">有可用更新</b>（点击“开始 OTA 升级”，目标版本留空即升级到最新）' : '已是最新版本');
+      (r.update ? '<b style="color:#fbbf24">有可用更新</b>' : '已是最新版本');
   } catch (e) {
     $('otaStatus').textContent = '检查更新失败：' + e.message + '（确认设备 WiFi 已连接）';
     toast('检查更新失败：' + e.message, true);
@@ -4739,10 +4663,10 @@ async function checkOta() {
 }
 async function startOta() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length && !state.caps.includes('ota')) { toast('当前固件不支持 OTA（需要 v5.9.0+）', true); return; }
+  if (state.caps.length && !state.caps.includes('ota')) { toast('需要 v5.9.0+ 固件', true); return; }
   const tag = $('otaTag').value.trim();
   if (tag && !/^v?[0-9A-Za-z._-]+$/.test(tag)) { toast('目标版本格式不正确（例如 v5.9.0）', true); return; }
-  if (!confirm('开始 OTA 升级' + (tag ? '到 ' + tag : '到最新版本') + '？\n\n升级期间设备屏幕会显示进度，完成后自动重启；请保持供电，不要拔线或断电。')) return;
+  if (!confirm('开始 OTA 升级' + (tag ? '到 ' + tag : '到最新版本') + '？')) return;
   const cmd = 'OTA update' + (tag ? ' tag=' + tag : '');
   if (await runCmd(cmd, 'OTA 升级已开始，正在后台下载…')) {
     $('otaTag').value = '';
@@ -4754,16 +4678,16 @@ async function startOta() {
 async function refreshFs() {
   const st = $('animStoreStatus'), btn = $('btnAnimStoreClear');
   if (!st) return;
-  if (!serial.port && !demo.active) { st.textContent = '离线动画：尚未连接设备。'; if (btn) btn.disabled = true; return; }
-  if (state.caps.length && !state.caps.includes('anim-store')) { st.textContent = '离线动画存储需要 v5.9.0 及以上固件（旧固件自定义动画只保存在内存）。'; if (btn) btn.disabled = true; return; }
+  if (!serial.port && !demo.active) { st.textContent = '离线动画：未连接设备。'; if (btn) btn.disabled = true; return; }
+  if (state.caps.length && !state.caps.includes('anim-store')) { st.textContent = '离线动画存储：需要 v5.9.0+ 固件。'; if (btn) btn.disabled = true; return; }
   try {
     const f = await send('FS?');
     state.fs = f;
     const usedKb = Math.round((Number(f.used) || 0) / 1024), totalKb = Math.round((Number(f.total) || 0) / 1024);
     if (f.animExists) {
-      st.textContent = '离线动画已保存：' + f.animFrames + ' 帧 @ ' + f.animFps + ' fps（' + (f.animActive ? '设备正在本地循环播放' : '待播放') + '）；存储已用 ' + usedKb + ' KB / ' + totalKb + ' KB';
+      st.textContent = '离线动画已保存：' + f.animFrames + ' 帧 @ ' + f.animFps + ' fps（' + (f.animActive ? '播放中' : '待播放') + '） · 已用 ' + usedKb + ' / ' + totalKb + ' KB';
     } else {
-      st.textContent = '离线动画：未保存（自定义帧只在内存）；存储已用 ' + usedKb + ' KB / ' + totalKb + ' KB';
+      st.textContent = '离线动画：未保存 · 已用 ' + usedKb + ' / ' + totalKb + ' KB';
     }
     if (btn) btn.disabled = !f.animExists;
   } catch (e) {
@@ -4772,7 +4696,7 @@ async function refreshFs() {
 }
 async function clearAnimStore() {
   if (!(serial.port || demo.active)) { toast('请先连接设备', true); return; }
-  if (!confirm('清除设备内保存的离线动画（不影响内置动画）？')) return;
+  if (!confirm('清除设备内保存的离线动画？')) return;
   if (demo.active) {
     demo.animStore = { exists: false, frames: 0, fps: 0, active: false };
     setGifStatus('演示模式：已清除离线动画');
@@ -4789,8 +4713,8 @@ const profilesUi = { profiles: [], active: '', rules: [], enabled: true, current
 async function refreshProfiles() {
   const st = $('profileStatus');
   if (!st) return;
-  if (!serial.port && !demo.active) { st.textContent = '尚未连接设备。'; return; }
-  if (state.caps.length && !state.caps.includes('profiles')) { st.textContent = '情景配置需要 v5.9.0 及以上固件。'; return; }
+  if (!serial.port && !demo.active) { st.textContent = '未连接设备。'; return; }
+  if (state.caps.length && !state.caps.includes('profiles')) { st.textContent = '需要 v5.9.0+ 固件。'; return; }
   try {
     const p = await send('PROFILE?');
     const s = await send('SCENE?');
@@ -4815,7 +4739,7 @@ function renderProfiles() {
           (n === profilesUi.active ? ' <span style="color:#34d399">当前</span>' : '') +
           ' <button class="btn-ghost btn-sm" onclick="loadProfile(\'' + escHtml(n) + '\')">加载</button>' +
           ' <button class="btn-ghost btn-sm" onclick="delProfile(\'' + escHtml(n) + '\')">删除</button></span>').join('')
-      : '尚无已保存方案（在上方输入名称并保存当前按键配置）');
+      : '尚无已保存方案');
   const prev = sel.value;
   const names = profilesUi.profiles.length ? profilesUi.profiles : [];
   sel.innerHTML = names.length ? names.map(n => '<option value="' + escHtml(n) + '">' + escHtml(n) + '</option>').join('') : '<option value="">（请先保存方案）</option>';
@@ -4871,24 +4795,25 @@ function renderAssistantLink() {
   const info = $('assistInfo'), link = $('assistLink');
   if (!info || !link) return;
   const ip = state.wifi && state.wifi.state === 'connected' ? state.wifi.ip : '';
+  const off = () => { link.href = '#'; link.style.opacity = '.5'; link.style.pointerEvents = 'none'; };
   if (demo.active) {
-    info.innerHTML = '演示模式：实际设备连上 WiFi 后访问 <code>http://设备IP/</code>（演示中不提供真实 HTTP 服务）。';
-    link.href = '#'; link.style.opacity = '.5';
+    info.innerHTML = '演示模式：设备连上 WiFi 后访问 <code>http://设备IP/</code>';
+    off();
     return;
   }
   if (state.caps.length && !state.caps.includes('assistant')) {
-    info.textContent = '桌面助手需要 v5.9.0 及以上固件。';
-    link.href = '#'; link.style.opacity = '.5';
+    info.textContent = '需要 v5.9.0+ 固件。';
+    off();
     return;
   }
   if (!ip) {
-    info.textContent = '设备 WiFi 尚未连接：请先在“WiFi 与在线数据”里配置并连接 WiFi，然后访问 http://设备IP/。';
-    link.href = '#'; link.style.opacity = '.5';
+    info.textContent = '设备 WiFi 未连接。';
+    off();
     return;
   }
   const url = 'http://' + ip + '/';
-  info.innerHTML = '助手地址：<code>' + escHtml(url) + '</code>（手机 / 电脑与 MacroPad 需在同一局域网）';
-  link.href = url; link.style.opacity = '1';
+  info.innerHTML = '助手地址：<code>' + escHtml(url) + '</code>';
+  link.href = url; link.style.opacity = '1'; link.style.pointerEvents = 'auto';
 }
 $('otaTag') && ($('otaTag').addEventListener('keydown', (e) => { if (e.key === 'Enter') startOta(); }));
 $('btnOtaCheck').onclick = checkOta;
@@ -5218,7 +5143,7 @@ function openKeyPicker() {
   state.keyPickerOpen = true;
   $('keyModal').hidden = false;
   document.body.classList.add('modal-open');
-  $('keyListenText').textContent = '等待按键输入… 直接按下电脑键盘组合键，或点击虚拟键盘';
+  $('keyListenText').textContent = '等待按键… Esc 取消';
   customPreview();
   $('keyModalClose').focus();
 }
@@ -5309,7 +5234,7 @@ function customPreview() {
   if (prev) {
     prev.innerHTML = key
       ? '<span class="preview-label">将发送</span>' + comboHtml(mods, key)
-      : '<span class="preview-label">尚未选择按键</span><span class="note-inline">打开键盘后直接按组合键，或点击虚拟键盘</span>';
+      : '<span class="preview-label">尚未选择按键</span><span class="note-inline">直接按组合键或点击虚拟键盘</span>';
   }
   if (state.keyPickerOpen) {
     renderKeyModalCombo(mods, key);
@@ -5570,7 +5495,7 @@ async function importConfig(file) {
     if (!data || data.type !== 'esp32-macropad-config') {
       throw new Error('不是本工具导出的配置文件');
     }
-    if (!confirm('导入会覆盖设备当前的全部按键配置与系统样式设置（WiFi 密码不会被导入，SSID 改变后需重新填写密码），继续？')) return;
+    if (!confirm('导入会覆盖当前全部按键与样式设置（WiFi 密码不导入，SSID 变化后需重填密码），继续？')) return;
 
     await applyConfigData(data);
     toast('配置已导入');
@@ -5659,7 +5584,7 @@ async function applyPreset(name) {
 
 async function factoryReset() {
   if (!serial.port) { toast('请先连接设备', true); return; }
-  if (!confirm('恢复出厂配置会清除所有按键、映射、自定义功能和声音设置，并重启设备。继续？')) return;
+  if (!confirm('恢复出厂会清除全部按键与设置并重启，继续？')) return;
   if (demo.active) {
     try {
       await send('FACTORY');
@@ -5730,7 +5655,7 @@ function initSettingsSearch() {
     if (!qfMatched.length) {
       const d = document.createElement('div');
       d.className = 'qf-empty';
-      d.textContent = '没有找到匹配的设置，试试更短的关键词（如“亮度”“WiFi”“游戏”“音乐”“GIF”）。';
+      d.textContent = '没有匹配的设置，请换个关键词。';
       box.appendChild(d);
       box.hidden = false;
       return;
@@ -5790,13 +5715,11 @@ function initMacUi() {
   if (banner) banner.hidden = false;
   const desc = $('keyModalDesc');
   if (desc) {
-    desc.textContent = '直接按下 Mac 键盘上的按键即可自动识别（可带 Control / Shift / Option / Command），' +
-      '也可以点击下方虚拟键盘；修饰键会自动同步到表单。按 Esc 关闭。';
+    desc.textContent = '按下键盘按键，或点击虚拟键盘（Esc 关闭）。';
   }
   const hint = $('keyModalHint');
   if (hint) {
-    hint.textContent = '点击 Ctrl / Shift / Option / Command 可切换修饰键；' +
-      '⌘T、⌘W 等浏览器保留快捷键无法拦截时，直接点击虚拟键盘即可。';
+    hint.textContent = '⌘T、⌘W 等请点击虚拟键盘';
   }
   const btn = $('btnMacPreset');
   if (btn) btn.onclick = createMacShortcuts;
@@ -5943,7 +5866,7 @@ function init() {
   $('btnRefreshWifi').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     if (state.caps.length > 0 && !state.caps.includes('wifi')) {
-      toast('当前固件不支持 WiFi 配置（需要 v5.0.0 及以上固件）', true);
+      toast('需要 v5.0.0+ 固件', true);
       return;
     }
     await refreshWifi();

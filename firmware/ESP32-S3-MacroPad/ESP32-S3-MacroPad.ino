@@ -215,7 +215,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.1"
+#define FW_VERSION "5.10.2"
 #define FW_BUILD   "2026-12-22"
 #define FW_PROTOCOL 13
 

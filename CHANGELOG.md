@@ -971,3 +971,28 @@
 - 复现 / 修复验证：用 pyserial 实测 v5.10.1 固件 `INFO?` 响应单行 4173 字节；修复前 pc-agent 日志反复出现 `INFO? 没有返回 JSON`，修复后日志出现 `已连接 COM8 · 固件 v5.10.1 (build 2026-12-22, protocol 13)`。
 - 助手开关验证：`--status` 显示运行中 → `--pause` 结束进程 → `--status` 已暂停 → `--start` 自动重启并连接设备（日志出现 `已连接 COM8 · 固件 v5.10.1`）；`--disable-autostart` / `--enable-autostart` 可正常开关启动项；连续 6 轮「暂停 → 立即启动」均在数秒内重新连接 COM8。
 - 配置工具 v5.10.1：`TOOL_VERSION` / 界面版本默认 `v5.10.1`，演示模式 `5.10.1-demo` / protocol 13；网页烧录工具标题同步到 v5.10.1；`pc-agent.py` v5.10.1 版本号更新，`python -m py_compile` 通过。
+
+---
+
+## v5.10.2 — 2026-12-22（配置工具界面精简与布局修复）
+
+> 固件、配置工具、网页烧录工具、`pc-agent.py` 与助手开关升到 v5.10.2；固件只改 `FW_VERSION` 版本号，`FW_PROTOCOL` 保持 **13**，`CONFIG_VERSION` 保持 5，NVS 与串口协议完全兼容 v5.10.1，全部功能不变。
+
+### 配置工具界面精简
+
+- 移除页面顶部简介、卡片标题下提示、按钮下的长说明、版本标签描述等解释性文案；字段标签、按钮文字、占位符与状态文案同步精简。
+- **界面版本下拉框只显示版本号**（`v5.10.2` / `v5.8.2` / `v4.0.0` / `v3.0.0` / `v2.0-usb`），不再显示长描述；各版本差异与功能说明统一放在 `docs/usage.zh-CN.md`、`docs/VERSIONS.md` 等 md 文档。
+- 精简状态 / 提示 / 确认弹窗 / 快速查找空结果 / macOS 按键弹窗文案；演示模式下未连接的助手链接禁用点击。
+
+### 布局修复
+
+- 修复页头 `#uiVersion` 版本选择器导致的横向溢出；副标题按「WiFi / USB 直连配置 → 固件版本 · 工具版本 · 演示」分组并让「· 演示 →」整体换行。
+- 桌面端标签页 `flex:1 1 auto` + 不换行，10 个标签页保持单行；≤980px 自动改为 5 列 2 行，≤620px 改为 2 列 5 行。
+- 页面样式三卡改为 3 列且 `align-items:start`，音乐参数显隐 3 列，游戏专属设置改用 `.game-cfg-body` 两列网格；窄屏逐级降为 2 列 / 1 列。
+- 统一 `input[type=text/number/password/search/file]` 深色输入框样式，复选框 `flex-shrink:0`，按钮行 `flex:1 1 140px` 允许换行，禁用按钮透明度 `.55`，修复标签 / 按钮文字截断。
+
+### 版本 / 文档
+
+- 固件 `FW_VERSION`、配置工具 `TOOL_VERSION` / `UI_VERSIONS` / 演示模式、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.2**。
+- `README.md`、`CHANGELOG.md`、`docs/VERSIONS.md`、`docs/usage.zh-CN.md`、`docs/wiring.zh-CN.md` 同步更新；配置工具删去的解释性内容改在 `docs/usage.zh-CN.md` 中说明。
+- 测试：Node 脚本语法检查、`python -m py_compile` 通过；在演示模式下用 1200 / 1000 / 981 / 980 / 900 / 760 / 620 / 480 / 390px 宽度遍历全部 10 个标签页，无横向溢出 / 控件截断，标签页行数、三卡 / 游戏 / 音乐网格列数符合预期；功能冒烟（切换标签页、快速查找、按键弹窗、保存页面样式、助手链接状态）无运行时错误。
