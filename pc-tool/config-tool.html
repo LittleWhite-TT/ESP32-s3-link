@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.3 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.4 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -839,6 +839,10 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="6">6 · 音乐中心</option>
             <option value="7">7 · 时钟中心</option>
           </select>
+        </div>
+        <div class="grow" id="dispBright2Wrap" style="min-width:200px">
+          <label class="field" for="dispBright2">副屏背光比例 <span id="dispBright2Val">50%</span></label>
+          <input type="range" id="dispBright2" min="0" max="100" step="1" value="50" style="width:100%">
         </div>
       </div>
       <label class="switch" style="margin-top:14px">
@@ -1283,7 +1287,7 @@ const state = {
   pressed: Array(10).fill(0),
   // 屏幕显示状态（v4.0.0+ 有 display 能力位；v5.0.0+ 多网络页 / WiFi / 菜单字段；旧固件下卡片隐藏）
   display: {
-    present: false, page: 0, pageName: 'status', auto: false, bright: 80,
+    present: false, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
     width: 160, height: 128, pages: 8, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
@@ -1403,9 +1407,9 @@ const MUSIC_VIS_LABELS = ['歌名', '歌手', '歌词', '进度条', '频谱', '
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.3';
+const TOOL_VERSION = '5.10.4';
 const UI_VERSIONS = [
-  { id: 'v5.10.3', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.10.4', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
@@ -2060,7 +2064,7 @@ function demoSeed() {
   state.counts = Array(10).fill(0);
   state.pressed = Array(10).fill(0);
   state.display = {
-    present: true, page: 0, pageName: 'status', auto: false, bright: 80,
+    present: true, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
     width: 160, height: 128, pages: 8, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
@@ -2116,7 +2120,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.3', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.4', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2135,7 +2139,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.3-demo', build: 'demo', protocol: 13,
+      version: '5.10.4-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2151,7 +2155,7 @@ async function demoCommand(cmd) {
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen'],
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright'],
       bootStyles: BOOT_STYLE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       games: [
         { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
@@ -2179,7 +2183,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.3-demo',
+      version: '5.10.4-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2226,7 +2230,9 @@ async function demoCommand(cmd) {
     return {
       present: !!d.present, page: d.page, pageName: names[d.page] || 'status',
       secondPage: spOk, secondPageName: spOk < 0 ? 'follow' : (names[spOk] || 'status'), secondMirror: spOk < 0,
-      auto: !!d.auto, bright: d.bright, width: 160, height: 128, pages: 8,
+      auto: !!d.auto, bright: d.bright,
+      secondBright: Number.isFinite(Number(d.secondBright)) ? Number(d.secondBright) : 50,
+      width: 160, height: 128, pages: 8,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
       stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0,
@@ -2482,6 +2488,11 @@ async function demoCommand(cmd) {
       const v = Number(k.bright !== undefined ? k.bright : k.brightness);
       if (!Number.isInteger(v) || v < 0 || v > 100) throw new Error('bad bright');
       d.bright = v;
+    }
+    if (k.bright2 !== undefined || k.brightness2 !== undefined || k.secondbright !== undefined) {
+      const v = Number(k.bright2 !== undefined ? k.bright2 : (k.brightness2 !== undefined ? k.brightness2 : k.secondbright));
+      if (!Number.isInteger(v) || v < 0 || v > 100) throw new Error('bad bright2');
+      d.secondBright = v;
     }
     if (k.game !== undefined) {
       const gv = String(k.game).trim().toLowerCase();
@@ -2799,21 +2810,21 @@ async function demoCommand(cmd) {
     return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.3' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.4' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.3'); o.pending = o.tag || 'v5.10.3'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.4'); o.pending = o.tag || 'v5.10.4'; }
     }
-    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.3' };
+    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.4' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.3', latest: 'v5.10.3', update: false };
+    return { current: '5.10.4', latest: 'v5.10.4', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.3'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.4'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -2874,8 +2885,8 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen'];
-  state.version = '5.10.3-demo';
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright'];
+  state.version = '5.10.4-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3440,13 +3451,24 @@ function renderDisplay() {
   const auto = $('dispAuto');
   if (auto) auto.checked = !!d.auto;
   const secondSel = $('dispSecond');
+  const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
   if (secondSel) {
-    const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
     secondSel.disabled = !secondSupported;
     const curSecond = Number.isInteger(Number(d.secondPage)) && Number(d.secondPage) >= -1 && Number(d.secondPage) <= 7
       ? Number(d.secondPage) : -1;
     if (document.activeElement !== secondSel || !secondSel.options.length) secondSel.value = String(curSecond);
   }
+  const bright2Supported = secondSupported && (state.caps.length === 0 || state.caps.includes('second-bright'));
+  const b2wrap = $('dispBright2Wrap');
+  if (b2wrap) b2wrap.hidden = !bright2Supported;
+  const b2 = $('dispBright2');
+  if (b2) {
+    b2.disabled = !bright2Supported;
+    if (Number.isFinite(Number(d.secondBright))) b2.value = String(Math.max(0, Math.min(100, Math.round(Number(d.secondBright)))));
+    else if (Number(b2.value) !== 50) b2.value = '50';
+  }
+  const b2v = $('dispBright2Val');
+  if (b2v) b2v.textContent = (b2 ? Number(b2.value) : 50) + '%';
 
   const st = $('dispStatus');
   if (!st) return;
@@ -3461,7 +3483,8 @@ function renderDisplay() {
     const parts = [
       'ST7735S ' + (d.width || 160) + '×' + (d.height || 128) + '（' + (d.pages || 6) + ' 页）',
       '当前第 ' + ((d.page | 0) + 1) + ' 页：' + (DISP_PAGE_NAMES[d.page | 0] || '未知'),
-      '副屏：' + (spNow < 0 ? '跟随主屏（镜像）' : ('常驻 ' + (DISP_PAGE_NAMES[spNow | 0] || '未知'))),
+      '副屏：' + (spNow < 0 ? '跟随主屏（镜像）' : ('常驻 ' + (DISP_PAGE_NAMES[spNow | 0] || '未知'))) +
+        (d.secondBright !== undefined && bright2Supported ? ('（背光 ' + (d.secondBright | 0) + '%）') : ''),
       '离屏画布：' + (d.sprite ? '启用' : '直接绘制'),
       '电脑状态：' + (d.pc ? '已收到' : '未收到'),
       '天气：' + (d.weather ? '已收到' : '未收到'),
@@ -3512,6 +3535,7 @@ async function refreshDisplay() {
         secondMirror: r.secondMirror !== undefined ? !!r.secondMirror : (Number(r.secondPage) < 0 || r.secondPage === undefined ? state.display.secondMirror !== false : false),
         auto: !!r.auto,
         bright: Number.isFinite(Number(r.bright)) ? Number(r.bright) : 80,
+        secondBright: Number.isFinite(Number(r.secondBright)) ? Number(r.secondBright) : (state.display.secondBright == null ? 50 : state.display.secondBright),
         width: Number(r.width) || 160,
         height: Number(r.height) || 128,
         pages: Number(r.pages) || 6,
@@ -3768,14 +3792,19 @@ async function applyDisplay() {
   const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
   let second = secondEl ? Number(secondEl.value) : -1;
   if (!Number.isInteger(second) || second < -1 || second > 7) second = -1;
+  const bright2El = $('dispBright2');
+  const bright2Supported = secondSupported && (state.caps.length === 0 || state.caps.includes('second-bright'));
+  const bright2 = bright2El ? Math.max(0, Math.min(100, Math.round(Number(bright2El.value) || 0))) : 50;
   let cmd = 'DISP page=' + page + ';auto=' + auto + ';bright=' + bright;
   if (secondSupported && secondEl) cmd += ';second=' + (second < 0 ? 'follow' : second);
+  if (bright2Supported && bright2El) cmd += ';bright2=' + bright2;
   if (await runCmd(cmd, '屏幕设置已应用')) {
     const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock'];
     state.display.page = page;
     state.display.pageName = names[page] || 'status';
     state.display.bright = bright;
     state.display.auto = !!auto;
+    if (bright2Supported && bright2El) state.display.secondBright = bright2;
     if (secondSupported && secondEl) {
       state.display.secondPage = second;
       state.display.secondPageName = second < 0 ? 'follow' : (names[second] || 'status');
@@ -5512,6 +5541,7 @@ async function exportConfig() {
         bootStyle: state.bootStyle | 0,
         display: {
           auto: !!state.display.auto, bright: state.display.bright | 0,
+          secondBright: state.display.secondBright == null ? 50 : (state.display.secondBright | 0),
           secondPage: state.display.secondPage == null ? -1 : (state.display.secondPage | 0),
           wxStyle: state.display.wxStyle | 0, musicStyle: state.display.musicStyle | 0,
           clockStyle: state.display.clockStyle | 0, cdStyle: state.display.cdStyle | 0, swStyle: state.display.swStyle | 0,
@@ -5609,6 +5639,10 @@ async function applyConfigData(data) {
   if (st.display) {
     const d = st.display;
     await tryCmd('DISP auto=' + (d.auto ? 1 : 0) + ';bright=' + Math.max(0, Math.min(100, Number(d.bright) || 0)));
+    if (d.secondBright !== undefined && state.caps.includes('second-bright')) {
+      const sb = Math.max(0, Math.min(100, Math.round(Number(d.secondBright) || 0)));
+      await tryCmd('DISP bright2=' + sb);
+    }
     if (d.secondPage !== undefined && state.caps.includes('second-screen')) {
       const sp = Number(d.secondPage);
       await tryCmd('DISP second=' + (Number.isInteger(sp) && sp >= 0 && sp <= 7 ? sp : 'follow'));
@@ -6033,6 +6067,7 @@ function init() {
   $('btnGifStop').onclick = () => stopGifStream(false);
   if ($('btnAnimPreset')) $('btnAnimPreset').onclick = applyAnimPreset;
   $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
+  if ($('dispBright2')) $('dispBright2').oninput = () => { $('dispBright2Val').textContent = $('dispBright2').value + '%'; };
 
   // ---------- v5.0.0 WiFi 与在线数据 ----------
   $('btnRefreshWifi').onclick = async () => {

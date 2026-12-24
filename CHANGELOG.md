@@ -1029,3 +1029,23 @@
 - 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,755,595 字节**，全局变量 **104,484 字节**。
 - 真机验证（临时调试固件抓取主 / 副屏画布 + 状态计数，验证后已刷回干净固件）：固定副屏时钟持续走时且不受主屏切页 / 菜单 / 弹窗 / 秒表倒计时全屏影响；固定副屏音乐 / 天气 / 网络 / 游戏 / 内置动画 / 离线 GIF 均正常刷新；完整菜单与天气快捷菜单均可进入「副屏常驻」选择器并只改变副屏；编码器双击仅切主屏；`DISP second=follow` 恢复镜像；`secondPage` 重启后保持；`INFO?` 返回 `5.10.3` / `protocol 13` / `display.second:true` / caps `second-screen`，`DISP?` 返回 `secondPage` / `secondPageName` / `secondMirror`。
 - 配置工具：JS 语法检查通过；浏览器演示模式验证副屏下拉框、应用 / 导入导出与非法值 `DISP second=9 → bad second`，无控制台错误。
+
+---
+
+## v5.10.4 — 2026-12-24（修复副屏背光过曝）
+
+> 固件、配置工具、网页烧录工具、`pc-agent.py` 与助手开关升到 **v5.10.4**；`FW_PROTOCOL` 保持 **13**，`CONFIG_VERSION` 保持 5；仅修复副屏背光并保留 v5.10.3 全部功能与设置。新增 NVS `dispBright2`（副屏背光比例 0–100，默认 `50`）。
+
+### 副屏背光独立缩放
+
+- **问题**：不同批次 1.8 寸 ST7735S 模块背光 LED / 限流电阻差异明显；实测 GPIO48 PWM 调光正常（主屏亮度调到 0 时副屏全灭，调到 100 时副屏仍明显更亮），同占空比下第二块屏明显过曝。
+- **修复**：`displayApplyBrightness()` 改为主屏占空比按 `disp.brightness` 输出，副屏占空比再乘以 `secondBrightPct`（默认 `50%`：主屏 80% 时副屏实际占空比约 40%，观感与主屏一致）；`TFT_BL_PIN` / `TFT2_BL_PIN` 独立配置（`TFT_BL_PIN=-1` 时副屏仍可调光；两者共用同一 PWM 引脚时不重复写，避免覆盖主屏亮度；`TFT2_BL_PIN=-1` 时不单独控制副屏）。
+- **串口 / API**：`DISP` 新增 `bright2=0..100`（别名 `brightness2=` / `secondbright=`，可与其他字段组合；非法值返回 `ERR:bad bright2`），实时生效并写入 NVS `dispBright2`；`DISP?` 追加 `secondBright`；`INFO?` 的 `caps` 追加 `second-bright`；`HELP?` 同步更新。
+- **配置工具**：「屏幕与动画」→「屏幕显示」新增「副屏背光比例」滑杆（0–100%，默认 50%），连接旧固件（无 `second-bright` 能力位）时隐藏；应用时随 `DISP page=...;auto=...;bright=...;second=...;bright2=...` 一起发送；状态栏显示副屏背光比例；配置导出 / 导入与演示模式（`5.10.4-demo`）同步支持 `secondBright`；演示模式 `DISP bright2=101` 返回 `bad bright2`。
+
+### 版本 / 工具 / 测试
+
+- 固件 `FW_VERSION` 升到 `5.10.4`（build `2026-12-24`）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.4-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.4**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,755,983 字节**，全局变量 **104,484 字节**。
+- 真机验证：主屏 80% 时副屏 50% 比例（实际约 40% 占空比）与主屏亮度观感一致；`DISP?` 返回 `bright:80` / `secondBright:50`；`DISP bright2=101` 返回 `ERR:bad bright2`；`DISP bright2=50` 即时生效并写入 NVS，重启后保持；`INFO?` 返回 `5.10.4` / `protocol 13` / `display.second:true` / caps 含 `second-bright`；v5.10.3 的副屏常驻与页面 / 样式设置（主屏时钟、副屏天气等）全部保留。
+- 配置工具：JS 语法检查通过；浏览器演示模式验证「副屏背光比例」滑杆默认 50%、调至 42% 应用后状态栏与状态更新、`DISP bright2=101 → bad bright2`、导入 `secondBright=33` 生效，无控制台错误。

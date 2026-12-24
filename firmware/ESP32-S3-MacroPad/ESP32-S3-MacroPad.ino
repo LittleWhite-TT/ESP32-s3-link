@@ -186,6 +186,11 @@
  *   - HID 锁定（配置工具连接后自动 LOCK 1）期间按实体按键 / 旋钮 / 摇杆脉冲被抑制时，屏幕弹窗提示“HID 已锁定，请在配置工具里解锁”
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
+ *
+ * v5.10.4 修复（副屏过曝，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 副屏背光独立缩放：不同批次 ST7735S 模块背光亮度差异明显，新增 NVS 键 dispBright2（默认 50%，主屏亮度 × 百分比），
+ *     串口 DISP bright2=0..100 实时调节并保存；DISP? 追加 secondBright，INFO? caps 追加 second-bright；配置工具新增「副屏背光比例」滑杆
+ *   - displayApplyBrightness 同时支持 TFT_BL_PIN / TFT2_BL_PIN 独立配置（TFT_BL_PIN=-1 时副屏仍可调光；共用同一 PWM 引脚时不重复写）
  */
 
 #include <Preferences.h>
@@ -215,7 +220,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.3"
+#define FW_VERSION "5.10.4"
 #define FW_BUILD   "2026-12-24"
 #define FW_PROTOCOL 13
 
@@ -296,6 +301,7 @@ const int TFT_HEIGHT = 128;
 // 说明：
 //   - SCLK(39) / MOSI(40) / DC(42) / RST(47) 与屏幕 1 并联；背光默认用独立 GPIO48 做 PWM，和屏幕 1 同步调光。
 //     不想调光可把第二块屏 BLK 接 3V3 并把 TFT2_BL_PIN 改成 -1；想和屏幕 1 共用 GPIO1 调光则把 TFT2_BL_PIN 改成 TFT_BL_PIN。
+//     v5.10.4：副屏背光默认按主屏亮度的 50% 缩放（NVS dispBright2 / DISP bright2=），避免不同批次副屏过曝。
 //   - 第二块屏初始化用 init_without_reset()：ST7735S 初始化指令自带 SWRESET，所以共用 RST 不会复位屏幕 1。
 //   - 默认（跟随主屏 / 镜像）：显示内容与屏幕 1 完全一致：开机动画、各页面、菜单、通知 / OTA 浮层、自定义动画帧与离线 GIF 全部镜像。
 //   - v5.10.3 副屏常驻：菜单「副屏常驻」或 DISP second=... 可让第二块屏固定显示某一页面（0..7），
@@ -620,6 +626,8 @@ lgfx::LovyanGFX* ui = &tft;
 // secondPage = -1：旧行为，第二块屏镜像主屏（含开机动画 / 菜单 / 弹窗 / 通知）；
 // secondPage = 0..7：开机动画结束后第二块屏常驻显示指定页面，不受主屏切页 / 菜单 / 通知 / 秒表倒计时全屏影响。
 int8_t   secondPage = -1;              // NVS: dispPage2
+const uint8_t TFT2_BRIGHT_DEFAULT = 50; // 副屏背光缩放默认百分比（不同批次 ST7735S 背光亮度差异很大，副屏普遍更亮；实测 50% 与主屏观感一致）
+uint8_t  secondBrightPct = TFT2_BRIGHT_DEFAULT; // NVS: dispBright2，0..100：副屏背光 = 主屏 PWM 占空比 × 该百分比
 bool     displaySecondActive = false;  // 开机动画结束后才启用常驻模式，开机动画期间仍双屏镜像
 bool     secondDirty = true;           // 副屏需要立即重绘（切页 / 切模式 / 刚启动）
 uint32_t secondLastDraw = 0;           // 副屏上次重绘时间
@@ -3348,7 +3356,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -3796,7 +3804,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..18|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..16|next|prev[;vis=0..63] | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..18|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..16|next|prev[;vis=0..63] | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -14783,15 +14791,22 @@ void menuLongPress() {
 
 // ================= 屏幕核心（亮度 / 切页 / 设置 / 初始化 / 启动画面） =================
 void displayApplyBrightness() {
-  if (!disp.present || TFT_BL_PIN < 0) return;
+  if (!disp.present) return;
   int b = disp.brightness;
   if (b < 0) b = 0;
   if (b > 100) b = 100;
   const uint8_t level = (uint8_t)((b * 255 + 50) / 100);
-  tft.setBrightness(level);
+  if (TFT_BL_PIN >= 0) tft.setBrightness(level);
 #if TFT2_ENABLE
-  // 第二块屏同步亮度（TFT2_BL_PIN = -1 时 tft2 没有背光通道，此调用为空操作）
-  tft2.setBrightness(level);
+  // 第二块屏背光按第二屏幕亮度百分比缩放（不同批次 ST7735S 模块背光亮度差异明显，默认 60%）。
+  // TFT2_BL_PIN = -1 时副屏不单独控制背光；与主屏共用同一 PWM 引脚时不再重复写，避免覆盖主屏亮度。
+  if (TFT2_BL_PIN >= 0 && TFT2_BL_PIN != TFT_BL_PIN) {
+    int pct = (int)secondBrightPct;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    const uint8_t level2 = (uint8_t)(((int)level * pct + 50) / 100);
+    tft2.setBrightness(level2);
+  }
 #endif
 }
 
@@ -14926,6 +14941,7 @@ void displaySaveSettings() {
   prefs.putInt("dispPage2", (int)secondPage);
   prefs.putBool("dispAuto", disp.autoRotate);
   prefs.putInt("dispBright", (int)disp.brightness);
+  prefs.putUChar("dispBright2", secondBrightPct);
 }
 
 void displayLoadSettings() {
@@ -14937,6 +14953,9 @@ void displayLoadSettings() {
   int bright = prefs.getInt("dispBright", 80);
   if (bright < 0 || bright > 100) bright = 80;
   disp.brightness = (uint8_t)bright;
+  int sb = prefs.getInt("dispBright2", (int)TFT2_BRIGHT_DEFAULT);
+  if (sb < 0 || sb > 100) sb = (int)TFT2_BRIGHT_DEFAULT;
+  secondBrightPct = (uint8_t)sb;
   // v5.10.3：副屏常驻页面（-1 = 跟随主屏镜像；旧版本无此键时默认跟随）
   int sp = prefs.getInt("dispPage2", -1);
   if (sp < -1 || sp >= (int)DPAGE_COUNT) sp = -1;
@@ -16500,6 +16519,7 @@ void cmdDispQuery() {
   j += "\",\"secondMirror\":"; j += (secondPage < 0) ? "true" : "false";
   j += ",\"auto\":"; j += disp.autoRotate ? "true" : "false";
   j += ",\"bright\":"; j += String((int)disp.brightness);
+  j += ",\"secondBright\":"; j += String((int)secondBrightPct);
   j += ",\"width\":160,\"height\":128,\"pages\":8";
   j += ",\"sprite\":"; j += disp.canvasReady ? "true" : "false";
   j += ",\"psram\":";  j += psramFound() ? "true" : "false";
@@ -16713,6 +16733,7 @@ void cmdDisp(const String& args) {
   int newPage = (int)disp.page;
   bool newAuto = disp.autoRotate;
   int newBright = (int)disp.brightness;
+  int newSecondBright = (int)secondBrightPct;
   int newSecond = (int)secondPage;
   int newGame = (int)gameSel;
   int newPcStyle = (int)pcStyle;
@@ -16776,6 +16797,10 @@ void cmdDisp(const String& args) {
       int bv = 0;
       if (!parseIntStrict(v, bv) || bv < 0 || bv > 100) { txErr("bad bright"); return; }
       newBright = bv;
+    } else if (k == "bright2" || k == "brightness2" || k == "secondbright") {
+      int bv = 0;
+      if (!parseIntStrict(v, bv) || bv < 0 || bv > 100) { txErr("bad bright2"); return; }
+      newSecondBright = bv;
     } else if (k == "game") {
       String lv = v;
       lv.toLowerCase();
@@ -16836,6 +16861,7 @@ void cmdDisp(const String& args) {
 
   disp.autoRotate = newAuto;
   disp.brightness = (uint8_t)newBright;
+  secondBrightPct = (uint8_t)newSecondBright;
   displayApplyBrightness();
   if (pcStyleChanged) {
     pcStyle = (uint8_t)newPcStyle;
