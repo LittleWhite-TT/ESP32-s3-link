@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.10.2"`，`FW_PROTOCOL 13`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.10.2 仅升级版本号并精简在线配置工具 / 修复其布局（固件功能与接线同 v5.10.1，protocol 13 不变）；v5.10.1 修复 v5.10.0 在 Arduino 下编译失败（`struct AnimStoreHeader;` 前向声明）；v5.10.0 新增游戏 3 套仪表 + 参数显隐 + 三连击设置页、主机 / 网络各 4 套仪表板、音乐 9 套样式 + 参数显隐、时钟中心模块菜单、代码编译与极光动画重做、离线 GIF 撕裂修复（接收 / 显示双缓冲）；v5.9.3 增加 HID 锁定屏幕提示并加固编码器解码表（DRAM）与 pc-agent 自动恢复；v5.9.2 修复动态屏保 GIF / 离线动画卡顿；v5.9.1 修复桌面助手通知弹窗频闪并重设计弹窗外观；v5.9.0 自定义 8MB 分区（双 OTA 槽 + LittleFS 2.625MB）支持 OTA 无线升级与回滚、离线动画保存、情景配置 Profiles / Scenes、设备内置 HTTP 桌面助手（通知 / 番茄钟 / 待办 / 快捷文本）；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.10.3"`，`FW_PROTOCOL 13`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.10.3 新增第二块同规格 ST7735S 副屏常驻显示（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`，默认跟随主屏镜像，菜单「副屏常驻」或 `DISP second=...` 可固定显示任意页面，`TFT2_ENABLE 0` 可关闭恢复单屏，见 8.5）以及主机 / 音乐 / 时钟 / 倒计时 / 秒表新样式；v5.10.2 仅升级版本号并精简在线配置工具 / 修复其布局（固件功能与接线同 v5.10.1，protocol 13 不变）；v5.10.1 修复 v5.10.0 在 Arduino 下编译失败（`struct AnimStoreHeader;` 前向声明）；v5.10.0 新增游戏 3 套仪表 + 参数显隐 + 三连击设置页、主机 / 网络各 4 套仪表板、音乐 9 套样式 + 参数显隐、时钟中心模块菜单、代码编译与极光动画重做、离线 GIF 撕裂修复（接收 / 显示双缓冲）；v5.9.3 增加 HID 锁定屏幕提示并加固编码器解码表（DRAM）与 pc-agent 自动恢复；v5.9.2 修复动态屏保 GIF / 离线动画卡顿；v5.9.1 修复桌面助手通知弹窗频闪并重设计弹窗外观；v5.9.0 自定义 8MB 分区（双 OTA 槽 + LittleFS 2.625MB）支持 OTA 无线升级与回滚、离线动画保存、情景配置 Profiles / Scenes、设备内置 HTTP 桌面助手（通知 / 番茄钟 / 待办 / 快捷文本）；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -10,6 +10,7 @@
 > - 蜂鸣器接 **无源蜂鸣器**，由 `tone()` 驱动。
 > - v4.0.0 / v5.x 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
 >   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128，8 页中文界面（设备状态 / 电脑状态 / 天气 / 动态屏保 / 网络信息 / 仅手柄模式的游戏模式 / 音乐中心 / 时钟中心，v5.4.0 起）。
+> - **v5.10.3 可选第二块同规格 ST7735S 副屏**：与屏幕 1 共用 `SCL→GPIO39`、`SDA→GPIO40`、`DC→GPIO42`、`RES→GPIO47`、`3V3`、`GND`，第二块单独接 `CS→GPIO38`、`BLK→GPIO48`（见 8.5；不接副屏或把 `TFT2_ENABLE` 改为 `0` 即为单屏）。
 > - v5.0.0+ 的 **WiFi 使用 ESP32-S3 模组内置天线（2.4GHz）**，**不需要额外接线，也不占用任何 GPIO**；不配置 WiFi 也能离线使用
 >   （v5.1.0 的 DiRT Rally 2.0 游戏仪表用 UDP 20778；v5.3.0 的欧卡2 / CS2 遥测用 UDP 20779，均由同一 WiFi 接收，不需要额外接线）。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
@@ -46,7 +47,9 @@
 | TFT DC / RS | `TFT_DC_PIN` | **GPIO42** | 输出 | — | 数据 / 命令选择，接模块 `DC`/`RS` |
 | TFT RES / RST | `TFT_RST_PIN` | **GPIO47** | 输出 | 低 | 硬件复位，接模块 `RES`/`RST` |
 | TFT BLK / LED | `TFT_BL_PIN` | **GPIO1** | 输出 (PWM) | 高 | 背光 PWM 调光；`-1` = 不占用 GPIO（BLK 直接接 3V3） |
-| TFT 电源 | — | **3V3 / GND** | 电源 | — | 模块 `VCC` 接 **3.3V**（不要接 5V），`GND` 接 GND |
+| 副屏 TFT CS（v5.10.3） | `TFT2_CS_PIN` | **GPIO38** | 输出 | 低 | 第二块 ST7735S 片选（`TFT2_ENABLE` 默认 1） |
+| 副屏 TFT BLK / LED（v5.10.3） | `TFT2_BL_PIN` | **GPIO48** | 输出 (PWM) | 高 | 第二块背光 PWM，与屏幕 1 同步调光；`-1` = 不单独控制（接 3V3 或与屏幕 1 共用 GPIO1 时改 `TFT_BL_PIN`） |
+| TFT 电源 | — | **3V3 / GND** | 电源 | — | 两块模块的 `VCC` 都接 **3.3V**（不要接 5V），`GND` 共地 |
 
 ---
 
@@ -290,8 +293,45 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 
 - TFT 使用的 GPIO39、GPIO40、GPIO41、GPIO42、GPIO47、GPIO1 已避开
   GPIO26–37（Flash / Octal PSRAM）、GPIO19/20（USB）、GPIO0/3/45/46（Strapping）与 GPIO43/44（UART0）。
+- v5.10.3 的第二块屏使用 **GPIO38（CS）** 与 **GPIO48（BLK）**，同样避开上述保留引脚；不接副屏时这两个引脚可作它用（或把 `TFT2_ENABLE` 设为 `0` 并删除接线）。部分开发板把板载 RGB 灯接在 GPIO48（个别在 GPIO38），若接副屏后板载灯跟着闪，可换空闲引脚或在代码里改 `TFT2_CS_PIN` / `TFT2_BL_PIN`。
 - 如果要把 TFT 改到别的引脚，请同步检查第 12 节的 GPIO 注意事项，并避免与按键、编码器、蜂鸣器冲突。
-- v5.x 的 WiFi（在线天气 / NTP / v5.1 游戏模式 UDP 20778）使用模组内置天线，不需要外接天线，也不占用任何 GPIO；GPIO38 等剩余引脚保持空闲。
+- v5.x 的 WiFi（在线天气 / NTP / v5.1 游戏模式 UDP 20778）使用模组内置天线，不需要外接天线，也不占用任何 GPIO。
+
+### 8.5 第二块屏幕 / 副屏常驻（v5.10.3）
+
+v5.10.3 支持再挂一块**同规格 1.8 寸 ST7735S（128×160，横屏 160×128，8 脚 SPI）** 作为副屏，与主屏共用一条 SPI 总线，只多占 2 个 GPIO。
+
+| 副屏模块引脚 | 接到 ESP32-S3 | 说明 |
+| --- | --- | --- |
+| `GND` | **GND** | 与开发板、主屏共地 |
+| `VCC` | **3V3** | 只接 3.3V，**不要接 5V**（两块屏各接 3V3，总电流仍很小） |
+| `SCL` / `SCK` | **GPIO39**（与主屏并联） | 共用硬件 SPI2 时钟（`TFT_SCLK_PIN`） |
+| `SDA` / `MOSI` | **GPIO40**（与主屏并联） | 共用硬件 SPI2 数据（`TFT_MOSI_PIN`） |
+| `DC` / `RS` | **GPIO42**（与主屏并联） | 数据 / 命令（`TFT_DC_PIN`） |
+| `RES` / `RST` | **GPIO47**（与主屏并联） | 共用复位（`TFT_RST_PIN`）；第二块屏用 `init_without_reset()` 初始化（ST7735S 初始化指令自带 SWRESET，不会复位主屏） |
+| `CS` | **GPIO38**（副屏独占） | 片选（`TFT2_CS_PIN`） |
+| `BLK` / `LED` | **GPIO48**（副屏独占） | 背光 PWM（`TFT2_BL_PIN`，与主屏亮度同步） |
+
+```
+ESP32-S3                     主屏 ST7735S        副屏 ST7735S（v5.10.3）
+  GND  ─────────────────────── GND ────────────── GND
+  3V3  ─────────────────────── VCC ────────────── VCC   （均为 3.3V，切勿接 5V）
+  GPIO39 ──┬────────────────── SCL / SCK ──────── SCL / SCK
+  GPIO40 ──┼────────────────── SDA / MOSI ─────── SDA / MOSI
+  GPIO42 ──┼────────────────── DC / RS ────────── DC / RS
+  GPIO47 ──┼────────────────── RES / RST ──────── RES / RST
+  GPIO41 ──┘────────────────── CS
+  GPIO38 ──────────────────────────────────────── CS
+  GPIO1  ────────────────────── BLK / LED
+  GPIO48 ──────────────────────────────────────── BLK / LED
+```
+
+- **默认跟主屏镜像**：`secondPage = -1`（NVS `dispPage2` 默认 `-1`）时副屏与主屏显示完全相同的内容，包括开机动画、菜单 / 选择器、弹窗、通知 / OTA 浮层与自定义 / 离线动画。
+- **副屏常驻页面**：在系统菜单（或各页面快捷菜单）选「副屏常驻」，或用 `DISP second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7`，可让副屏固定显示某一页面（`0..7`，对应主屏 8 页）；之后主屏切页、打开菜单、弹窗、通知 / OTA 浮层、秒表 / 倒计时全屏都不影响副屏，编码器双击只切主屏。`DISP second=follow`（或 `-1`）恢复镜像。
+- **副屏动画页**：主屏不在动画页时，若有电脑推来的自定义帧则显示最新帧；否则若已保存离线 GIF（PSRAM 整段缓存可用）由副屏按设定帧率独立循环播放；都没有时播放内置动画。
+- **编译开关**：固件开头 `#define TFT2_ENABLE 1` 默认启用副屏；改成 `0` 即恢复单屏（不再占用 / 初始化 GPIO38 / GPIO48，副屏相关逻辑不编译；`INFO?` 的 `display.second` 与 caps `second-screen` 仍随固件报告）。
+- **背光选项**：`TFT2_BL_PIN = 48` 默认独立 PWM；不想单独占 GPIO 时把副屏 `BLK` 接 3V3 并设 `TFT2_BL_PIN = -1`；想两块屏共用 GPIO1 调光则把 `TFT2_BL_PIN` 改成 `TFT_BL_PIN`（两块 `BLK` 并接 GPIO1）。
+- **注意**：SPI 时钟 40MHz 下并联两块屏，走线仍应尽量短（≤15cm）；若出现花屏，先缩短排线或把 `TFT_SPI_WRITE_HZ` 改回 `27000000`。
 
 ---
 
@@ -336,6 +376,8 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
    TFT DC  ──────┤ GPIO42                   │
    TFT RES ──────┤ GPIO47                   │
    TFT BLK ──────┤ GPIO1                    │
+   TFT2 CS ──────┤ GPIO38   （v5.10.3 副屏） │
+   TFT2 BLK ─────┤ GPIO48   （v5.10.3 副屏） │
                  │                          │
                  │  原生 USB 口 ── 电脑      │
                  └──────────────────────────┘
@@ -358,6 +400,7 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 | 2 | 电阻 | 220Ω–330Ω，LED 限流 |
 | 1 | 无源蜂鸣器 | 3.3V 无源压电式 |
 | 1 | **1.8 寸 ST7735S SPI TFT 模块** | 128×160，8 脚（GND/VCC/SCL/SDA/RES/DC/CS/BLK），3.3V；v4.0.0 / v5.1.0 可选（不接也能用，但看不到屏幕界面与游戏仪表） |
+| 可选 1 | 第二块 1.8 寸 ST7735S SPI TFT 模块（v5.10.3 副屏） | 同规格 8 脚，与主屏共用 SCL/SDA/DC/RES/3V3/GND，另接 `CS→GPIO38`、`BLK→GPIO48` |
 | 8 | 杜邦线（母对母或按需） | 接 TFT 模块 8 个引脚，建议 ≤ 15cm |
 | 1 | USB 数据线 | 能传数据，不是纯充电线 |
 | — | 杜邦线 / 洞洞板 / PCB | 按需 |
@@ -377,6 +420,7 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 6. 接蜂鸣器：正极→GPIO21，负极→GND。
 7. 接 TFT（可选）：`GND→GND`、`VCC→3V3`、`SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、
    `DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；再次确认 `VCC` 没有接到 5V。
+   如需 v5.10.3 副屏：再并一块同规格模块，`GND / VCC / SCL / SDA / DC / RES` 与主屏对应并联，`CS→GPIO38`、`BLK→GPIO48`（见 8.5）。
 8. 用万用表检查 **3V3 与 GND 之间没有短路**，并检查 TFT 的 `VCC`/`GND` 没有接反。
 9. 插 USB，确认电脑识别到 HID 键盘/手柄和 `COMx`。
 10. 用配置工具或串口监视器发 `PING`，应返回 `PONG`；发 `INFO?` 应看到 `"version":"5.8.2"`、`"protocol":11`、`"wifi":true`、`"pages":8`、`"product":"ESP32-S3 MacroPad"`、`"resetReason":...`、`caps` 含 `game-mode` / `enc-dblclick` / `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather` 等；发 `DISP?` 看 `present` 是否为 `true`、`pages` 是否为 8。
@@ -400,7 +444,8 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | GPIO0 | BOOT 按键 / 启动模式 | 不要接外设，避免上电拉低 |
 | GPIO45 / GPIO46 | 启动 strapping 引脚 | 不建议接外设 |
 | GPIO43 / GPIO44 | UART0 TX / RX（调试串口） | 尽量留给调试 |
-| GPIO1、GPIO39–42、GPIO47 | v4.0.0 / v5.x TFT 屏幕（BLK / SCL / MOSI / CS / DC / RST） | 接 TFT 后不要再接其他外设 |
+| GPIO1、GPIO39–42、GPIO47 | v4.0.0 / v5.x 主屏 TFT（BLK / SCL / MOSI / CS / DC / RST） | 接 TFT 后不要再接其他外设（SCL/MOSI/DC/RST 可与副屏并联） |
+| GPIO38、GPIO48 | v5.10.3 副屏 TFT（CS / BLK） | 接副屏后不要再接其他外设；部分开发板 GPIO48（或 GPIO38）接板载 RGB 灯 |
 | **GPIO3** | 启动 strapping（JTAG 信号源） | 本工程用于编码器 B 相，见下 |
 
 ### 关于 GPIO3（编码器 B 相）
@@ -409,7 +454,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 正常使用时没有问题，但**上电/复位瞬间不要按住编码器**，
   也不要让 DT 被持续拉低，否则可能影响启动时的 JTAG 信号源选择。
 - 如果遇到偶发启动异常，可以把编码器 B 相换到其他空闲 GPIO
-  （例如 GPIO38 等；注意 GPIO39–42、47、1 已被 TFT 占用，GPIO48 在部分开发板上接板载 RGB LED），
+  （例如 GPIO38 等；注意 GPIO39–42、47、1 已被主屏 TFT 占用，v5.10.3 起 GPIO38 / GPIO48 默认给副屏 TFT（`TFT2_ENABLE 0` 才释放），GPIO48 在部分开发板上接板载 RGB LED），
   并同步修改固件里的 `ENC_DT_PIN`。
 - 绝大多数情况下不需要改，正常插拔 USB 即可。
 
@@ -453,6 +498,10 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 红色和蓝色互换（红显示成蓝、黄显示成青） | 模块 RGB/BGR 顺序不同（v5.3.0 默认 0 时本批模块会出现；v5.3.1 已改为 1） | 在固件开头把 `TFT_RGB_ORDER` 在 `0` / `1` 之间切换（当前 v5.3.1 默认 `1`） |
 | 屏幕边缘有花屏 / 画面偏移 | 模块显存偏移不同 | 微调 `TFT_OFFSET_X`（常见 0 或 2）、`TFT_OFFSET_Y`（常见 0 或 1） |
 | 背光不能调 / 亮度 0 后全黑 | PWM 背光或亮度设为 0 | 用配置工具或 `DISP bright=80` 恢复；不用调光时 BLK 接 3V3 并设 `TFT_BL_PIN -1` |
+| 副屏不亮 / 白屏（v5.10.3） | 副屏 `CS` 没接 GPIO38、`BLK` 没接 GPIO48（或悬空）、共用线没并联、固件 `TFT2_ENABLE` 为 0 | 检查副屏 `CS→GPIO38`、`BLK→GPIO48`，`SCL/SDA/DC/RES` 与主屏并联、`VCC` 接 3V3；`DISP?` 看 `present` 与 `secondPage`，`INFO?` 看 `display.second` 是否为 `true`、caps 是否含 `second-screen` |
+| 副屏和主屏显示一样 / 不会常驻 | `secondPage = -1`（默认跟随主屏镜像） | 长按编码器 →「副屏常驻」选页面，或发 `DISP second=clock` 等；`DISP?` 确认 `secondPage` 为 0–7、`secondMirror:false`；`DISP second=follow` 恢复镜像 |
+| 副屏画面花屏 / 颜色错乱 | 两块屏并联后杜邦线过长、40MHz SPI 偏快 | 缩短排线（≤15cm），或把 `TFT_SPI_WRITE_HZ` 改回 `27000000` 重新编译；主屏仍正常而仅副屏异常时优先检查副屏 `CS`/`BLK` 接线 |
+| 接副屏后开发板板载 RGB 灯跟着闪 | 部分板子板载 RGB 灯接在 GPIO48（或 GPIO38） | 改 `TFT2_BL_PIN` / `TFT2_CS_PIN` 到空闲引脚并重新接线，或断开板载灯；不需要副屏时把 `TFT2_ENABLE` 设为 `0` |
 | 电脑状态 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 5.5）；想与配置工具共存用 `--yield-port` |
 | 屏幕不显示 WiFi / 天气 / 时间，NET 页提示未配置 | 未在配置工具填写 WiFi，或连接失败 | 在“WiFi 与在线数据”卡片填写 SSID / 密码并点“保存并应用 WiFi”；发 `WIFI?` 看 `state` / `err`（详见 `usage.zh-CN.md` 5.2） |
 | WiFi 一直“连接失败” | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 仅支持 2.4GHz；重新扫描并核对密码；看 `WIFI?` 的 `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
@@ -480,13 +529,14 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - 后台天气与看门狗（v5.8.2）：`weatherTaskMain()`（core 0 独立任务，`wxMutex` / `wxReqSnapshot` / `wxResult` 与配置代次 `wxConfigGeneration`）、`wxDecodeResult()`；`watchdogInit()` / `watchdogFeed()`（15 秒任务看门狗）；`resetDiagInit()` / `resetDiagBootSettled()`（`bootCount` / `crashStreak` / `safeMode`）；`initUsbIdentity()` 设置 USB 厂商名 / 产品名 / 序列号 `MP-xxxxxxxxxxxx`。
 - TFT 驱动：`MacroPadDisplay` 类（LovyanGFX `Panel_ST7735S` + `Bus_SPI` + `Light_PWM`）；
   初始化与设置：`displayInit()` / `displayLoadSettings()` / `displaySaveSettings()` / `displayApplyBrightness()`；
+  副屏常驻（v5.10.3）：`tft2`（`TFT2_CS_PIN=38` / `TFT2_BL_PIN=48`，`TFT2_ENABLE` 默认 1，`init_without_reset()` 初始化）、`canvas2` 独立离屏画布、`secondPage`（NVS `dispPage2`，`-1` 跟随主屏镜像 / `0..7` 固定页面）、`secondScreenTick()` 独立刷新、`displaySetSecondPage()`、`displayPushAnimFrameFrom()`；菜单选择器 `drawMenuSecondSelect()`（`UI_SECOND_SELECT`），串口 `DISP second=...` / `DISP?` 的 `secondPage/secondPageName/secondMirror`；
   页面管理与切页：`pageAllowedForCurrentMode()` / `nextAllowedPage()` / `displaySetPage()` / `cycleDisplayPage()`；
   页面绘制：`drawCurrentPage()`、`drawStatusPage()`、`drawPcPage()`、`drawWeatherPage()`、`drawAnimPage()`、`drawBuiltinAnim()`、`drawNetPage()`，
   以及游戏中心 `drawGamePage()`（分发 DiRT / 欧卡2 / CS2）、DiRT `drawGameWaiting()` / `drawGameDashboard()` / `gameDrawCarRear()`、`drawEts2Waiting()` / `drawEts2Dashboard()`、`drawCs2Waiting()` / `drawCs2Dashboard()`；内置动画 `drawAnimRain()` / `drawAnimCompile()` / `drawAnimWave()` / `drawAnimStars()` / `drawAnimBounce()`；
   刷新与启动画面：`displayTick()` / `drawSplashFrame()` / `displaySplashProgress()`；
   中文绘制与截断：`cnFont()`（`lgfx::fonts::efontCN_12`）/ `fitUtf8()`。
 - 系统菜单：`menuOpen()` / `menuRotate()` / `menuShortPress()` / `menuLongPress()` / `menuActivate()` / `drawMenuScreen()`
-  （UI 状态 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_EDIT / UI_CONFIRM`；页面选择子页面 `drawMenuPageSelect()` 只列出当前模式可用页）。
+  （UI 状态 `UI_NORMAL / UI_MENU / UI_PAGE_SELECT / UI_SECOND_SELECT / UI_EDIT / UI_CONFIRM`；页面选择子页面 `drawMenuPageSelect()` 只列出当前模式可用页；v5.10.3 副屏常驻子页面 `drawMenuSecondSelect()` 含「跟随主屏 / 镜像」与 8 页卡片）。
 - 开机动画风格：`bootAnimation()`（`BOOT_STYLE_COUNT = 4`，NVS `bootStyle`，菜单第 8 项 / `BOOT style=0..3|next|prev` 切换；固定播放，不可关闭）。
 - 游戏中心遥测：`gameTick()`（WiFi 已连接时监听 UDP `GAME_UDP_PORT = 20778` DiRT 原始包与 `PCGAME_UDP_PORT = 20779` pc-agent 的 ETS2/CS2 紧凑包 `PcGameEts2Packet` 48B / `PcGameCs2Packet` 36B）、
   `gameTelemetryFresh()` / `ets2TelemetryFresh()` / `cs2TelemetryFresh()` / `gameSelTelemetryFresh()`、`gameUdpStart()` / `gameUdpStop()`、`gameSelectSet()` / `gameCycleSel()` / `gameExitToNormalPage()`；
