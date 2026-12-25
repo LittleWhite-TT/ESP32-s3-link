@@ -4,15 +4,17 @@
 
 | 保留方式 | 位置 | 用途 |
 | --- | --- | --- |
-| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0` / `v5.3.0` / `v5.3.1` / `v5.4.0` / `v5.5.0` / `v5.6.0` / `v5.6.1` / `v5.6.2` / `v5.7.0` / `v5.8.0` / `v5.8.1` / `v5.8.2` / `v5.9.0` / `v5.9.1` / `v5.9.2` / `v5.9.3` / `v5.10.0` / `v5.10.1` / `v5.10.2` / `v5.10.3` / `v5.10.4`） | 完整可回溯，随时 `git checkout v5.1.0` |
+| Git tag | `git tag`（`v2.0-usb` / `v3.0.0` / `v4.0.0` / `v5.0.0` / `v5.1.0` / `v5.2.0` / `v5.3.0` / `v5.3.1` / `v5.4.0` / `v5.5.0` / `v5.6.0` / `v5.6.1` / `v5.6.2` / `v5.7.0` / `v5.8.0` / `v5.8.1` / `v5.8.2` / `v5.9.0` / `v5.9.1` / `v5.9.2` / `v5.9.3` / `v5.10.0` / `v5.10.1` / `v5.10.2` / `v5.10.3` / `v5.10.4` / `v5.10.5`） | 完整可回溯，随时 `git checkout v5.1.0` |
 | 文件归档 | `firmware/archive/<版本>/`、`pc-tool/archive/<版本>/` | 不装 git 也能直接拿到旧固件/旧网页 |
 | 发布页 | GitHub Releases（v5.8.2 起由 GitHub Actions 在 `v*` 标签自动构建） | 提供 `.bin` 应用固件、`-merged.bin` 全量镜像与 `SHA256SUMS.txt`；可用网页烧录器 `pc-tool/flasher.html` 一键烧录 |
 | 变更记录 | `CHANGELOG.md` | 每个大版本改了什么、有没有破坏性变更 |
 
-当前版本：**v5.10.4**（修复副屏背光过曝；固件与串口 **protocol 13** 自 v5.10.0 起保持不变：在 v5.10.3 的副屏常驻显示 + 新增主题 / 表盘样式 + 编码器双击优化基础上，新增副屏背光独立缩放 `secondBright`（NVS `dispBright2`，默认 50%）与 `DISP bright2=0..100`、`DISP? secondBright`、caps `second-bright`，配置工具新增「副屏背光比例」滑杆）。
-保留的旧版本：从 `v2.0-usb` 到 `v5.10.3` 的全部版本均保留 git tag，可随时检出；`v4.0.0`（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线）、`v3.0.0`（无屏幕）与 `v2.0-usb`（原始基线）另外归档在 `firmware/archive/` 与 `pc-tool/archive/`；`v5.8.2` 界面归档在 `pc-tool/archive/v5.8.2/`。
+当前版本：**v5.10.5**（修复音乐频谱无响应 / 所有音乐律动消失；固件仅版本号更新，核心修复在 `pc-agent.py` 的 WASAPI 回环自愈；固件与串口 **protocol 13** 自 v5.10.0 起保持不变，`CONFIG_VERSION 5` 不变：保留 v5.10.4 的副屏背光独立缩放 `secondBright`（NVS `dispBright2`，默认 50%）与 `DISP bright2=0..100`、`DISP? secondBright`、caps `second-bright`、配置工具「副屏背光比例」滑杆，以及 v5.10.3 的副屏常驻显示 + 新增主题 / 表盘样式 + 编码器双击优化）。
+保留的旧版本：从 `v2.0-usb` 到 `v5.10.4` 的全部版本均保留 git tag，可随时检出；`v4.0.0`（ST7735S 彩色屏幕 4 页 + `pc-agent.py`，离线）、`v3.0.0`（无屏幕）与 `v2.0-usb`（原始基线）另外归档在 `firmware/archive/` 与 `pc-tool/archive/`；`v5.8.2` 界面归档在 `pc-tool/archive/v5.8.2/`。
 
-> 当前版本 **v5.10.4**（副屏背光过曝修复）：不同批次 1.8 寸 ST7735S 模块背光亮度差异明显，同占空比下第二块屏明显更亮；副屏 PWM 占空比改为主屏亮度 × `secondBright` 百分比（NVS `dispBright2`，默认 **50%**，主屏 80% 时副屏约 40% 占空比），`TFT_BL_PIN` / `TFT2_BL_PIN` 独立生效（共用同一 PWM 引脚时不重复写）。串口 `DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`，非法值 `ERR:bad bright2`）实时调节并保存；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`；配置工具新增「副屏背光比例」滑杆（连接无 `second-bright` 的旧固件时隐藏），导出 / 导入与演示模式同步支持 `secondBright`。固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关同为 v5.10.4，protocol 13、`CONFIG_VERSION 5` 不变。
+> 当前版本 **v5.10.5**（音乐频谱无响应修复）：音乐中心歌名 / 歌词 / 进度正常但 16 段频谱全为 0、所有跟随节奏的律动动画停止；根因是 Windows 休眠恢复 / 切换默认播放设备后 `pc-agent.py` 的 WASAPI 回环流不报错却持续输出全 0（`MUSIC?` 仍显示 `audioActive:true`）。`AudioSpectrumCapture` 新增自愈：播放中连续 **3 秒**无音频信号自动重新打开默认扬声器回环；每秒核对默认扬声器，切换时立即重连；`snapshot()` 超过 **2.5 秒**无新数据将 `audioOk` 置为 `False`；`MusicBridge.poll()` 同步 `set_playing()`；重连写日志「音频频谱回环重新连接: …」（30 秒限频）。固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关同为 v5.10.5（固件仅版本号变化），protocol 13、`CONFIG_VERSION 5` 不变，无新增 NVS 键，全部设备设置保留。
+>
+> v5.10.4（历史 · 副屏背光过曝修复）：不同批次 1.8 寸 ST7735S 模块背光亮度差异明显，同占空比下第二块屏明显更亮；副屏 PWM 占空比改为主屏亮度 × `secondBright` 百分比（NVS `dispBright2`，默认 **50%**，主屏 80% 时副屏约 40% 占空比），`TFT_BL_PIN` / `TFT2_BL_PIN` 独立生效（共用同一 PWM 引脚时不重复写）。串口 `DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`，非法值 `ERR:bad bright2`）实时调节并保存；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`；配置工具新增「副屏背光比例」滑杆（连接无 `second-bright` 的旧固件时隐藏），导出 / 导入与演示模式同步支持 `secondBright`。固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关同为 v5.10.4，protocol 13、`CONFIG_VERSION 5` 不变。
 >
 > v5.10.3（历史 · 副屏常驻 + 新增主题）：支持第二块同规格 ST7735S（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`，`TFT2_ENABLE 0` 可关闭）；默认 `secondPage=-1` 跟随主屏镜像（与 v5.10.2 行为一致），菜单「副屏常驻」（完整菜单与各页面快捷菜单）或 `DISP second=follow|mirror|main|...|-1..7` 可固定显示任意页面并写入 NVS `dispPage2`；`DISP?` 追加 `secondPage/secondPageName/secondMirror`，`INFO?` 追加 `display.second:true` 与 caps `second-screen`，配置工具新增「副屏常驻显示」下拉框。新增主机监控 5 套（共 9 套）、音乐中心 8 套（共 17 套）、时钟中心 12 套表盘（共 19 套）、倒计时 / 秒表各 3 套宇航员表盘；`INFO?` 追加 `stopwatchStyles[]`，`DISP?` / `CLOCK?` 追加 `swStyle/swStyleName`（NVS `swStyle`）；编码器双击改为第一次松开后 520ms 内第二次按下即生效。固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关同为 v5.10.3，protocol 13、`CONFIG_VERSION 5` 不变。
 >
@@ -62,7 +64,7 @@ pc-tool/
 > 归档目录里的 `.ino` 保持“父文件夹名 = 文件名”，所以 **旧版固件可以直接用 Arduino IDE 打开并烧录**，
 > 不需要改名，也不需要挪位置。
 >
-> 归档目录里的旧固件保持发布时的原样；当前 `firmware/ESP32-S3-MacroPad/` 为 v5.10.4 固件。
+> 归档目录里的旧固件保持发布时的原样；当前 `firmware/ESP32-S3-MacroPad/` 为 v5.10.5 固件。
 > v4.0.0 已归档到 `firmware/archive/v4.0.0/` 与 `pc-tool/archive/v4.0.0/`；v5.0.0 ~ v5.8.1 是同大版本内的早期版本（git tag 可检出），
 > 下一次大版本发布时会把 v5.x 也归档到 `archive/`。
 >
@@ -80,14 +82,14 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
 
 | 界面版本 | 对应固件 | 实现方式 |
 | --- | --- | --- |
-| `v5.10.4`（默认） | 5.x（当前 `v5.10.4`：副屏背光独立缩放 `secondBright` / `DISP bright2=` / 配置工具「副屏背光比例」滑杆 + v5.10.3 副屏常驻显示 + 新增主题 / 表盘样式 + 编码器双击优化 + v5.10.2 界面精简与布局修复 + v5.10.0 页面样式面板 / 游戏三连击设置 / 音乐参数显隐 / 时钟中心 / 离线 GIF 撕裂修复 / 分组标签页 / 快速查找） | 直接使用 `pc-tool/config-tool.html`（当前界面） |
-| `v5.10.3` / `v5.10.2` / `v5.10.1` | 5.x（`v5.10.3`：副屏常驻 + 新增主题；`v5.10.2`：界面精简 + 布局修复；`v5.10.1`：修复 v5.10.0 编译失败 + pc-agent 助手开关） | 这些版本界面未单独归档，继续使用当前 `v5.10.4` 界面（按 caps 隐藏旧固件不支持的「副屏背光比例」滑杆，兼容 5.x 固件） |
+| `v5.10.5`（默认） | 5.x（当前 `v5.10.5`：音乐频谱自愈在 pc-agent；界面同 v5.10.4：副屏背光独立缩放 `secondBright` / `DISP bright2=` / 配置工具「副屏背光比例」滑杆 + v5.10.3 副屏常驻显示 + 新增主题 / 表盘样式 + 编码器双击优化 + v5.10.2 界面精简与布局修复 + v5.10.0 页面样式面板 / 游戏三连击设置 / 音乐参数显隐 / 时钟中心 / 离线 GIF 撕裂修复 / 分组标签页 / 快速查找） | 直接使用 `pc-tool/config-tool.html`（当前界面） |
+| `v5.10.4` / `v5.10.3` / `v5.10.2` / `v5.10.1` | 5.x（`v5.10.4`：副屏背光比例；`v5.10.3`：副屏常驻 + 新增主题；`v5.10.2`：界面精简 + 布局修复；`v5.10.1`：修复 v5.10.0 编译失败 + pc-agent 助手开关） | 这些版本界面未单独归档，继续使用当前 `v5.10.5` 界面（按 caps 隐藏旧固件不支持的「副屏背光比例」滑杆，兼容 5.x 固件） |
 | `v5.8.2` | 5.x（`v5.8.2`：异步天气 + 4 种开机动画风格 + 看门狗 / 重启诊断 / 安全模式 + WiFi 十六进制凭据 + USB 身份） | 同一页面加 `?ui=v5.8.2`，用 iframe 载入冻结的 `pc-tool/archive/v5.8.2/config-tool.html` |
 | `v4.0.0` | 4.x（`v4.0.0`：带屏幕、无 WiFi、4 页） | 同一页面加 `?ui=v4.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v4.0.0/config-tool.html` |
 | `v3.0.0` | 3.x（`v3.0.0`，无屏幕） | 同一页面加 `?ui=v3.0.0`，用 iframe 载入冻结的 `pc-tool/archive/v3.0.0/config-tool.html` |
 | `v2.0-usb` | 2.x（原始 `v2.0-usb`） | 同一页面加 `?ui=v2.0-usb`，用 iframe 载入冻结的 `pc-tool/archive/v2.0-usb/config-tool.html` |
 
-- 切换后地址栏会带上 `?ui=v5.8.2` / `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新/收藏保持当前界面；切回 `v5.10.4` 会去掉该参数。
+- 切换后地址栏会带上 `?ui=v5.8.2` / `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新/收藏保持当前界面；切回 `v5.10.5` 会去掉该参数。
   `v5.8.2` 界面兼容 v5.0.0+ 固件（按 `caps` 隐藏 / 禁用旧固件不支持的功能：
   - 无 `boot-styles`（v5.8.1 及更早）：隐藏“开机动画样式”下拉，不发送 `BOOT` 命令；
   - 无 `wifi-hex`（v5.8.1 及更早）：`WIFI` 自动回退到明文 `ssid/pass/city/tz` 字段，并恢复禁止分号的校验；
@@ -98,9 +100,9 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
   并提供“切换到对应界面”按钮。
 - 通过 `git checkout v5.2.0`、`git checkout v5.1.0`、`git checkout v5.0.0`、`git checkout v4.0.0`、`git checkout v3.0.0`、`git checkout v2.0-usb` 或直接打开
   `pc-tool/archive/<版本>/config-tool.html` 仍然可以单独使用旧版工具。
-- `pc-agent.py` 只随当前最新版提供（v5.10.4），**没有历史版本**；它只与 v4.0.0+ 固件通信
+- `pc-agent.py` 只随当前最新版提供（v5.10.5），**没有历史版本**；它只与 v4.0.0+ 固件通信
   （握手时检查 `INFO?` 的 `protocol>=3` 与 `caps` 含 `display`，旧固件会提示升级并以退出码 2 退出）。
-  各版本 `protocol`：v4.0.0 = `3`，v5.0.0 = `4`，v5.1.0 / v5.2.0 = `5`，v5.3.0 / v5.3.1 = `6`，v5.4.0 = `7`，v5.5.0 = `8`，v5.6.0 = `9`，v5.6.1 ~ v5.8.1 = `10`，v5.8.2 = `11`，v5.9.0 ~ v5.9.1 = `12`，**v5.9.2 ~ v5.10.4 = `13`**；v5 固件保持 v4 命令兼容。`pc-agent.py` v5.8.2 会自动识别固件：
+  各版本 `protocol`：v4.0.0 = `3`，v5.0.0 = `4`，v5.1.0 / v5.2.0 = `5`，v5.3.0 / v5.3.1 = `6`，v5.4.0 = `7`，v5.5.0 = `8`，v5.6.0 = `9`，v5.6.1 ~ v5.8.1 = `10`，v5.8.2 = `11`，v5.9.0 ~ v5.9.1 = `12`，**v5.9.2 ~ v5.10.5 = `13`**；v5 固件保持 v4 命令兼容。`pc-agent.py` v5.8.2 会自动识别固件：
   连接 v4.0.0 固件（`protocol 3`、无 `aqi` 能力位）时 `WEA` 只发 v4 认识的字段（省略 `wind` / `aqi` / `pm25`，
   因为 v4 对未知字段返回 `ERR:unknown field`）；连接 v5.0.0 / v5.1.0 固件时才带上风速 / AQI / PM2.5。
 
@@ -133,6 +135,7 @@ https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html
   - v5.8.2 新增 `bootStyle`（开机动画风格 0–3，默认 0 经典霓虹）、`bootCount`（启动次数）、`crashStreak`（连续异常重启次数）；移除 `bootAnim`（开机动画固定播放，旧键被忽略）。`CONFIG_VERSION` 保持 5。
   - v5.10.3 新增 `dispPage2`（副屏常驻页面：`-1` 跟随主屏镜像，`0..7` 固定显示对应页面，默认 `-1`）与 `swStyle`（秒表表盘样式，默认 `0` 经典秒表）；均为追加键，`FACTORY` 会清空并回到默认值。
   - v5.10.4 新增 `dispBright2`（副屏背光比例 0–100，默认 `50`，副屏占空比 = 主屏亮度对应占空比 × 该百分比）；追加键，`FACTORY` 会清空并回到默认 50%。
+  - v5.10.5 未新增 NVS 键（固件仅版本号更新）；`dispPage2` / `dispBright2` 等全部设置保留。
   - 旧固件不认识这些键、读取时会忽略，不会因此报错或清空按键配置；再次烧回 v5.x 时设置仍然保留。
   - v5.x 的 `FACTORY` 恢复出厂（`prefs.clear()`）会把这些键连同 WiFi 账号密码 / 在线天气 / 开机动画样式 / LED 开关一起清除并重启
     （`dispPage` 回到第 0 页、亮度 80、不自动轮播；WiFi 需重新配置）。v4 及更早固件的 `FACTORY` 同样基于 `prefs.clear()`，

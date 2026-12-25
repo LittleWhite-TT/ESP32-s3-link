@@ -1,7 +1,9 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.10.4）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.10.5）
 
-本目录是“增高架按键项目”的最新版本（**v5.10.4**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
-v5.10.4 修复**第二块副屏过曝**：不同批次 1.8 寸 ST7735S 模块背光亮度差异明显，同亮度设置下副屏明显更亮 / 过曝；现在副屏背光占空比独立按主屏亮度的百分比缩放（默认 **50%**，主屏 80% 时副屏实际约 40%），串口 `DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`）或配置工具「副屏背光比例」滑杆可实时微调并保存到 NVS `dispBright2`；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`。保留 v5.10.3 全部副屏常驻与主题样式功能，串口 **protocol 13**、`CONFIG_VERSION 5` 不变。详见下文「[v5.10.4 副屏背光比例](#v5104-副屏背光比例)」。
+本目录是“增高架按键项目”的最新版本（**v5.10.5**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.10.5 修复**音乐频谱无响应**：音乐中心歌名 / 歌手 / 歌词 / 进度都正常，但 16 段频谱全部为 0、所有跟随音乐律动的动画停止。根因是 Windows 从休眠 / 低功耗恢复或切换默认播放设备后，`pc-agent.py` 的 WASAPI 回环流可能不报错却一直只输出全 0（`MUSIC?` 仍显示 `audioActive:true`）。v5.10.5 的 `pc-agent.py` 为 `AudioSpectrumCapture` 加入自愈：播放中连续 3 秒无音频信号自动重新打开默认扬声器回环、每秒核对默认扬声器并在切换时立即重连、超过 2.5 秒无新数据时把 `audioActive` 置为 `false`；无需重启电脑或 pc-agent 即可恢复律动。固件仅版本号更新，保留 v5.10.4 的副屏背光比例与 v5.10.3 的副屏常驻 / 主题样式功能，串口 **protocol 13**、`CONFIG_VERSION 5` 不变。详见下文「[v5.10.5 音乐频谱无响应修复](#v5105-音乐频谱无响应修复)」。
+
+v5.10.4（历史）修复**第二块副屏过曝**：不同批次 1.8 寸 ST7735S 模块背光亮度差异明显，同亮度设置下副屏明显更亮 / 过曝；现在副屏背光占空比独立按主屏亮度的百分比缩放（默认 **50%**，主屏 80% 时副屏实际约 40%），串口 `DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`）或配置工具「副屏背光比例」滑杆可实时微调并保存到 NVS `dispBright2`；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`。详见下文「[v5.10.4 副屏背光比例](#v5104-副屏背光比例)」。
 
 v5.10.3（历史）新增**副屏常驻显示（第二块 ST7735S，共用 SPI，`CS→GPIO38` / `BLK→GPIO48`）**：默认仍跟随主屏镜像，系统菜单「副屏常驻」（完整菜单与各页面快捷菜单）或 `DISP second=...` 可让副屏固定显示任意页面，主屏切页 / 菜单 / 弹窗 / 通知 / OTA 浮层 / 秒表倒计时全屏都不影响副屏，编码器双击只切主屏；副屏动画页支持电脑推帧与离线 GIF 独立循环播放。同时新增主机监控 5 套（共 9 套）、音乐中心 8 套（共 17 套）、时钟中心 12 套表盘（共 19 套）、倒计时 / 秒表各 3 套宇航员表盘，并优化编码器双击判定（第一次松开后 520ms 内第二次按下即生效）。保留 v5.10.2 全部布局与旧样式，串口 **protocol 13**、`CONFIG_VERSION 5` 不变。详见下文「[v5.10.3 副屏常驻显示与新增内容](#v5103-副屏常驻显示与新增内容)」。
 
@@ -54,7 +56,7 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 > 在线网页烧录工具（v5.8.2 新增，Chrome / Edge，Web Serial + esptool-js）：
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>
 >
-> 在线工具只有一个链接；默认展示 **v5.10.4** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
+> 在线工具只有一个链接；默认展示 **v5.10.5** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
 > `v5.8.2`（v5.0.0~v5.8.2 固件，如需 5.8.2 旧界面）、`v4.0.0`（4.x，带屏幕、无 WiFi）、`v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面；下拉框只显示版本号。
 
 ---
@@ -63,10 +65,10 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.10.4（USB HID 三模式 + 可选设备端 WiFi 在线天气 / NTP / 游戏遥测 + ST7735S 8 页中文界面 + 可选第二块 ST7735S 副屏常驻显示与独立背光比例 + 4 种开机动画 + 天气 / 主机 / 音乐 / 时钟多套动态样式 + 15 个内置动画 + 游戏中心 3 套仪表 + OTA 无线升级 + LittleFS 离线动画 + 情景配置 + 桌面助手；protocol 13） |
-| `pc-tool/config-tool.html` | 电脑端配置界面（v5.10.4），用 Chrome/Edge 打开，通过 USB 串口读写设备：宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发 / 声音 / 设备状态与布局 / 屏幕与动画（含页面样式面板、副屏常驻显示、副屏背光比例、GIF 与图片推流、离线动画、开机动画风格）/ 网络与升级（WiFi、OTA）/ 情景与助手 / 备份与重置，带跨标签页快速查找与演示模式（GIF ≤10 帧） |
-| `pc-tool/flasher.html` + `pc-tool/vendor/esptool-js.js` | 网页烧录工具（v5.10.4）：Chrome / Edge 通过 Web Serial + esptool-js 从 `pc-tool/firmware/` 镜像或 GitHub Release 选择版本下载 `-merged.bin`（或选择本地文件）从 `0x0` 烧录，无需安装 Arduino IDE 或 Python |
-| `pc-tool/pc-agent.py` / `pc-tool/pc-agent-switch.pyw` | 电脑端伴侣与助手开关（v5.10.4，Python 3）：经 USB 串口向屏幕推送电脑状态 / 天气 / 游戏遥测桥接 / SMTC 音乐与 WASAPI 16 段频谱，支持 `--yield-port`、`--log-file` 等；助手开关可启动 / 暂停伴侣并管理开机自启 |
+| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.10.5（USB HID 三模式 + 可选设备端 WiFi 在线天气 / NTP / 游戏遥测 + ST7735S 8 页中文界面 + 可选第二块 ST7735S 副屏常驻显示与独立背光比例 + 4 种开机动画 + 天气 / 主机 / 音乐 / 时钟多套动态样式 + 15 个内置动画 + 游戏中心 3 套仪表 + OTA 无线升级 + LittleFS 离线动画 + 情景配置 + 桌面助手；protocol 13） |
+| `pc-tool/config-tool.html` | 电脑端配置界面（v5.10.5），用 Chrome/Edge 打开，通过 USB 串口读写设备：宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发 / 声音 / 设备状态与布局 / 屏幕与动画（含页面样式面板、副屏常驻显示、副屏背光比例、GIF 与图片推流、离线动画、开机动画风格）/ 网络与升级（WiFi、OTA）/ 情景与助手 / 备份与重置，带跨标签页快速查找与演示模式（GIF ≤10 帧） |
+| `pc-tool/flasher.html` + `pc-tool/vendor/esptool-js.js` | 网页烧录工具（v5.10.5）：Chrome / Edge 通过 Web Serial + esptool-js 从 `pc-tool/firmware/` 镜像或 GitHub Release 选择版本下载 `-merged.bin`（或选择本地文件）从 `0x0` 烧录，无需安装 Arduino IDE 或 Python |
+| `pc-tool/pc-agent.py` / `pc-tool/pc-agent-switch.pyw` | 电脑端伴侣与助手开关（v5.10.5，Python 3）：经 USB 串口向屏幕推送电脑状态 / 天气 / 游戏遥测桥接 / SMTC 音乐与 WASAPI 16 段频谱（v5.10.5 起回环带静音 / 切换设备自愈），支持 `--yield-port`、`--log-file` 等；助手开关可启动 / 暂停伴侣并管理开机自启 |
 | `.github/workflows/build.yml` | push / PR 自动用 arduino-cli（`esp32:esp32@3.3.11` + `LovyanGFX@1.2.28`）编译固件；推送 `v*` 标签时自动构建 `ESP32-S3-MacroPad-vX.Y.Z.bin`、`-merged.bin` 与 `SHA256SUMS.txt` 并创建 GitHub Release，同时把产物与 `manifest.json` / `latest.json` / `versions.json` 镜像到 `firmware-dist` 分支与 `main` 的 `pc-tool/firmware/` |
 | `pc-tool/install-autostart.ps1` | **v5.1.0 新增**：一键安装 / 卸载 `pc-agent.py` 开机自启（默认共享串口、隐藏窗口运行；`-Remove` 卸载） |
 | `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v4.0.0` 带屏幕离线版、`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
@@ -83,6 +85,16 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 ---
 
 ## 2. 这一版改了什么
+
+### v5.10.5 音乐频谱无响应修复
+
+**问题现象（v5.10.5）**：音乐中心歌名、歌手、歌词、进度都正常，但 16 段频谱全部为 0，播放 / 暂停 / 切歌时所有跟随节奏的律动动画（流光唱片光环、频谱柱、节拍光晕、VU 表等）都不动。串口 `MUSIC?` 返回 `active:true, playing:true, audioActive:true` 却 `level:0, beat:0, spectrum:[0,0,…]`。
+
+**根因**：固件端频谱计算与绘制无问题，问题在电脑端 `pc-agent.py` 的 WASAPI 回环采集（`soundcard` + `numpy`）：Windows 从休眠 / 低功耗恢复或切换默认播放设备后，旧的 `AudioSpectrumCapture` 回环流可能不抛异常、却一直只输出全 0，并且仍把 `audioActive` 报为 `true`。现场系统事件日志显示 Windows 于 18:58:34 从低功耗状态恢复，pc-agent 18:59:01 启动后回环一直静音；独立探测脚本读取默认扬声器（Realtek）回环得到 `rms=0.132669`（其他输出设备为 0），重启 pc-agent 后 `MUSIC?` 立即恢复 `level:127, beat:171` 与非零 `spectrum`。
+
+- **pc-agent 自愈（v5.10.5）**：`AudioSpectrumCapture` 每秒核对默认扬声器（`id` 变化立即重连，不等待静音超时）；播放中连续 **3 秒**检测不到音频信号（`rms <= 1e-5`）自动重新打开默认扬声器回环流；`snapshot()` 距上次新数据超过 **2.5 秒**时把 `audio_ok` 置为 `False`（`MUSIC?` 的 `audioActive:false`）；`MusicBridge.poll()` 每次轮询调用 `set_playing()` 同步播放状态；重连清空旧平滑值并写日志「音频频谱回环重新连接: …」（30 秒限频）。
+- **固件**：仅版本号升到 `FW_VERSION "5.10.5"`，无逻辑改动；`protocol` 仍为 13，`CONFIG_VERSION` 保持 5，无新增 NVS 键，所有设备设置保持不变。
+- **配置工具 / 烧录工具 / 助手开关**：版本号统一为 **v5.10.5**，功能与 v5.10.4 相同（演示模式 `5.10.5-demo`）。
 
 ### v5.10.4 副屏背光比例
 
@@ -112,7 +124,7 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 v5.10.2 的在线配置工具把解释性文案从界面移到本节，界面只保留字段、按钮与必要状态：
 
-- **页头**：显示固件版本、工具版本与「演示 →」链接；页面标题下方的 **界面版本** 下拉框只列版本号（`v5.10.4` / `v5.8.2` / `v4.0.0` / `v3.0.0` / `v2.0-usb`），功能差异见 [`VERSIONS.md`](VERSIONS.md)。`?demo=1` 为演示模式，无需设备即可预览全套界面与流程。
+- **页头**：显示固件版本、工具版本与「演示 →」链接；页面标题下方的 **界面版本** 下拉框只列版本号（`v5.10.5` / `v5.8.2` / `v4.0.0` / `v3.0.0` / `v2.0-usb`），功能差异见 [`VERSIONS.md`](VERSIONS.md)。`?demo=1` 为演示模式，无需设备即可预览全套界面与流程。
 - **标签页**：桌面端 10 个标签页单行排列（宏按键 / 键盘映射 / 自定义快捷键 / 高级触发 / 声音 / 设备状态 / 屏幕与动画 / 网络与升级 / 情景与助手 / 备份与重置）；窗口 ≤980px 自动折成 5 列 2 行，≤620px 折成 2 列 5 行。
 - **快速查找**：标签页上方的搜索框可跨全部标签页查找设置（如输入“亮度”“GIF”“WiFi”），点击结果直接跳到对应卡片。
 - **屏幕与动画**：
@@ -649,6 +661,7 @@ Arduino IDE → **Tools** 菜单：
   `wxInterval`（5–120，默认 15）/ `tz`（默认 `CST-8`）/ `ledOn` / `bootAnim`（v5.1.0 未新增 NVS 键）。
 - v5.10.3 新增键：`dispPage2`（副屏常驻页面：`-1` 跟随主屏镜像，`0..7` 固定显示对应页面，默认 `-1`）、`swStyle`（秒表表盘 0–3，默认 `0` 经典秒表）；均为追加键，旧固件会忽略。
 - v5.10.4 新增键：`dispBright2`（副屏背光比例 0–100，默认 `50`；副屏占空比 = 主屏亮度对应占空比 × 该百分比）；追加键，旧固件会忽略。
+- v5.10.5 未新增 NVS 键（固件仅版本号更新，全部设置保留）。
 
 升级 / 重刷固件会保留；执行 `FACTORY` 恢复出厂（或系统菜单“恢复出厂设置”）会执行 `prefs.clear()` 清除全部键并重启：
 WiFi 账号密码、在线天气、屏幕页面 / 亮度 / 轮播、开机动画、LED 开关都会回到默认值，WiFi 需要重新配置。
@@ -787,7 +800,7 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 | 6 | 音乐中心（MUSIC，v5.10.3 共 17 套样式） | v5.8 原 6 套 + v5.10.0 频谱舞台 / 声波星球 / 复古磁带等共 9 套 + v5.10.3 复古卡片 / 复古磁带(新) / 宇宙星神 / 模拟声呐 / 绿野仙踪 / 调节器 / 赛博点整 / 赛博频段；歌名 / 歌手、平滑歌词、进度条与 16 段真实频谱律动；等待界面区分在线 / 离线 / 无 WiFi | `pc-agent.py` 音乐桥（Windows SMTC + 酷狗只读内存时间轴 + 网易云 LRC）→ UDP 20780 |
 | 7 | 时钟中心（CLOCK，v5.10.3 共 19 套表盘） | 原 7 套（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟）+ v5.10.3 便利贴 / 冷色调 / 喜庆节日 / 复古电子表 / 太空人一 / 太空人二 / 巨型月亮 / 绿色竹林 / 绿色调 / 赛博朋克 / 青黄色调 / 黑白调；常显日期、星期、秒级时间、农历、节假日；长按进入时钟中心模块菜单，秒表（4 表盘）/ 倒计时（7 动画）为独立全屏界面 | 设备 NTP 本地时间 + 内置 2020–2045 农历表；秒表 / 倒计时 / 蜂鸣由固件本地运行 |
 
-**操作速查（当前模式长按 / 菜单，v5.10.4 现状）：**
+**操作速查（当前模式长按 / 菜单，v5.10.5 现状）：**
 - **动态屏保页长按** → 打开 15 个内置动画选择器（2×3 卡片分页，共 3 页）：旋转选择 / 到页边缘自动翻页、短按播放并回到屏保、长按返回（不清自定义帧）。选择内置动画会清除自定义帧。
 - **天气页长按** → 首项「天气样式」短按循环 晴空卡片 → 动态天空 → 气象仪表 → 雷达回波（写入 NVS `wxStyle`，立即生效）；其余为在线天气开关、立即刷新、显示页面、**副屏常驻**、全部设置、退出。
 - **时钟中心长按** → 打开「时钟中心」大卡片模块菜单（v5.10.0 起）：**秒表**（进入独立秒表全屏，4 种表盘）/ **倒计时**（进入独立倒计时全屏，7 种动画）/ **时钟设置**（表盘样式 19 套、倒计时时长、倒计时动画、秒表表盘、报警音效、结束报警、计时蜂鸣、日历样式、副屏常驻、全部设置）/ **全部设置**（完整系统菜单）。倒计时 / 秒表界面内**单击暂停 / 继续，长按退回时钟表盘**。游戏页内三连击编码器进入该游戏专属设置页（仪表样式 + 参数显隐）。
@@ -1072,9 +1085,9 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
 - 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.10.4）
+### 5.5 电脑端伴侣 pc-agent.py（v5.10.5）
 
-`pc-tool/pc-agent.py`（v5.10.4）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+`pc-tool/pc-agent.py`（v5.10.5）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
 v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
 设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
@@ -1128,7 +1141,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
 | `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
 | `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
-| `--version` | — | 显示 `pc-agent.py 5.10.4` |
+| `--version` | — | 显示 `pc-agent.py 5.10.5` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
@@ -1260,11 +1273,11 @@ python pc-tool/pc-agent.py --yield-port
    - 也可以直接双击本地 `pc-tool/config-tool.html`；如果浏览器提示
      不支持 Web Serial，可在该目录执行 `python -m http.server 8000`，
      然后访问 `http://localhost:8000/config-tool.html`。
-   - **选择界面版本**：在线工具默认是 `v5.10.4` 界面（对应 5.x 固件），下拉框只显示版本号。
+   - **选择界面版本**：在线工具默认是 `v5.10.5` 界面（对应 5.x 固件），下拉框只显示版本号。
      如果设备烧录的是 `v5.0.0~v5.8.2`、`v4.0.0`（带屏幕、无 WiFi）、`v3.0.0`（无屏幕）或 `v2.0-usb` 原始固件，在标题下方的 **“界面版本”** 下拉框切到对应版本，
      页面会在同一链接内载入归档的旧版界面（地址栏出现 `?ui=v5.8.2` / `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新后保持）；
-     切回 `v5.10.4` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
-   - 也可以用 `v5.10.4` / `v5.8.2` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
+     切回 `v5.10.5` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
+   - 也可以用 `v5.10.5` / `v5.8.2` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
      点 **“切换到对应界面”** 按钮即可。连接 v5.8.1 及更早固件时自动隐藏“开机动画样式”下拉框、WiFi 凭据回退明文、诊断 / USB 身份 / 异步天气相关项按能力位降级显示；
      连接 v5.2.0 及更早固件时游戏中心与内置动画切换按 `caps` 降级；
      连接 v4.0.0 固件时“WiFi 与在线数据”卡片自动隐藏、屏幕卡片按 4 页显示；
@@ -1348,7 +1361,7 @@ python pc-tool/pc-agent.py --yield-port
 如果你想把配置功能合并进自己的 Windows 辅助程序，可以直接发文本命令。
 串口参数：**115200, 8N1**，每条命令以 `\n` 结尾。
 
-> 固件 `INFO?` 返回的 `protocol` 当前为 **13**（v5.10.0 ~ v5.10.4：新增 `DISP pcstyle/netstyle`、`MUSIC style=0..16`、`CLOCK style=0..18` / `cdstyle=0..6` / `swstyle=0..3`、游戏仪表样式与参数显隐，`INFO?` 追加 `pcStyles/netStyles/gameGaugeStyles/stopwatchStyles` 等数组与 `musicVis/gameSettings`，`DISP?` 追加 `pcStyle/netStyle/swStyle/musicVis/gameStyle/gameVis` 等；**v5.10.3 新增副屏常驻 `DISP second=...` / 事件 `DISP:SECOND=n`，`DISP?` 追加 `secondPage / secondPageName / secondMirror`，`INFO?` 的 `display` 追加 `"second":true`、caps 追加 `second-screen`；v5.10.4 新增副屏背光 `DISP bright2=0..100`，`DISP?` 追加 `secondBright`，caps 追加 `second-bright`**）；v5.9.0 ~ v5.9.3 为 12（v5.9.0：新增 `FS?` / `ANIMSTORE?` / `OTA?` / `OTA check` / `OTA update` / `PROFILE?` / `PROFILE save|load|del` / `SCENE?` / `SCENE ...` 与 `ANIMSTREAM save=1;fps=N`，`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort` 与 caps `ota / littlefs / anim-store / profiles / assistant`，`DISP?` 追加 `animStored / animStoredFrames / animStoredFps`）；v5.8.2 为 11（新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
+> 固件 `INFO?` 返回的 `protocol` 当前为 **13**（v5.10.0 ~ v5.10.5：新增 `DISP pcstyle/netstyle`、`MUSIC style=0..16`、`CLOCK style=0..18` / `cdstyle=0..6` / `swstyle=0..3`、游戏仪表样式与参数显隐，`INFO?` 追加 `pcStyles/netStyles/gameGaugeStyles/stopwatchStyles` 等数组与 `musicVis/gameSettings`，`DISP?` 追加 `pcStyle/netStyle/swStyle/musicVis/gameStyle/gameVis` 等；**v5.10.3 新增副屏常驻 `DISP second=...` / 事件 `DISP:SECOND=n`，`DISP?` 追加 `secondPage / secondPageName / secondMirror`，`INFO?` 的 `display` 追加 `"second":true`、caps 追加 `second-screen`；v5.10.4 新增副屏背光 `DISP bright2=0..100`，`DISP?` 追加 `secondBright`，caps 追加 `second-bright`**）；v5.9.0 ~ v5.9.3 为 12（v5.9.0：新增 `FS?` / `ANIMSTORE?` / `OTA?` / `OTA check` / `OTA update` / `PROFILE?` / `PROFILE save|load|del` / `SCENE?` / `SCENE ...` 与 `ANIMSTREAM save=1;fps=N`，`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort` 与 caps `ota / littlefs / anim-store / profiles / assistant`，`DISP?` 追加 `animStored / animStoredFrames / animStoredFps`）；v5.8.2 为 11（新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
 > 每条文本命令回 `OK` / `ERR:原因` / `JSON:{...}` 之一；设备也可能主动上报事件行（见下文）。
 
 ### 读取命令
@@ -1369,7 +1382,7 @@ python pc-tool/pc-agent.py --yield-port
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
 | `LOCK?` | `JSON:{"lock":true}`（v3.0.0+） |
-| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，v5.3.0 为 6，v5.4.0 为 7，v5.5.0 为 8，v5.6.0 为 9，v5.6.1 ~ v5.8.1 为 10，v5.8.2 为 11，v5.9.0 ~ v5.9.3 为 12，**v5.10.0 ~ v5.10.4 为 13**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 追加 `games[]` / `animPresets[]`；v5.4.0+ 的 `display.pages` 为 8（v5.8.2 仍为 8）并陆续追加天气 / 音乐 / 时钟样式数组（`weatherStyles[]` / `musicStyles[]` / `clockStyles[]` / `countdownStyles[]` / `alarmSounds[]` / `clockInfoStyles[]`）；**v5.8.2 追加 `serial` / `manufacturer` / `product` / `resetReason` / `bootCount` / `crashStreak` / `safeMode` / `bootAnim`（固定 `true`）/ `bootStyle` / `bootStyleName` / `bootStyles[]`**，`caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`；v5.9.0 追加 `fs` / `fsTotal` / `fsUsed` / `assistantPort` 与 caps `ota` / `littlefs` / `anim-store` / `profiles` / `assistant`；v5.10.0 ~ v5.10.3 追加 `pcStyles[]` / `netStyles[]` / `gameGaugeStyles[]` / `stopwatchStyles[]`（4）/ `musicVis` / `gameSettings` 等，**`display` 追加 `"second":true`、`caps` 追加 `second-screen`（v5.10.3 副屏常驻）**；**v5.10.4 `caps` 追加 `second-bright`（副屏背光比例）** |
+| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，v5.3.0 为 6，v5.4.0 为 7，v5.5.0 为 8，v5.6.0 为 9，v5.6.1 ~ v5.8.1 为 10，v5.8.2 为 11，v5.9.0 ~ v5.9.3 为 12，**v5.10.0 ~ v5.10.5 为 13**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 追加 `games[]` / `animPresets[]`；v5.4.0+ 的 `display.pages` 为 8（v5.8.2 仍为 8）并陆续追加天气 / 音乐 / 时钟样式数组（`weatherStyles[]` / `musicStyles[]` / `clockStyles[]` / `countdownStyles[]` / `alarmSounds[]` / `clockInfoStyles[]`）；**v5.8.2 追加 `serial` / `manufacturer` / `product` / `resetReason` / `bootCount` / `crashStreak` / `safeMode` / `bootAnim`（固定 `true`）/ `bootStyle` / `bootStyleName` / `bootStyles[]`**，`caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`；v5.9.0 追加 `fs` / `fsTotal` / `fsUsed` / `assistantPort` 与 caps `ota` / `littlefs` / `anim-store` / `profiles` / `assistant`；v5.10.0 ~ v5.10.3 追加 `pcStyles[]` / `netStyles[]` / `gameGaugeStyles[]` / `stopwatchStyles[]`（4）/ `musicVis` / `gameSettings` 等，**`display` 追加 `"second":true`、`caps` 追加 `second-screen`（v5.10.3 副屏常驻）**；**v5.10.4 `caps` 追加 `second-bright`（副屏背光比例）；v5.10.5 字段不变（固件仅版本号更新）** |
 | `BOOT?` | v5.8.2：开机动画风格 JSON `{"style":0,"styleName":"经典霓虹","alwaysOn":true,"styles":[{"id":0,"name":"经典霓虹"},…]}` |
 | `HELP?` | 一行命令帮助 |
 | `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`；v5.1.0 的 `pages` 为 6 并新增 `game`，`pageName` 可为 `game`；v5.3.0 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，`game` 表示**当前所选游戏**遥测是否新鲜；v5.4.0+ `pages` 为 8，`pageName` 可为 `music` / `clock`，并追加 `music/musicBridge/musicTitle/musicStyle/musicStyleName/clockStyle/clockStyleName/clockBeep/swRunning/swMs/cdRunning/cdRemainSec/cdSetSec/cdSetMin/cdStyle/cdStyleName/cdAlarmName/cdAlarmActive/clockTool`；v5.8.0 追加 `wxStyle/wxStyleName`；v5.9.0 追加 `animStored/animStoredFrames/animStoredFps`；v5.10.0 追加 `pcStyle/pcStyleName/netStyle/netStyleName/musicVis/gameStyle/gameVis/gameStyles/gameVisAll`；**v5.10.3 追加 `secondPage/secondPageName/secondMirror` 与 `swStyle/swStyleName`**；**v5.10.4 追加 `secondBright`（副屏背光比例 0–100）** |
@@ -1538,6 +1551,10 @@ python pc-tool/pc-agent.py --yield-port
 > **v5.10.4 追加（`protocol` 保持 `13`，向后兼容，旧字段全部保留）**：
 > - **副屏背光比例**：`DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`）实时设置并写入 NVS `dispBright2`（默认 50；非法值 `ERR:bad bright2`）；`DISP?` 追加 `secondBright`；`INFO?` 的 `caps` 追加 `second-bright`；`HELP?` 更新 DISP 说明。
 > - **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / `pc-agent-switch.pyw` 统一为 **v5.10.4**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+>
+> **v5.10.5 追加（`protocol` 保持 `13`，串口协议与固件逻辑无变化）**：
+> - **音乐频谱自愈（电脑端）**：`pc-agent.py` 的 `AudioSpectrumCapture` 在播放中连续 3 秒静音时自动重开 WASAPI 回环、每秒检测默认扬声器切换、超过 2.5 秒无新数据将 `audioActive` 置为 `false`；`MUSIC?` 字段与格式不变。
+> - **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / `pc-agent-switch.pyw` 统一为 **v5.10.5**（固件仅版本号变化）；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5，无新增 NVS 键。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 
@@ -1692,6 +1709,7 @@ JSON:{"networks":[{"ssid":"MyWiFi","rssi":-52,"enc":1},{"ssid":"Guest","rssi":-7
 | 副屏不亮 / 白屏（v5.10.3） | 副屏 `CS` 没接 GPIO38、`BLK` 没接 GPIO48，或共用 `SCL/SDA/DC/RES` 没并联；固件 `TFT2_ENABLE` 为 0 | 按 `wiring.zh-CN.md` 8.5 检查接线（`VCC` 接 3V3、两块屏共地）；发 `DISP?` 看 `present` 与 `secondPage`，`INFO?` 看 `display.second` 是否为 `true`、caps 是否含 `second-screen` |
 | 副屏和主屏显示一样 / 不会常驻 | `secondPage = -1`（默认跟随主屏镜像） | 长按编码器 →「副屏常驻」选择页面，或发 `DISP second=clock` 等；`DISP?` 确认 `secondMirror:false`，`DISP second=follow` 恢复镜像；主屏切页 / 打开菜单 / 通知 / 秒表全屏不会影响已固定的副屏 |
 | 副屏过曝 / 明显比主屏亮（v5.10.4） | 不同批次 ST7735S 模块背光效率 / 限流电阻不同（GPIO48 PWM 调光正常：亮度 0 时两块屏都熄灭） | 默认副屏背光比例 50%（主屏 80% 时副屏约 40%）；仍偏亮用 `DISP bright2=40` 等调低、偏暗调高（0–100，写入 NVS `dispBright2`），或在配置工具「屏幕显示」→「副屏背光比例」滑杆调整；`DISP?` 看 `secondBright`；副屏 `BLK` 接 3V3 或与主屏共用 GPIO1 时无法独立缩放 |
+| 音乐频谱全为 0 / 所有音乐律动不动，但歌名歌词进度正常（v5.10.5） | Windows 休眠恢复或切换默认播放设备后，旧 WASAPI 回环流不报错却持续输出全 0（v5.10.4 及更早的 pc-agent 不会自动重连）；`MUSIC?` 可能仍显示 `audioActive:true` 而 `level:0 / beat:0 / spectrum` 全 0 | 升级到 **v5.10.5** 的 `pc-agent.py` 并重启 pc-agent（之后自动自愈，日志出现「音频频谱回环重新连接: …」）；确认 `pip install soundcard numpy` 且 `MUSIC?` 为 `audioActive:true`；播放音乐后等 3–5 秒；若仍为 0 检查 Windows 默认播放设备是否为正在出声的扬声器，或临时重启 pc-agent 验证 |
 | 副屏花屏 / 颜色错乱 | 两块屏并联后杜邦线过长，或 40MHz SPI 偏快 | 缩短排线（≤15cm），或把 `TFT_SPI_WRITE_HZ` 改回 `27000000` 重新编译；主屏正常而仅副屏异常时优先检查副屏 `CS` / `BLK` 接线 |
 | 接副屏后开发板板载 RGB 灯跟着闪 | 部分板子板载 RGB 灯接在 GPIO48（或 GPIO38） | 改 `TFT2_BL_PIN` / `TFT2_CS_PIN` 到空闲引脚并重新接线，或断开板载灯；不需要副屏时把 `TFT2_ENABLE` 设为 `0` |
 | 看不到“游戏模式”页 / 无法切到游戏模式 | 当前不是手柄（GAMEPAD）模式 | 把模式开关拨到手柄档位（GPIO9 接 GND）：进入手柄模式自动显示游戏页；其他模式下列表 / 双击 / `DISP` 都会跳过游戏页并返回 `ERR:game only in gamepad` |
@@ -1707,10 +1725,10 @@ JSON:{"networks":[{"ssid":"MyWiFi","rssi":-52,"enc":1},{"ssid":"Guest","rssi":-7
 | 开机动画想跳过 / 想关掉 | v5.8.2 起开机动画**固定播放、不可关闭** | 只能换风格不能关：系统菜单第 8 项「开机动画」/ `BOOT style=0..3` 在经典霓虹（5s）/ 极简脉冲（3.2s）/ 终端启动（3.6s）/ 像素方块（3.2s）间切换；旧 NVS `bootAnim` 开关已移除并被忽略 |
 | 设备反复重启 / WiFi 连不上导致重启 | 连续 3 次异常重启（panic / 看门狗 / 掉电）后进入安全启动 | `INFO?` / `STATUS?` 看 `resetReason` / `crashStreak` / `safeMode`；安全启动时跳过 WiFi，默认仍可当键盘 / 手柄用并可用配置工具改配置；在菜单打开「WiFi 开关」、发 `WIFI on=1` / `WIFI connect` 或重新保存 WiFi 凭据即可退出；稳定运行 60 秒后异常计数清零。若仍反复重启，看串口启动日志 `[BOOT] reset=...` 定位 |
 | 串口设备名变成 `ESP32-S3 MacroPad`、序列号 `MP-xxxxxxxxxxxx` | v5.8.2 设置 USB 产品名 / 厂商名 / 序列号 | 正常现象；设备管理器与 `INFO?` 的 `product` / `manufacturer` / `serial` 一致 |
-| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0+ 固件（当前 v5.10.4），界面保持 `v5.10.4`（或切到 `v5.8.2`） |
+| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0+ 固件（当前 v5.10.5），界面保持 `v5.10.5`（或切到 `v5.8.2`） |
 | 配置工具总连不上 / 串口被 `pc-agent.py` 占用 | 常规模式独占串口 | 改用 `pc-agent.py --yield-port`（推送后释放串口），或运行 `install-autostart.ps1` 安装默认共享串口的开机自启（见 5.5）；GIF 推流不能共享 |
 | `pc-agent.py` 开机没有自动运行 | 未安装自启 / Python 路径或依赖变化 / 启动失败 | 重新运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`，查看 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`；`-Remove` 卸载 |
-| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.10.4）；`INFO?` 需含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.10.5）；`INFO?` 需含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具或串口监视器占着 COM 口 | 关闭占用程序；用 `--list-ports` 确认端口，`--port COMx` 指定 |
 | 电脑状态页 CPU / GPU 温度显示 `--` | Windows 上 psutil 无 CPU 温度；GPU 非 NVIDIA 或缺 `nvidia-smi` | 正常现象，其余数据不受影响 |
 | 推 GIF 很慢 / 几乎不动 | 板子走 CH340/CP2102 等 UART 口，115200 带宽不足 | 改用板子的原生 USB 口（VID `0x303A`，`pc-agent.py` 自动优先） |

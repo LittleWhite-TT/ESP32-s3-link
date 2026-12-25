@@ -1049,3 +1049,23 @@
 - 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,755,983 字节**，全局变量 **104,484 字节**。
 - 真机验证：主屏 80% 时副屏 50% 比例（实际约 40% 占空比）与主屏亮度观感一致；`DISP?` 返回 `bright:80` / `secondBright:50`；`DISP bright2=101` 返回 `ERR:bad bright2`；`DISP bright2=50` 即时生效并写入 NVS，重启后保持；`INFO?` 返回 `5.10.4` / `protocol 13` / `display.second:true` / caps 含 `second-bright`；v5.10.3 的副屏常驻与页面 / 样式设置（主屏时钟、副屏天气等）全部保留。
 - 配置工具：JS 语法检查通过；浏览器演示模式验证「副屏背光比例」滑杆默认 50%、调至 42% 应用后状态栏与状态更新、`DISP bright2=101 → bad bright2`、导入 `secondBright=33` 生效，无控制台错误。
+
+---
+
+## v5.10.5 — 2026-12-25（修复音乐频谱无响应 / 所有音乐律动消失）
+
+> 固件、配置工具、网页烧录工具、`pc-agent.py` 与助手开关升到 **v5.10.5**；`FW_PROTOCOL` 保持 **13**，`CONFIG_VERSION` 保持 5；固件仅版本号更新，无新增 NVS 键，全部设备设置保持不变。核心修复在电脑端 `pc-agent.py`。
+
+### 问题与根因
+
+- **现象**：音乐中心歌名、歌手、歌词、进度全部正常，但 16 段频谱始终为全 0，播放 / 暂停 / 切歌时所有跟随节奏的律动动画（唱片光环、频谱柱、节拍光晕、VU 表等）都静止。串口 `MUSIC?` 返回 `active:true, playing:true, audioActive:true`，但 `level:0, beat:0, spectrum:[0,0,…]`。
+- **定位**：`pc-agent.py` 启动的 WASAPI 回环流在 Windows 休眠恢复 / 切换默认播放设备后可能不抛异常、却一直只输出全 0（`AudioSpectrumCapture` 仍把 `audioActive` 置为 true）。系统事件日志显示 Windows 于 18:58:34 从低功耗状态恢复，pc-agent 18:59:01 启动后回环一直静音；独立探测脚本读取默认扬声器 Realtek 回环得到 `rms=0.132669`（其他输出设备为 0），重启 pc-agent 后 `MUSIC?` 立即恢复 `level:127, beat:171` 与非零 `spectrum`，确认固件频谱计算 / 绘制无问题。
+- **修复**：`AudioSpectrumCapture` 自愈（v5.10.5）——① 播放中连续 **3 秒**无音频信号（`rms <= 1e-5`）自动重新打开默认扬声器回环流；② 每秒核对默认扬声器，检测到切换立即重连（无需等待静音超时）；③ `snapshot()` 超过 **2.5 秒**没有新数据时将 `audio_ok` 置为 `False`（`MUSIC?` 的 `audioActive:false`，不再误报可用）；④ `MusicBridge.poll()` 每次轮询同步 `set_playing()`，重连清空旧平滑值；⑤ 重连写日志「音频频谱回环重新连接: …」（30 秒限频），异常仍按 30 秒限频告警。
+
+### 版本 / 工具 / 测试
+
+- 固件 `FW_VERSION` 升到 `5.10.5`（build `2026-12-24`，仅版本号与头部说明变化）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.5-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.5**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+- 固件编译（本地 `arduino-cli 1.6.1` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,755,983 字节**，全局变量 **104,484 字节**（与 v5.10.4 一致）。
+- 自愈测试（假声卡桩，`_pcagent_audio_test.py`）：播放中前 3 秒静音 → 看门狗约 3 秒后重新打开回环并恢复频谱；暂停 / 未播放时静音不触发重连；默认扬声器切换（信号持续流动时）约 1 秒内触发重连并恢复音频；`py_compile` 通过。
+- 真机验证：更新后的 pc-agent 连接设备后 `MUSIC?` 返回 `level:127, beat:171, audioActive:true` 与非零 `spectrum`；设备设置（页面 / 副屏 / 亮度 / 样式等）刷入 v5.10.5 后全部保留。
+- 配置工具：JS 语法检查通过；演示模式在 `5.10.5` 下正常加载，无控制台错误。

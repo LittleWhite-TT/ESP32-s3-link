@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ESP32-S3 MacroPad 电脑端伴侣（pc-agent.py）开关  v5.10.4
+"""ESP32-S3 MacroPad 电脑端伴侣（pc-agent.py）开关  v5.10.5
 
 随时启动 / 暂停电脑端伴侣进程：
   - 图形界面（默认）：双击本文件（.pyw 无黑框），点开关即可启动 / 暂停 pc-agent.py，
@@ -22,7 +22,7 @@ import sys
 import time
 
 APP_NAME = "ESP32-S3-MacroPad"
-SWITCH_VERSION = "5.10.4"
+SWITCH_VERSION = "5.10.5"
 VBS_NAME = "MacroPadPC-Agent.vbs"
 
 

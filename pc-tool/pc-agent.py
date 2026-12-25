@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.10.4 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.10.5 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -84,7 +84,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.10.4"
+AGENT_VERSION = "5.10.5"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -2118,12 +2118,18 @@ class AudioSpectrumCapture:
     - 捕获默认扬声器的回环（WASAPI loopback），不占用麦克风、不录音落盘；
     - 16 段按 45Hz–14kHz 对数分布，FFT（1024 点 @ 48kHz）取每段峰值并映射到 0..255；
     - 攻击快 / 释放慢（模拟 VU 表），Bass 能量突增触发 beat 脉冲驱动设备端光晕；
-    - 未安装 soundcard/numpy 或捕获失败时 available / audio_ok = False，设备端频谱保持静止（不使用假动画）。
+    - 未安装 soundcard/numpy 或捕获失败时 available / audio_ok = False，设备端频谱保持静止（不使用假动画）；
+    - v5.10.5：自愈。设备休眠/恢复或切换默认播放设备后，旧 WASAPI 回环流可能不报错但一直输出全 0
+      （歌名 / 歌词正常、频谱全部为 0）。捕获线程每秒核对默认扬声器，播放中连续静音超过 3 秒
+      或默认扬声器变化时自动重新打开回环；snapshot 超过 2.5 秒没有新数据也会把 audio_ok 置 False。
     """
 
     BANDS = MUSIC_BANDS
     RATE = 48000
     BLOCK = 1024
+    SILENCE_REOPEN_SEC = 3.0      # 播放中连续静音超过该秒数 → 重新打开回环（防止休眠/切换设备后流失效）
+    STALE_DATA_SEC = 2.5          # snapshot 距上次数据超过该秒数 → audio_ok=False（捕获线程卡住）
+    DEVICE_CHECK_SEC = 1.0        # 默认扬声器变化检查间隔
 
     def __init__(self):
         self.available = False
@@ -2137,7 +2143,10 @@ class AudioSpectrumCapture:
         self._level = 0.0
         self._beat = 0.0
         self._audio_ok = False
+        self._last_update_at = 0.0
+        self._playing = False
         self._warn_at = 0.0
+        self._reopen_log_at = 0.0
         try:
             import soundcard as sc
             import numpy as np
@@ -2153,13 +2162,26 @@ class AudioSpectrumCapture:
         self._thread = threading.Thread(target=self._run, name="audio-spectrum", daemon=True)
         self._thread.start()
 
+    def set_playing(self, playing):
+        """由 MusicBridge 在每次 SMTC 轮询时同步当前是否播放中（用于静音自愈判定）。"""
+        with self._lock:
+            self._playing = bool(playing)
+
     def snapshot(self):
+        now = time.monotonic()
         with self._lock:
             bands = [max(0, min(255, int(v * 255.0 + 0.5))) for v in self._bands]
             level = max(0, min(255, int(self._level * 255.0 + 0.5)))
             beat = max(0, min(255, int(self._beat * 255.0 + 0.5)))
-            ok = bool(self._audio_ok)
+            ok = (bool(self._audio_ok) and self._last_update_at > 0.0
+                  and (now - self._last_update_at) <= self.STALE_DATA_SEC)
         return bands, level, beat, ok
+
+    def _log_reopen(self, reason):
+        now = time.monotonic()
+        if now - self._reopen_log_at >= 30.0:
+            self._reopen_log_at = now
+            warn(f"音频频谱回环重新连接: {reason}")
 
     def _run(self):
         np = self._np
@@ -2177,16 +2199,18 @@ class AudioSpectrumCapture:
             bin_idx.append(ii)
         window = np.hanning(block)
         norm = 4.0 / float(block)
-        smooth = [0.0] * nb
-        level = 0.0
-        beat = 0.0
-        bass_avg = 0.0
         while not self._stop.is_set():
             rec_ok = False
+            reopen_reason = ""
+            smooth = [0.0] * nb
+            level = 0.0
+            beat = 0.0
+            bass_avg = 0.0
             try:
                 spk = sc.default_speaker()
                 if spk is None:
                     raise RuntimeError("没有默认扬声器")
+                spk_id = str(getattr(spk, "id", "") or getattr(spk, "name", ""))
                 mic = None
                 try:
                     mic = sc.get_microphone(spk.name, include_loopback=True)
@@ -2204,14 +2228,21 @@ class AudioSpectrumCapture:
                     raise RuntimeError("未找到默认扬声器的 WASAPI 回环设备")
                 with mic.recorder(samplerate=sr, channels=2, blocksize=block) as rec:
                     rec_ok = True
+                    opened_at = time.monotonic()
+                    silent_since = opened_at
+                    last_dev_check = opened_at
                     with self._lock:
                         self._audio_ok = True
+                        self._last_update_at = opened_at
                     while not self._stop.is_set():
                         data = rec.record(numframes=block)
                         if data is None or len(data) == 0:
                             continue
                         mono = data.mean(axis=1).astype(np.float32)
                         rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+                        now = time.monotonic()
+                        if rms > 1e-5:
+                            silent_since = now
                         lvl = min(1.0, max(0.0, rms * 4.5))
                         spec = np.abs(np.fft.rfft(mono * window))
                         vals = [0.0] * nb
@@ -2244,6 +2275,36 @@ class AudioSpectrumCapture:
                             self._level = level
                             self._beat = beat
                             self._audio_ok = True
+                            self._last_update_at = now
+                        if now - last_dev_check >= self.DEVICE_CHECK_SEC:
+                            last_dev_check = now
+                            cur = None
+                            cur_id = ""
+                            cur_name = ""
+                            try:
+                                cur = sc.default_speaker()
+                                cur_id = str(getattr(cur, "id", "") or getattr(cur, "name", ""))
+                                cur_name = str(getattr(cur, "name", "") or "")
+                            except Exception:
+                                cur = None
+                            if cur is not None and cur_id and cur_id != spk_id:
+                                reopen_reason = f"默认扬声器已切换为 {cur_name or cur_id}"
+                                break
+                            with self._lock:
+                                playing = self._playing
+                            if playing and (now - silent_since) >= self.SILENCE_REOPEN_SEC:
+                                reopen_reason = (f"播放中连续 {int(now - silent_since)} 秒无音频信号"
+                                                 f"（回环流可能已失效，重新打开默认扬声器）")
+                                break
+                if reopen_reason:
+                    with self._lock:
+                        self._audio_ok = False
+                        self._bands = [0.0] * nb
+                        self._level = 0.0
+                        self._beat = 0.0
+                        self._last_update_at = 0.0
+                    self._log_reopen(reopen_reason)
+                    self._stop.wait(0.25)
             except Exception as exc:
                 with self._lock:
                     self._audio_ok = False
@@ -2355,6 +2416,8 @@ class MusicBridge:
 
     def poll(self):
         if not self.available:
+            if self.audio is not None:
+                self.audio.set_playing(False)
             return None
         try:
             if self._loop is None:
@@ -2365,8 +2428,12 @@ class MusicBridge:
             if now - self._warn_at >= 30.0:
                 self._warn_at = now
                 warn(f"读取系统媒体信息失败（SMTC）: {type(exc).__name__}: {exc}")
+            if self.audio is not None:
+                self.audio.set_playing(False)
             return None
         if not info:
+            if self.audio is not None:
+                self.audio.set_playing(False)
             return None
         # 酷狗音乐：SMTC 时间轴恒为 0 → 用只读内存时间轴补齐播放位置 / 总时长，歌词才能随进度滚动
         if "kugou" in str(info.get("source", "")).lower():
@@ -2380,6 +2447,7 @@ class MusicBridge:
                     log("酷狗时间轴：已通过只读内存读取播放进度 / 总时长（SMTC 时间轴为 0）")
         # v5.6：系统音频回环频谱（仅播放中输出实时频谱；暂停 / 无音频捕获时发送全 0，设备端不做假律动）
         if self.audio is not None:
+            self.audio.set_playing(bool(info.get("playing")))
             bands, lvl, beat, ok = self.audio.snapshot()
             info["audio_active"] = bool(ok)
             if info.get("playing") and ok:

@@ -187,6 +187,11 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.5 修复（音乐频谱无响应，protocol 13 / CONFIG_VERSION 5 不变；固件仅版本号更新）：
+ *   - 根因在电脑端 pc-agent.py：系统休眠恢复 / 切换默认播放设备后旧 WASAPI 回环流可能不报错但一直输出全 0，
+ *     歌名 / 歌词正常而频谱全部为 0；pc-agent v5.10.5 新增静音自愈（播放中连续 3 秒无信号自动重开回环）、
+ *     默认扬声器切换检测与数据超时检测（>2.5 秒无新数据 audioActive=False），无需重启即可恢复律动。
+ *
  * v5.10.4 修复（副屏过曝，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 副屏背光独立缩放：不同批次 ST7735S 模块背光亮度差异明显，新增 NVS 键 dispBright2（默认 50%，主屏亮度 × 百分比），
  *     串口 DISP bright2=0..100 实时调节并保存；DISP? 追加 secondBright，INFO? caps 追加 second-bright；配置工具新增「副屏背光比例」滑杆
@@ -220,7 +225,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.4"
+#define FW_VERSION "5.10.5"
 #define FW_BUILD   "2026-12-24"
 #define FW_PROTOCOL 13
 

@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.10.5 更新（修复音乐频谱无响应 / 所有音乐律动消失）**：
+① **问题现象**：音乐中心歌名 / 歌手 / 歌词 / 进度都正常，但 16 段频谱全部为 0，播放 / 暂停 / 切歌都没有律动（所有跟随节奏的频谱动画都静止）。串口 `MUSIC?` 显示 `playing:true, audioActive:true` 却 `level:0, beat:0, spectrum:[0,...]`。
+② **根因在电脑端**：Windows 从休眠 / 低功耗恢复或切换默认播放设备后，`pc-agent.py` 的 WASAPI 回环流（`soundcard`）可能不报错但一直只输出全 0；固件端频谱计算与绘制本身没有问题。
+③ **自愈修复（pc-agent v5.10.5）**：新增回环看门狗——播放中连续 3 秒检测不到音频信号时自动重新打开默认扬声器的回环流；每秒核对默认扬声器，切换设备（如拔掉耳机 / 改用显示器音频）时立即重连；超过 2.5 秒没有新数据把 `audioActive` 置为 `false`；重连写入日志「音频频谱回环重新连接: …」（30 秒限频）。无需重启电脑或 pc-agent 即可恢复律动。
+④ **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关统一升到 **v5.10.5**（固件仅版本号更新）；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，全部设备设置保持不变。
+
 **v5.10.4 更新（修复副屏背光过曝）**：
 ① **副屏背光独立缩放**：不同批次 1.8 寸 ST7735S 模块背光亮度差异明显，导致第二块屏同亮度设置下明显过曝。v5.10.4 给副屏增加独立背光比例：主屏亮度仍按 0–100% 输出，副屏 PWM 占空比再乘以 `secondBright` 百分比（默认 **50%**，主屏 80% 时副屏实际约 40%，两块屏观感一致）。
 ② **可调 / 可保存**：串口 `DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`）实时调节并写入 NVS `dispBright2`，`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`；配置工具「屏幕显示」新增「副屏背光比例」滑杆，状态栏显示当前比例，配置导出 / 导入与演示模式同步支持。
@@ -131,13 +137,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.10.4-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.10.5-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.10.4** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.10.5** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.4-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.10.4.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.5-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.10.5.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -217,6 +223,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   渐变背景、圆角卡片、图标顶栏、渐变进度条；页面标题（如“音乐中心 7/8”“时钟中心”）不再常驻顶栏，改为切页时短暂弹窗显示后自动消失（模式切换同样弹窗）；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
 - **副屏常驻 + 新增主题（v5.10.3）**：第二块同规格 ST7735S（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`）默认跟随主屏镜像；菜单「副屏常驻」或 `DISP second=...` 可固定显示任意页面，主屏切页 / 菜单 / 弹窗 / 通知 / 秒表倒计时全屏不影响副屏，编码器双击只切主屏；副屏动画页支持电脑推帧与离线 GIF 独立播放。主机监控 / 音乐中心 / 时钟中心分别扩展至 9 / 17 / 19 套样式，倒计时与秒表各新增 3 套宇航员表盘。
 - **副屏背光独立缩放（v5.10.4）**：修复不同批次 ST7735S 模块背光效率差异导致的副屏过曝——副屏 PWM 占空比默认按主屏亮度的 **50%** 输出（NVS `dispBright2`，主屏 80% 时副屏约 40%），可用 `DISP bright2=0..100` 或配置工具「副屏背光比例」滑杆微调；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`。
+- **音乐频谱自愈（v5.10.5）**：`pc-agent.py` 的 WASAPI 系统音频回环增加看门狗：播放中连续 **3 秒**无音频信号自动重新打开默认扬声器回环流，每秒核对默认扬声器并在切换设备时立即重连；超过 2.5 秒没有新数据把 `audioActive` 置为 `false`；重连日志「音频频谱回环重新连接: …」。解决电脑休眠恢复 / 切换默认播放设备后歌名歌词正常但频谱全为 0、所有音乐律动停止的问题。
 - **流畅动画（v5.2）**：TFT SPI 写时钟 27→40MHz（`TFT_SPI_WRITE_HZ` 可调回 27MHz）；动画页 30fps；游戏模式 30fps。
 - **15 个动态屏保（v5.7）**：动态屏保页**全屏纯展示（无标题 / 无页码）**——`0` 代码雨 01、`1` **C++ 编译 02**（真实终端构建日志）、`2` 霓虹示波 03、`3` 黑洞视界 04、`4` 霓虹弹球 05、`5` 智能之眼 06、`6` **JS 编译 07**（Vite / tsc / esbuild）、`7` **PHP 编译 08**（Composer / Artisan）、`8` **Java 编译 09**（Maven / Gradle）、`9` **Python 编译 10**（compileall / wheel）、`10` **极光流带 11**、`11` **星际穿梭 12**、`12` **赛博隧道 13**、`13` **霓虹立方 14**、`14` **心跳脉冲 15**；全部由程序按 `millis()` 实时绘制（30fps）。未收到自定义帧时播放所选屏保，屏保页**长按**打开动画选择器（15 个动画 2×3 分页，旋转翻页；或配置工具 / `ANIM preset=0..14` 切换并写入 NVS `animPreset`）。
 - **在线工具直接推本地 GIF / 图片（v5.2 / v5.3 / v5.4）**：配置工具“动态屏保 · 内置动画 / 本地 GIF / 图片推流”卡片选择本地 GIF / PNG / JPG / WebP，浏览器内解码并缩放居中为 160×128 RGB565，通过 `ANIMSTREAM` 直接推送到动态屏保页，**无需运行 pc-agent.py**。
@@ -234,7 +241,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **编码器日常操作（v5.1.0；v5.5 时钟工具界面扩展）**：**双击**切换下一个可用显示页面（写入 NVS 并上报 `DISP:PAGE`）；**长按 0.65 秒**打开当前模式快捷设置（游戏页仍退出）；**短按**执行原配置动作（延后约 0.3 秒等待双击判定）。时钟秒表 / 倒计时全屏界面内：**单击暂停 / 继续，长按退回时钟表盘**。
   **短按**执行原配置动作（会延后约 0.3 秒等待双击判定）。8 秒自动轮播可选；亮度 0–100 可调，所有设置写入 NVS。
 - **电脑端伴侣 `pc-agent.py`（v5.9.0）**：通过 USB 串口推送 CPU / 内存 / GPU / 温度 / 网络速率、带风速 / AQI / PM2.5 的天气以及缩放居中后的 GIF 帧（实时推流 1–8 fps，最多 10 帧）；v5.9.0 默认监听前台窗口并发送 `SCENE <exe>` 驱动设备情景配置自动切换（`--no-scene-watch` 关闭、`--scene-interval` 调整间隔）；`--yield-port` 共享串口、`--log-file`、与配置工具共存重试；
-  后台游戏 / 音乐桥（默认开启，`--no-game-bridge` 关闭）：ETS2 共享内存 + CS2 GSI HTTP（自动写入 `gamestate_integration_macropad.cfg`，端口 3052）→ 设备 UDP `20779`；SMTC 音乐信息 + 网易云 LRC 同步歌词 → UDP `20780`（酷狗 20.1.x 的 SMTC 时间轴恒为 0，v5.5 起额外通过只读内存时间轴读取播放位置 / 总时长，歌词随进度滚动）。v5.5 起 pc-agent 从串口 `WIFI?` 自动读取设备当前 IP 并用于 UDP 发送，同时在 IP 变化时自动更新 DiRT Rally 2.0 `hardware_settings_config.xml` 的 `<udp ... port="20778">` 目标地址（每 20 秒复核，设备换 IP 不再需要手动改游戏配置）。
+  后台游戏 / 音乐桥（默认开启，`--no-game-bridge` 关闭）：ETS2 共享内存 + CS2 GSI HTTP（自动写入 `gamestate_integration_macropad.cfg`，端口 3052）→ 设备 UDP `20779`；SMTC 音乐信息 + 网易云 LRC 同步歌词 → UDP `20780`（酷狗 20.1.x 的 SMTC 时间轴恒为 0，v5.5 起额外通过只读内存时间轴读取播放位置 / 总时长，歌词随进度滚动）；WASAPI 回环频谱自 v5.10.5 起带静音 / 切换设备自愈，休眠恢复后无需重启 pc-agent 即可恢复律动。v5.5 起 pc-agent 从串口 `WIFI?` 自动读取设备当前 IP 并用于 UDP 发送，同时在 IP 变化时自动更新 DiRT Rally 2.0 `hardware_settings_config.xml` 的 `<udp ... port="20778">` 目标地址（每 20 秒复核，设备换 IP 不再需要手动改游戏配置）。
   附带 **`pc-tool/install-autostart.ps1`** 一键安装 / 卸载开机自启（默认共享串口、隐藏窗口运行），并安装 **「MacroPad 助手开关」**（`pc-tool/pc-agent-switch.pyw`，开始菜单 / 桌面快捷方式，随时启动 / 暂停 pc-agent.py）。
   游戏遥测桥是独立线程，配置工具占用串口时仍能通过 WiFi 更新游戏页；不运行 pc-agent 时 DiRT 直连、设备端 WiFi 天气与内置动画照常工作。
 - **配置保存在 NVS**：断电不丢，升级固件会自动迁移，不会清空；WiFi / 在线天气 / 屏幕 / 系统开关也保存在 NVS。
@@ -477,12 +484,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.10.4.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.10.4-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.10.5.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.10.5-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.10.4-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.10.5-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录
@@ -803,6 +810,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
 | `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.8.2）；`INFO?` 需包含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
+| 音乐页歌名 / 歌词 / 进度正常，但频谱全为 0、律动不动 | 电脑休眠恢复或切换默认播放设备后 WASAPI 回环流持续输出全 0（v5.10.4 及更早的 pc-agent 不会自动重连） | 升级到 **v5.10.5** 的 `pc-agent.py`（自动自愈，日志出现「音频频谱回环重新连接」；也可先手动重启 pc-agent 验证）；确认已 `pip install soundcard numpy` 且 `MUSIC?` 的 `audioActive:true`；仍为 0 时播放音乐后等 3–5 秒或检查 Windows 默认播放设备 |
 
 更多排障见 **[docs/usage.zh-CN.md](docs/usage.zh-CN.md)** 第 10 节和
 **[docs/wiring.zh-CN.md](docs/wiring.zh-CN.md)** 第 13 节。
