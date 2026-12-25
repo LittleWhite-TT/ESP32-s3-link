@@ -187,6 +187,21 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.6 新增（板载 WS2812 RGB 灯：修复复位后常白 + 灯效 + 音乐律动，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 修复板载 RGB 灯按复位键后常白不灭：旧固件没有 RGB 代码，而副屏背光默认用 GPIO48 的 12kHz PWM 调光，
+ *     12kHz 高电平脉冲被 WS2812 当成连续“1”位，24 个周期后锁存成白色且不再复位；v5.10.6 把共用引脚改挂
+ *     LEDC 通道 7 / 1kHz / 9bit（独立定时器）并限制副屏背光占空比 ≤70%（低电平 ≥300µs > WS2812 复位 280µs），
+ *     开机发黑帧清灯；只有发帧的 ~35µs 内临时切到 GPIO 精确位翻转（24bit GRB），发完拉低 320µs 锁存再切回背光 PWM
+ *   - 支持 GPIO48（默认，与副屏背光共用）/ GPIO38（与副屏 CS 共用，v1.1 板）/ 独立 GPIO 或 -1 关闭（宏 RGB_LED_PIN）
+ *   - 常态灯效（NVS rgbMode，默认 3 呼吸换色）：0 熄灭 / 1 常亮 / 2 呼吸 / 3 呼吸换色 / 4 闪烁 / 5 彩虹 / 6 彩色闪烁；
+ *     颜色 0xRRGGBB（NVS rgbColor，默认 0x00A8FF）、亮度 0..100（NVS rgbBright，默认 30）
+ *   - 音乐律动（NVS rgbMusic，默认开）：主板音乐播放且 pc-agent 回环音频有效（MUSIC? audioActive=true）时自动接管，
+ *     色相随电平加速旋转、节拍闪光跳色，亮度随电平 / 节拍 / 闪光变化；暂停 / 无音频时自动回到常态灯效
+ *   - 串口：新增 RGB? 与 RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;
+ *     bright=0..100;music=0|1；INFO? caps 追加 rgb-led，并返回 rgbModes / rgbPin / rgbShare
+ *   - 屏幕菜单：完整菜单与状态页 / 音乐页快捷设置新增「RGB 灯效 / RGB 音乐律动 / RGB 亮度（编辑模式）/ RGB 颜色（预设循环）」
+ *   - 配置工具：屏幕卡片新增 RGB 灯设置（灯效 / 颜色 / 亮度 / 音乐律动），支持导入导出；pc-agent 版本号 5.10.6
+ *
  * v5.10.5 修复（音乐频谱无响应，protocol 13 / CONFIG_VERSION 5 不变；固件仅版本号更新）：
  *   - 根因在电脑端 pc-agent.py：系统休眠恢复 / 切换默认播放设备后旧 WASAPI 回环流可能不报错但一直输出全 0，
  *     歌名 / 歌词正常而频谱全部为 0；pc-agent v5.10.5 新增静音自愈（播放中连续 3 秒无信号自动重开回环）、
@@ -215,6 +230,10 @@
 #include "USBHIDGamepad.h"
 #include "USBHIDMouse.h"
 #include <driver/gpio.h>
+#include <esp_cpu.h>
+#include <esp_rom_gpio.h>
+#include <soc/gpio_sig_map.h>
+#include <soc/gpio_struct.h>
 #include <stdarg.h>
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
@@ -225,8 +244,8 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.5"
-#define FW_BUILD   "2026-12-24"
+#define FW_VERSION "5.10.6"
+#define FW_BUILD   "2026-12-25"
 #define FW_PROTOCOL 13
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
@@ -237,6 +256,11 @@ void showAssistantNotice(const String& textIn, bool beep, uint32_t durationMs);
 static const char* gameSelKeyName(int sel);
 static const char* gameSelTitle(int sel);
 void cmdDispQuery();
+void rgbInit();
+void rgbTick(uint32_t now);
+void cmdRgbQuery();
+void cmdRgb(const String& args);
+static void musicAnimateVisuals(uint32_t now);
 void cmdPcQuery();
 void cmdWeatherQuery();
 void cmdWifiQuery();
@@ -312,7 +336,8 @@ const int TFT_HEIGHT = 128;
 //   - v5.10.3 副屏常驻：菜单「副屏常驻」或 DISP second=... 可让第二块屏固定显示某一页面（0..7），
 //     主屏切页、菜单、通知 / OTA 浮层、秒表 / 倒计时全屏都不影响第二块屏；开机动画期间仍双屏镜像。
 //   - 新增引脚 GPIO38 / GPIO48，避开 PSRAM(26-37)、USB(19/20)、UART0(43/44)、Strapping(0/3/45/46)。
-//     部分开发板板载 RGB 灯接在 GPIO48（或 GPIO38），若灯跟着闪可在代码里换用空闲引脚或断开板载灯。
+//     多数开发板板载 WS2812 RGB 灯接在 GPIO48（部分 v1.1 板接 GPIO38），v5.10.6 起由下方 RGB_LED_* 复用为灯效输出，
+//     不再出现复位后常白（见“板载 WS2812 RGB 灯”一节）；板子没有灯或不想用可把 RGB_LED_ENABLE 设为 0 / RGB_LED_PIN 设为 -1。
 //   - 设为 0 可恢复单屏行为（v5.10.2 原版）。
 #define TFT2_ENABLE       1
 const int TFT2_CS_PIN = 38;
@@ -1026,6 +1051,338 @@ uint8_t musicVis = 0x3F;  // NVS musicVis：bit0 歌名 / bit1 歌手 / bit2 歌
 const char* musicStyleNameCn(int style);
 enum MusicVisBit : uint8_t { MV_TITLE = 0, MV_ARTIST, MV_LYRICS, MV_PROGRESS, MV_SPECTRUM, MV_TIMES };
 static bool musicShow(uint8_t bit) { return (musicVis & (uint8_t)(1u << bit)) != 0; }
+
+// ================= v5.10.6 板载 WS2812 RGB 灯 =================
+// 复位后常白的根因：旧固件没有任何 RGB 代码，而第二块屏背光默认用 GPIO48 的 12kHz PWM 调光
+//   （LovyanGFX Light_PWM → ledcAttach(pin, 12000, 9) 自动通道）。12kHz 的高电平脉冲（约 33~42µs）
+//   会被 WS2812 当成连续的数据“1”位，24 个周期（2ms）后锁存为全白；之后每个 PWM 周期低电平只有
+//   ~40µs（< 280µs 复位时间），灯珠既不复位也收不到新的 24bit 帧 → 一直白亮，只有断电才灭（随后又白）。
+// 修复：把共用引脚改挂到 LEDC 通道 7 / 1kHz / 9bit（独立定时器，主屏背光 12kHz 与蜂鸣器 tone 不受影响），
+//   并把副屏背光占空比限制在 ≤70%（低电平 ≥300µs > WS2812 复位 280µs）：平时 1kHz PWM 每个周期都会把灯珠
+//   复位，永远不会累积出白色帧；只有主动发帧的 ~35µs 内才把引脚临时切到 GPIO 位翻转（24bit GRB，1.3µs/bit），
+//   发完拉低 320µs 锁存再切回 LEDC 背光。与副屏 CS（GPIO38）共用的板子：发帧前拉低 320µs、发完拉低 320µs
+//   再恢复 CS 空闲高；独立 GPIO 直接推挽输出。开机先发一帧黑，清掉复位瞬间可能锁存的白色。
+// 灯效：常态按 rgbMode 显示（熄灭 / 常亮 / 呼吸 / 呼吸换色 / 闪烁 / 彩虹 / 彩色闪烁）；
+//   当 rgbMusic 开启且主板音乐正在播放、pc-agent 回环音频有效（MUSIC? audioActive=true）时自动切换为
+//   音乐律动：色相随电平加速旋转 + 节拍跳色，亮度随电平 / 节拍 / 节拍闪光变化；暂停 / 无音频恢复常态灯效。
+// NVS 键：rgbMode / rgbColor / rgbBright / rgbMusic；串口 RGB? / RGB ...；菜单「RGB 灯效 / RGB 音乐律动 / RGB 亮度 / RGB 颜色」。
+#define RGB_LED_ENABLE 1
+#define RGB_LED_PIN    48    // 48=与副屏背光 TFT2_BL_PIN 共用（默认）；38=与副屏 CS TFT2_CS_PIN 共用（v1.1 板）；-1=关闭
+enum RgbMode : uint8_t {
+  RGB_OFF = 0,          // 熄灭（含音乐律动）
+  RGB_SOLID,            // 常亮（rgbColor）
+  RGB_BREATH,           // 呼吸（rgbColor 明暗渐变）
+  RGB_BREATH_COLOR,     // 呼吸换色（呼吸同时色相循环，从 rgbColor 起）
+  RGB_BLINK,            // 闪烁（rgbColor 0.8s 周期）
+  RGB_RAINBOW,          // 彩虹（色相循环）
+  RGB_COLOR_BLINK       // 彩色闪烁（每次闪烁换色）
+};
+const uint8_t RGB_MODE_COUNT = 7;
+const uint32_t RGB_DEFAULT_COLOR = 0x00A8FFUL;   // 默认天蓝 #00A8FF
+const uint8_t  RGB_DEFAULT_BRIGHT = 30;          // 默认亮度 30%（不刺眼）
+const uint8_t  RGB_BL_MAX_LEVEL = 178;           // 背光共用时副屏背光最大 8bit 亮度：占空比 357/512 ≈ 70%，低电平 303µs
+uint8_t  rgbMode = RGB_BREATH_COLOR;    // NVS rgbMode
+uint32_t rgbColor = RGB_DEFAULT_COLOR;  // NVS rgbColor：0xRRGGBB
+uint8_t  rgbBright = RGB_DEFAULT_BRIGHT; // NVS rgbBright：0..100
+bool     rgbMusic = true;               // NVS rgbMusic：音乐播放时跟随律动
+uint32_t rgbLastOut = 0;                // 最近一次发出的 0xRRGGBB
+bool     rgbLastOutValid = false;
+uint32_t rgbNextSendAt = 0;             // 帧间隔节流（最高约 33fps）
+uint32_t rgbEffectAt = 0;               // 常态灯效起始时刻（切换灯效 / 颜色时重置）
+float    rgbHuePhase = 0.0f;            // 音乐律动色相累计（度）
+float    rgbFlash = 0.0f;               // 节拍闪光 0..1（快速衰减）
+float    rgbBeatPrev = 0.0f;
+uint32_t rgbLastTickAt = 0;
+const uint32_t RGB_FRAME_INTERVAL_MS = 30;   // 每帧会让副屏背光低 ~0.65ms，33fps 兼顾流畅与亮度
+
+const char* rgbModeNameCn(int mode) {
+  switch (mode) {
+    case RGB_OFF:          return "熄灭";
+    case RGB_SOLID:        return "常亮";
+    case RGB_BREATH:       return "呼吸";
+    case RGB_BREATH_COLOR: return "呼吸换色";
+    case RGB_BLINK:        return "闪烁";
+    case RGB_RAINBOW:      return "彩虹";
+    case RGB_COLOR_BLINK:  return "彩色闪烁";
+    default:               return "熄灭";
+  }
+}
+
+static uint32_t rgbHsvToRgb(float h, float s, float v) {
+  h = fmodf(h, 360.0f);
+  if (h < 0.0f) h += 360.0f;
+  if (s < 0.0f) s = 0.0f;
+  if (s > 1.0f) s = 1.0f;
+  if (v < 0.0f) v = 0.0f;
+  if (v > 1.0f) v = 1.0f;
+  const float c = v * s;
+  const float hp = h / 60.0f;
+  const float x = c * (1.0f - fabsf(hp - 2.0f * floorf(hp * 0.5f) - 1.0f));
+  float r = 0.0f, g = 0.0f, b = 0.0f;
+  switch ((int)hp) {
+    case 0: r = c; g = x; break;
+    case 1: r = x; g = c; break;
+    case 2: g = c; b = x; break;
+    case 3: g = x; b = c; break;
+    case 4: r = x; b = c; break;
+    default: r = c; b = x; break;
+  }
+  const float m = v - c;
+  uint32_t R = (uint32_t)((r + m) * 255.0f + 0.5f);
+  uint32_t G = (uint32_t)((g + m) * 255.0f + 0.5f);
+  uint32_t B = (uint32_t)((b + m) * 255.0f + 0.5f);
+  if (R > 255) R = 255;
+  if (G > 255) G = 255;
+  if (B > 255) B = 255;
+  return (R << 16) | (G << 8) | B;
+}
+
+// 取 0xRRGGBB 的色相（0..360）；白色 / 灰色无饱和色相时按冷色 200° 处理
+static float rgbColorHue(uint32_t rgb) {
+  const float r = (float)((rgb >> 16) & 0xFF) / 255.0f;
+  const float g = (float)((rgb >> 8) & 0xFF) / 255.0f;
+  const float b = (float)(rgb & 0xFF) / 255.0f;
+  const float mx = fmaxf(r, fmaxf(g, b));
+  const float mn = fminf(r, fminf(g, b));
+  const float d = mx - mn;
+  if (d < 1e-5f) return 200.0f;
+  float h;
+  if (mx == r) h = 60.0f * fmodf((g - b) / d, 6.0f);
+  else if (mx == g) h = 60.0f * ((b - r) / d + 2.0f);
+  else h = 60.0f * ((r - g) / d + 4.0f);
+  if (h < 0.0f) h += 360.0f;
+  return h;
+}
+
+// 菜单「RGB 颜色」循环的预设色：天蓝 → 蓝 → 紫 → 品红 → 玫红 → 红 → 橙红 → 橙 → 琥珀 → 黄 → 青绿 → 青 → 白
+static const uint32_t RGB_PRESET_COLORS[] = {
+  0x00A8FFUL, 0x0044FFUL, 0x7A00FFUL, 0xC800FFUL, 0xFF00AAUL, 0xFF0044UL,
+  0xFF2200UL, 0xFF6600UL, 0xFFA500UL, 0xFFE000UL, 0x00E676UL, 0x00FFD5UL, 0xFFFFFFUL
+};
+static uint32_t rgbNextPresetColor(uint32_t cur) {
+  const int n = (int)(sizeof(RGB_PRESET_COLORS) / sizeof(RGB_PRESET_COLORS[0]));
+  for (int i = 0; i < n; i++) {
+    if (RGB_PRESET_COLORS[i] == cur) return RGB_PRESET_COLORS[(i + 1) % n];
+  }
+  return RGB_PRESET_COLORS[0];
+}
+
+// 保存 RGB 设置到 NVS；resetEffect=true 时重置灯效相位（切换灯效 / 颜色），并强制下一帧立即重发
+static void rgbApplySettings(bool resetEffect) {
+  prefs.putUChar("rgbMode", rgbMode);
+  prefs.putUInt("rgbColor", rgbColor);
+  prefs.putUChar("rgbBright", rgbBright);
+  prefs.putBool("rgbMusic", rgbMusic);
+  if (resetEffect) {
+    rgbEffectAt = millis();
+    rgbHuePhase = 0.0f;
+    rgbFlash = 0.0f;
+    rgbBeatPrev = 0.0f;
+  }
+  rgbLastOutValid = false;
+  rgbNextSendAt = 0;
+}
+
+#if RGB_LED_ENABLE && (RGB_LED_PIN >= 0)
+static portMUX_TYPE rgbMux = portMUX_INITIALIZER_UNLOCKED;
+// WS2812B / WS2812B-V5 兼容位时序（CPU 240MHz）：0 码 400ns 高 + 900ns 低，1 码 700ns 高 + 600ns 低，周期 1.3µs
+const uint32_t RGB_CYC_T0H = 96;
+const uint32_t RGB_CYC_T0L = 216;
+const uint32_t RGB_CYC_T1H = 168;
+const uint32_t RGB_CYC_T1L = 144;
+
+static inline bool rgbShareTft2Bl() {
+#if TFT2_ENABLE
+  return (TFT2_BL_PIN >= 0) && (RGB_LED_PIN == TFT2_BL_PIN);
+#else
+  return false;
+#endif
+}
+static inline bool rgbShareTft2Cs() {
+#if TFT2_ENABLE
+  return (TFT2_CS_PIN >= 0) && (RGB_LED_PIN == TFT2_CS_PIN);
+#else
+  return false;
+#endif
+}
+
+static inline void rgbPinWrite(bool high) {
+#if RGB_LED_PIN < 32
+  if (high) GPIO.out_w1ts = (1UL << RGB_LED_PIN);
+  else      GPIO.out_w1tc = (1UL << RGB_LED_PIN);
+#else
+  if (high) GPIO.out1_w1ts.val = (1UL << (RGB_LED_PIN - 32));
+  else      GPIO.out1_w1tc.val = (1UL << (RGB_LED_PIN - 32));
+#endif
+}
+
+// 发送 1bit：t0 为位起始周期计数（同一帧内按周期累加，避免逐位累积误差）
+static inline void rgbSendBit(uint32_t& t0, bool one) {
+  const uint32_t th = one ? RGB_CYC_T1H : RGB_CYC_T0H;
+  rgbPinWrite(true);
+  while ((uint32_t)(esp_cpu_get_cycle_count() - t0) < th) {}
+  rgbPinWrite(false);
+  t0 += th + (one ? RGB_CYC_T1L : RGB_CYC_T0L);
+  while ((int32_t)(esp_cpu_get_cycle_count() - t0) < 0) {}
+}
+
+static void rgbSendFrame(uint8_t r, uint8_t g, uint8_t b) {
+  const bool blMode = rgbShareTft2Bl();
+  const bool csMode = rgbShareTft2Cs();
+  rgbPinWrite(false);   // 先把 GPIO 输出锁存写低，复用时切过去不会出现高毛刺
+  if (blMode) {
+    // 背光共用：把引脚从 LEDC 通道 7 切到普通 GPIO 输出（输出使能保持）
+    esp_rom_gpio_connect_out_signal(RGB_LED_PIN, SIG_GPIO_OUT_IDX, false, false);
+  }
+  // 起始复位：拉低 ≥ 320µs（复位灯珠，同时清掉背光 PWM / CS 上可能残留的半帧）
+  delayMicroseconds(320);
+  portENTER_CRITICAL(&rgbMux);
+  uint32_t t0 = (uint32_t)esp_cpu_get_cycle_count();
+  const uint8_t grb[3] = {g, r, b};   // WS2812 顺序：G → R → B，高位在前
+  for (int i = 0; i < 3; i++) {
+    const uint8_t v = grb[i];
+    for (int k = 7; k >= 0; k--) rgbSendBit(t0, (v >> k) & 1);
+  }
+  rgbPinWrite(false);
+  portEXIT_CRITICAL(&rgbMux);
+  // 帧结束保持低 ≥ 320µs：WS2812 在下降沿后 280µs 内锁存数据
+  delayMicroseconds(320);
+  if (blMode) {
+    // 切回 LEDC 通道 7（S3 低电平通道 7 的输出信号 = LEDC_LS_SIG_OUT0_IDX + 7），背光 PWM 继续
+    esp_rom_gpio_connect_out_signal(RGB_LED_PIN, LEDC_LS_SIG_OUT0_IDX + 7, false, false);
+  } else if (csMode) {
+    rgbPinWrite(true);   // 副屏 CS 空闲高
+  }
+  rgbLastOut = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+  rgbLastOutValid = true;
+}
+
+// 在 displayInit() 末尾调用：接管 / 复用引脚、开机黑帧清掉白色
+void rgbInit() {
+  rgbLastOutValid = false;
+  rgbNextSendAt = 0;
+  rgbEffectAt = millis();
+  rgbLastTickAt = 0;
+  rgbHuePhase = 0.0f;
+  rgbFlash = 0.0f;
+  rgbBeatPrev = 0.0f;
+  if (rgbShareTft2Bl()) {
+    // 关键修复：副屏背光从 12kHz 自动通道改到通道 7 / 1kHz（独立定时器 1）；
+    // 主屏背光（GPIO1）仍在原通道 / 定时器 0，蜂鸣器 tone 用自动通道 1 / 定时器 2，互不干扰。
+    ledcDetach(RGB_LED_PIN);
+    pinMode(RGB_LED_PIN, OUTPUT);
+    digitalWrite(RGB_LED_PIN, LOW);
+    if (!ledcAttachChannel(RGB_LED_PIN, 1000, 9, 7)) {
+      Serial.println("[RGB] LEDC channel 7 attach failed, fallback to plain GPIO");
+    }
+  } else if (rgbShareTft2Cs()) {
+    pinMode(RGB_LED_PIN, OUTPUT);
+    digitalWrite(RGB_LED_PIN, HIGH);   // 副屏 CS 空闲高
+  } else {
+    pinMode(RGB_LED_PIN, OUTPUT);
+    digitalWrite(RGB_LED_PIN, LOW);
+  }
+  // 开机黑帧：清掉复位瞬间灯珠可能锁存的白色（随后 loop 里的 rgbTick 开始跑灯效）
+  rgbSendFrame(0, 0, 0);
+  Serial.printf("[RGB] WS2812 GPIO%d (%s), mode=%u (%s), bright=%u, music=%d\n",
+                (int)RGB_LED_PIN,
+                rgbShareTft2Bl() ? "shared with TFT2 backlight, 1kHz LEDC ch7" : (rgbShareTft2Cs() ? "shared with TFT2 CS" : "dedicated GPIO"),
+                (unsigned)rgbMode, rgbModeNameCn(rgbMode), (unsigned)rgbBright, rgbMusic ? 1 : 0);
+}
+
+// 主循环调用（musicTick 之后）：更新灯效 → 颜色有变化才发帧（≤ 约 33fps）
+void rgbTick(uint32_t now) {
+  // 与音乐页共用同一组平滑值；放在这里保证不在音乐页时 RGB 也能跟上电平 / 节拍
+  musicAnimateVisuals(now);
+  uint32_t dms = rgbLastTickAt ? (uint32_t)(now - rgbLastTickAt) : 16U;
+  rgbLastTickAt = now;
+  if (dms > 100U) dms = 100U;
+  const float dt = (float)dms * 0.001f;
+
+  const bool fresh = musicHasTelemetry && (uint32_t)(now - musicLastPacketAt) <= MUSIC_TIMEOUT_MS;
+  const bool musicPlaying = fresh && (musicTelemetry.flags & 0x02) && musicAudioActive;
+  const bool enabled = (rgbMode != RGB_OFF) && (rgbBright > 0);
+  const bool musicNow = enabled && rgbMusic && musicPlaying;
+
+  // 节拍闪光：beat 平滑值上升沿触发，约 90ms 衰减
+  const float beat = musicBeatSmooth / 255.0f;
+  if (beat > 0.35f && beat > rgbBeatPrev + 0.05f) rgbFlash = 1.0f;
+  rgbBeatPrev = beat;
+  rgbFlash *= expf(-dt / 0.09f);
+  if (rgbFlash < 0.01f) rgbFlash = 0.0f;
+
+  uint32_t color = 0;
+  float v = 0.0f;
+  const float base = (float)rgbBright / 100.0f;
+  if (!enabled) {
+    color = 0; v = 0.0f;
+  } else if (musicNow) {
+    const float level = musicLevelSmooth / 255.0f;
+    // 色相以用户设定颜色为基准：电平越高转得越快，节拍闪光时跳 +120° 形成明显切色
+    rgbHuePhase += dt * (35.0f + 300.0f * level);
+    const float hue = rgbColorHue(rgbColor) + rgbHuePhase + ((rgbFlash > 0.55f) ? 120.0f : 0.0f);
+    color = rgbHsvToRgb(hue, 1.0f, 1.0f);
+    v = base * (0.55f + 0.50f * level + 0.35f * beat + 0.40f * rgbFlash);
+    if (v > 1.0f) v = 1.0f;
+  } else {
+    const float t = (float)(uint32_t)(now - rgbEffectAt) * 0.001f;
+    const float breathe = 0.5f - 0.5f * cosf(t * (6.2831853f / 3.2f));   // 3.2s 一次呼吸（0→1→0）
+    switch (rgbMode) {
+      case RGB_SOLID:
+        color = rgbColor; v = base;
+        break;
+      case RGB_BREATH:
+        color = rgbColor; v = base * (0.06f + 0.94f * breathe);
+        break;
+      case RGB_BREATH_COLOR:
+        // 呼吸的同时色相缓慢走一圈（12s / 圈），从当前设定颜色起
+        color = rgbHsvToRgb(rgbColorHue(rgbColor) + t * 30.0f, 1.0f, 1.0f);
+        v = base * (0.06f + 0.94f * breathe);
+        break;
+      case RGB_BLINK:
+        // 0.8s 周期：亮 0.4s / 灭 0.4s
+        color = rgbColor;
+        v = base * (fmodf(t, 0.8f) < 0.4f ? 1.0f : 0.0f);
+        break;
+      case RGB_RAINBOW:
+        // 6s 转一圈彩虹
+        color = rgbHsvToRgb(t * 60.0f, 1.0f, 1.0f);
+        v = base;
+        break;
+      case RGB_COLOR_BLINK: {
+        // 0.8s 周期：亮 0.4s / 暗 0.4s，每次闪烁换下一个色相（+40°）
+        const uint32_t step = (uint32_t)(t / 0.8f);
+        color = rgbHsvToRgb(rgbColorHue(rgbColor) + (float)(step % 9U) * 40.0f, 1.0f, 1.0f);
+        v = base * ((t - (float)step * 0.8f) < 0.4f ? 1.0f : 0.04f);
+        break;
+      }
+      default:
+        color = 0; v = 0.0f;
+        break;
+    }
+  }
+
+  uint8_t r = 0, g = 0, b = 0;
+  if (enabled) {
+    r = (uint8_t)(((color >> 16) & 0xFF) * v + 0.5f);
+    g = (uint8_t)(((color >> 8) & 0xFF) * v + 0.5f);
+    b = (uint8_t)((color & 0xFF) * v + 0.5f);
+  }
+
+  if ((int32_t)(now - rgbNextSendAt) < 0) return;
+  if (rgbLastOutValid) {
+    const int dr = abs((int)r - (int)((rgbLastOut >> 16) & 0xFF));
+    const int dg = abs((int)g - (int)((rgbLastOut >> 8) & 0xFF));
+    const int db = abs((int)b - (int)(rgbLastOut & 0xFF));
+    if (dr <= 1 && dg <= 1 && db <= 1) return;   // 与上一帧几乎一样：跳过，少打断副屏背光
+  }
+  rgbSendFrame(r, g, b);
+  rgbNextSendAt = now + RGB_FRAME_INTERVAL_MS;
+}
+#else
+void rgbInit() {}
+void rgbTick(uint32_t now) { (void)now; }
+#endif
 
 // ================= v5.4/v5.8/v5.8.1 时钟模式（样式 / 日历样式 / 秒表 / 倒计时 / 报警 / 农历） =================
 const uint8_t CLOCK_STYLE_COUNT = 19;  // 0..6 旧表盘 + 7 便利贴 / 8 冷色调 / 9 喜庆节日 / 10 复古电子表 / 11 太空人一 / 12 太空人二 / 13 巨型月亮 / 14 绿色竹林 / 15 绿色调 / 16 赛博朋克 / 17 青黄色调 / 18 黑白调
@@ -3361,7 +3718,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"rgb-led\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -3444,6 +3801,20 @@ void cmdInfo() {
   j += "],\"musicVis\":"; j += String((int)musicVis);
   j += ",\"pcStyle\":"; j += String((int)pcStyle);
   j += ",\"netStyle\":"; j += String((int)netStyle);
+  // v5.10.6：板载 WS2812 RGB 灯（灯效列表 / 引脚 / 复用方式）
+  j += ",\"rgbModes\":[";
+  for (int i = 0; i < (int)RGB_MODE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += rgbModeNameCn(i); j += "\"}";
+  }
+  j += "],\"rgbPin\":"; j += String((int)RGB_LED_PIN);
+  {
+    const char* share = "off";
+#if RGB_LED_ENABLE && (RGB_LED_PIN >= 0)
+    share = rgbShareTft2Bl() ? "bl" : (rgbShareTft2Cs() ? "cs" : "gpio");
+#endif
+    j += ",\"rgbShare\":\""; j += share; j += "\"";
+  }
   j += ",\"encActions\":10}";
   txJson(j);
 }
@@ -3756,6 +4127,11 @@ void cmdFactory() {
   tzRule = "CST-8";
   ledEnabled = true;
   bootStyle = 0;
+  // v5.10.6：RGB 灯效恢复默认（呼吸换色 / 天蓝 / 亮度 30 / 音乐律动开）
+  rgbMode = RGB_BREATH_COLOR;
+  rgbColor = RGB_DEFAULT_COLOR;
+  rgbBright = RGB_DEFAULT_BRIGHT;
+  rgbMusic = true;
   uiMode = UI_NORMAL;
 
   saveCoreConfigNVS();
@@ -3802,6 +4178,7 @@ void handleCommand(const String& raw) {
   if (line == "DISP?") { cmdDispQuery(); return; }
   if (line == "CLOCK?") { cmdClockQuery(); return; }
   if (line == "MUSIC?") { cmdMusicQuery(); return; }
+  if (line == "RGB?") { cmdRgbQuery(); return; }
   if (line == "PC?") { cmdPcQuery(); return; }
   if (line == "WEA?") { cmdWeatherQuery(); return; }
   if (line == "WX?") { cmdWeatherQuery(); return; }
@@ -3809,7 +4186,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..18|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..16|next|prev[;vis=0..63] | MUSIC? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..18|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..16|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -3846,6 +4223,7 @@ void handleCommand(const String& raw) {
   if (line.startsWith("DISP ")) { cmdDisp(line.substring(5)); return; }
   if (line.startsWith("CLOCK ")) { cmdClock(line.substring(6)); return; }
   if (line.startsWith("MUSIC ")) { cmdMusic(line.substring(6)); return; }
+  if (line.startsWith("RGB ")) { cmdRgb(line.substring(4)); return; }
   if (line.startsWith("WX ")) { cmdWeatherStyle(line.substring(3)); return; }
   if (line.startsWith("ANIM ")) { cmdAnim(line.substring(5)); return; }
   if (line == "ANIMSTREAM" || line.startsWith("ANIMSTREAM ")) { cmdAnimStream(line.length() > 11 ? line.substring(11) : ""); return; }
@@ -13528,6 +13906,10 @@ enum MenuItem : uint8_t {
   MI_BOOTANIM,    // 开机动画 开/关
   MI_SOUND,       // 按键声音 开/关
   MI_LED,         // LED 指示灯 开/关
+  MI_RGBMODE,     // v5.10.6：板载 RGB 灯效（熄灭 / 常亮 / 呼吸 / 呼吸换色 / 闪烁 / 彩虹 / 彩色闪烁）
+  MI_RGBMUSIC,    // v5.10.6：RGB 灯跟随音乐律动 开/关
+  MI_RGBBRIGHT,   // v5.10.6：RGB 亮度（0..100，编辑模式）
+  MI_RGBCOLOR,    // v5.10.6：RGB 颜色（预设色循环）
   MI_ANIM,        // v5.3：内置动画预设（短按循环切换 5 个内置动画）
   MI_CLOCKSTYLE,  // v5.4：时钟样式（短按循环 4 种）
   MI_CLOCKBEEP,   // v5.4：计时蜂鸣 开/关
@@ -13558,7 +13940,7 @@ static const int MENU_ROW_H = 15;
 // （它们已迁移到时钟页长按打开的“时钟中心”模块卡片，不再作为设置条目出现）。
 static const uint8_t FULL_MENU_ITEMS[] = {
   MI_PAGE, MI_SECOND, MI_AUTO, MI_BRIGHT, MI_WIFI, MI_WEATHER, MI_WXSTYLE, MI_REFRESH, MI_BOOTANIM,
-  MI_SOUND, MI_LED, MI_ANIM, MI_CLOCKSTYLE, MI_CLOCKBEEP, MI_CDSET, MI_CDSTYLE, MI_SWSTYLE, MI_ALARMSTYLE,
+  MI_SOUND, MI_LED, MI_RGBMODE, MI_RGBMUSIC, MI_RGBBRIGHT, MI_RGBCOLOR, MI_ANIM, MI_CLOCKSTYLE, MI_CLOCKBEEP, MI_CDSET, MI_CDSTYLE, MI_SWSTYLE, MI_ALARMSTYLE,
   MI_ALARM, MI_CLOCKINFO, MI_MUSICSTYLE, MI_PCSTYLE, MI_NETSTYLE, MI_CLEARANIM, MI_FACTORY, MI_EXIT
 };
 static const int FULL_MENU_COUNT = (int)(sizeof(FULL_MENU_ITEMS) / sizeof(FULL_MENU_ITEMS[0]));
@@ -13587,6 +13969,10 @@ static const char* menuLabel(int i) {
     case MI_BOOTANIM:  return "开机动画";
     case MI_SOUND:     return "按键声音";
     case MI_LED:       return "LED 指示灯";
+    case MI_RGBMODE:   return "RGB 灯效";
+    case MI_RGBMUSIC:  return "RGB 音乐律动";
+    case MI_RGBBRIGHT: return "RGB 亮度";
+    case MI_RGBCOLOR:  return "RGB 颜色";
     case MI_ANIM:      return "动态屏保";
     case MI_CLOCKSTYLE: return "表盘样式";
     case MI_CLOCKBEEP:  return "计时蜂鸣";
@@ -13643,6 +14029,10 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
     case MI_BOOTANIM:  strlcpy(out, bootStyleShortCn(bootStyle), n); col = C_CYAN; break;
     case MI_SOUND:     strlcpy(out, keySoundEnabled ? "开" : "关", n); col = keySoundEnabled ? C_GREEN : C_DIM; break;
     case MI_LED:       strlcpy(out, ledEnabled ? "开" : "关", n); col = ledEnabled ? C_GREEN : C_DIM; break;
+    case MI_RGBMODE:   strlcpy(out, rgbModeNameCn(rgbMode), n); col = (rgbMode == RGB_OFF || rgbBright == 0) ? C_DIM : C_CYAN; break;
+    case MI_RGBMUSIC:  strlcpy(out, rgbMusic ? "开" : "关", n); col = rgbMusic ? C_GREEN : C_DIM; break;
+    case MI_RGBBRIGHT: snprintf(out, n, "%d%%", (int)rgbBright); col = C_CYAN; break;
+    case MI_RGBCOLOR:  snprintf(out, n, "#%06lX", (unsigned long)(rgbColor & 0xFFFFFFUL)); col = C_CYAN; break;
     case MI_ANIM:      strlcpy(out, animPresetShortCn(animPreset), n); col = animPresetAccent(animPreset); break;
     case MI_CLOCKSTYLE: strlcpy(out, clockStyleShortCn(clockStyle), n); col = C_CYAN; break;
     case MI_CLOCKBEEP:  strlcpy(out, clockBeep ? "开" : "关", n); col = clockBeep ? C_GREEN : C_DIM; break;
@@ -13923,7 +14313,9 @@ static void drawMenuEdit() {
     drawHintCenter("长按取消", C_DIM, C_HEADER);
     return;
   }
-  drawMenuHeader("背光亮度", "", C_PURPLE);
+  // v5.10.6：editTarget 0 = 背光亮度，2 = RGB 亮度（共用同一亮度编辑界面）
+  const bool rgbEdit = (editTarget == 2);
+  drawMenuHeader(rgbEdit ? "RGB 亮度" : "背光亮度", "", C_PURPLE);
   drawCard(24, 26, 112, 44, C_CARD, C_LINE, 6);
   char vb[16];
   snprintf(vb, sizeof(vb), "%d%%", editValue);
@@ -13932,12 +14324,18 @@ static void drawMenuEdit() {
   ui->setTextDatum(lgfx::textdatum_t::middle_center);
   ui->setTextColor(C_TEXT, C_CARD);
   ui->drawString(vb, TFT_WIDTH / 2, 48);
+  if (rgbEdit) {
+    // 左上角显示当前 RGB 颜色色点
+    const uint16_t cc = rgb565((uint8_t)((rgbColor >> 16) & 0xFF), (uint8_t)((rgbColor >> 8) & 0xFF), (uint8_t)(rgbColor & 0xFF));
+    ui->fillCircle(38, 48, 6, cc);
+    ui->drawCircle(38, 48, 6, blend565(cc, C_TEXT, 120));
+  }
 
   const uint16_t editBg = backdropColorAt(100);
   drawBar(18, 78, 124, 9, editValue, editValue < 30 ? C_ORANGE : C_CYAN);
   drawCn(20, 91, "0", C_HINT, editBg);
   drawCn(140, 91, "100", C_HINT, editBg, lgfx::textdatum_t::top_right);
-  drawCn(TFT_WIDTH / 2, 101, "旋转调节亮度", C_DIM, editBg, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 101, rgbEdit ? "旋转调节 RGB 亮度" : "旋转调节亮度", C_DIM, editBg, lgfx::textdatum_t::middle_center);
   drawHintCenter("短按保存 · 长按取消", C_DIM, C_HEADER);
 }
 
@@ -14181,7 +14579,8 @@ void quickOpen(int page) {
   };
   switch (page) {
     case DPAGE_STATUS:
-      add(MI_BRIGHT); add(MI_AUTO); add(MI_PAGE); add(MI_SECOND); add(MI_SOUND); add(MI_LED); add(MI_MORE); add(MI_EXIT);
+      add(MI_BRIGHT); add(MI_AUTO); add(MI_PAGE); add(MI_SECOND); add(MI_SOUND); add(MI_LED);
+      add(MI_RGBMODE); add(MI_MORE); add(MI_EXIT);   // v5.10.6：状态页快捷设置可直接切换 RGB 灯效
       break;
     case DPAGE_PC:
       add(MI_BRIGHT); add(MI_AUTO); add(MI_PCSTYLE); add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
@@ -14193,7 +14592,8 @@ void quickOpen(int page) {
       add(MI_WIFI); add(MI_REFRESH); add(MI_NETSTYLE); add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_MUSIC:
-      add(MI_MUSICSTYLE); add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
+      // v5.10.6：音乐页快捷设置新增 RGB 灯效与音乐律动开关
+      add(MI_MUSICSTYLE); add(MI_RGBMODE); add(MI_RGBMUSIC); add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_CLOCK:
       // v5.10.0：秒表 / 倒计时已迁移到长按打开的“时钟中心”模块卡片，不再出现在设置列表里
@@ -14313,6 +14713,12 @@ void menuRotate(int dir) {
           cdLastBeepSec = 0xFFFFFFFFUL;
           cdFinishedAt = 0;
         }
+      } else if (editTarget == 2) {
+        // v5.10.6：RGB 亮度实时预览（短按保存 NVS，长按恢复原值）
+        editValue = clampInt(editValue + dir * 5, 0, 100);
+        rgbBright = (uint8_t)editValue;
+        rgbLastOutValid = false;
+        rgbNextSendAt = 0;
       } else {
         editValue = clampInt(editValue + dir * 5, 0, 100);
         disp.brightness = (uint8_t)editValue;   // 实时预览
@@ -14436,6 +14842,36 @@ static void menuActivate() {
       applyModeLeds();
       menuSetToast(ledEnabled ? "LED 指示灯已开启" : "LED 指示灯已关闭");
       break;
+    case MI_RGBMODE: {
+      // v5.10.6：循环切换 RGB 灯效（熄灭 → 常亮 → 呼吸 → 呼吸换色 → 闪烁 → 彩虹 → 彩色闪烁）
+      rgbMode = (uint8_t)((rgbMode + 1) % RGB_MODE_COUNT);
+      rgbApplySettings(true);
+      char tb[48];
+      snprintf(tb, sizeof(tb), "RGB 灯效: %s", rgbModeNameCn(rgbMode));
+      menuSetToast(tb);
+      break;
+    }
+    case MI_RGBMUSIC:
+      rgbMusic = !rgbMusic;
+      rgbApplySettings(false);
+      menuSetToast(rgbMusic ? "RGB 音乐律动已开启" : "RGB 音乐律动已关闭");
+      break;
+    case MI_RGBBRIGHT:
+      editTarget = 2;
+      editReturnItem = menuIndex;
+      editOldValue = (int)rgbBright;
+      editValue = (int)rgbBright;
+      uiMode = UI_EDIT;
+      break;
+    case MI_RGBCOLOR: {
+      rgbColor = rgbNextPresetColor(rgbColor);
+      rgbApplySettings(true);
+      char hx[10], tb[48];
+      snprintf(hx, sizeof(hx), "#%06lX", (unsigned long)(rgbColor & 0xFFFFFFUL));
+      snprintf(tb, sizeof(tb), "RGB 颜色: %s", hx);
+      menuSetToast(tb);
+      break;
+    }
     case MI_ANIM:
       // v5.5：打开动态屏保选择器（不再只是循环切换）
       animPickerOpen(true);
@@ -14646,6 +15082,10 @@ void menuShortPress() {
         formatMMSS(cdSetSec, cs, sizeof(cs), false);
         snprintf(tb, sizeof(tb), "时长 %s 已保存", cs);
         menuSetToast(tb);
+      } else if (editTarget == 2) {
+        rgbBright = (uint8_t)clampInt(editValue, 0, 100);
+        rgbApplySettings(false);
+        menuSetToast("RGB 亮度已保存");
       } else {
         disp.brightness = (uint8_t)clampInt(editValue, 0, 100);
         displayApplyBrightness();
@@ -14756,6 +15196,11 @@ void menuLongPress() {
           cdLastBeepSec = 0xFFFFFFFFUL;
           cdFinishedAt = 0;
         }
+      } else if (editTarget == 2) {
+        editValue = (int)editOldValue;
+        rgbBright = (uint8_t)editOldValue;
+        rgbLastOutValid = false;
+        rgbNextSendAt = 0;
       } else {
         editValue = (int)editOldValue;
         disp.brightness = (uint8_t)editOldValue;
@@ -14809,7 +15254,13 @@ void displayApplyBrightness() {
     int pct = (int)secondBrightPct;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
-    const uint8_t level2 = (uint8_t)(((int)level * pct + 50) / 100);
+    uint8_t level2 = (uint8_t)(((int)level * pct + 50) / 100);
+#if RGB_LED_ENABLE && (RGB_LED_PIN >= 0)
+    // v5.10.6：副屏背光与板载 WS2812 共用引脚时，背光 PWM 已降为 1kHz（见 rgbInit）；
+    // 占空比必须 ≤ 70%（8bit 亮度 ≤ 178 → 357/512，低电平 303µs），才能保证每个 PWM 周期低电平
+    // 都长于 WS2812 复位时间 280µs，PWM 不会被灯珠当成数据累积成白色。
+    if (RGB_LED_PIN == TFT2_BL_PIN && level2 > RGB_BL_MAX_LEVEL) level2 = RGB_BL_MAX_LEVEL;
+#endif
     tft2.setBrightness(level2);
   }
 #endif
@@ -15017,6 +15468,21 @@ void displayLoadSettings() {
   // v5.8：天气页面样式
   weatherStyle = prefs.getUChar("wxStyle", 0);
   if (weatherStyle >= WEATHER_STYLE_COUNT) weatherStyle = 0;
+  // v5.10.6：板载 RGB 灯设置（旧版本无这些键 → 默认呼吸换色 / 天蓝 / 亮度 30 / 音乐律动开）
+  {
+    const uint8_t rm = prefs.getUChar("rgbMode", (uint8_t)RGB_BREATH_COLOR);
+    rgbMode = (rm < RGB_MODE_COUNT) ? rm : (uint8_t)RGB_BREATH_COLOR;
+    rgbColor = prefs.getUInt("rgbColor", RGB_DEFAULT_COLOR) & 0xFFFFFFUL;
+    const uint8_t rb = prefs.getUChar("rgbBright", RGB_DEFAULT_BRIGHT);
+    rgbBright = (rb <= 100) ? rb : RGB_DEFAULT_BRIGHT;
+    rgbMusic = prefs.getBool("rgbMusic", true);
+    rgbEffectAt = millis();
+    rgbHuePhase = 0.0f;
+    rgbFlash = 0.0f;
+    rgbBeatPrev = 0.0f;
+    rgbLastOutValid = false;
+    rgbNextSendAt = 0;
+  }
   displayApplyBrightness();
   disp.lastSwitch = millis();
   disp.lastDraw = 0;
@@ -15117,6 +15583,7 @@ void displayInit() {
   disp.dirty = true;
   disp.lastDraw = 0;
   disp.lastSwitch = millis();
+  rgbInit();             // v5.10.6：板载 WS2812 RGB 灯（复用副屏背光 / CS 引脚时先接管引脚并发送黑帧，清掉复位后的常白）
   disp.present = true;   // 写屏 SPI 无法回读探测，初始化流程完成即视为可用
 }
 
@@ -17194,6 +17661,120 @@ void cmdClock(const String& args) {
   txOk();
 }
 
+// RGB? → 板载 WS2812 灯效 / 颜色 / 亮度 / 音乐律动 / 引脚复用 / 当前输出
+void cmdRgbQuery() {
+  const uint32_t nowMs = millis();
+  const bool fresh = musicHasTelemetry && (uint32_t)(nowMs - musicLastPacketAt) <= MUSIC_TIMEOUT_MS;
+  const bool musicPlaying = fresh && (musicTelemetry.flags & 0x02) && musicAudioActive;
+  const bool musicActive = rgbMusic && (rgbMode != RGB_OFF) && (rgbBright > 0) && musicPlaying;
+  int pin = -1;
+  const char* share = "off";
+#if RGB_LED_ENABLE && (RGB_LED_PIN >= 0)
+  pin = (int)RGB_LED_PIN;
+  share = rgbShareTft2Bl() ? "bl" : (rgbShareTft2Cs() ? "cs" : "gpio");
+#endif
+  char hex[12], outHex[12];
+  snprintf(hex, sizeof(hex), "#%06lX", (unsigned long)(rgbColor & 0xFFFFFFUL));
+  snprintf(outHex, sizeof(outHex), "#%06lX", (unsigned long)(rgbLastOut & 0xFFFFFFUL));
+  String j;
+  j.reserve(300);
+  j = "{\"mode\":"; j += String((int)rgbMode);
+  j += ",\"modeName\":\""; j += rgbModeNameCn(rgbMode); j += "\"";
+  j += ",\"color\":\""; j += hex; j += "\"";
+  j += ",\"r\":"; j += String((int)((rgbColor >> 16) & 0xFF));
+  j += ",\"g\":"; j += String((int)((rgbColor >> 8) & 0xFF));
+  j += ",\"b\":"; j += String((int)(rgbColor & 0xFF));
+  j += ",\"bright\":"; j += String((int)rgbBright);
+  j += ",\"music\":"; j += rgbMusic ? "true" : "false";
+  j += ",\"musicActive\":"; j += musicActive ? "true" : "false";
+  j += ",\"pin\":"; j += String(pin);
+  j += ",\"share\":\""; j += share; j += "\"";
+  j += ",\"out\":\""; j += outHex; j += "\"}";
+  txJson(j);
+}
+
+// 解析颜色：RRGGBB / #RRGGBB / R,G,B（十进制）
+static bool parseRgbColor(const String& in, uint32_t& out) {
+  String v = in;
+  v.trim();
+  if (v.startsWith("#")) v = v.substring(1);
+  const int c1 = v.indexOf(',');
+  if (c1 >= 0) {
+    const int c2 = v.indexOf(',', c1 + 1);
+    if (c1 <= 0 || c2 < 0) return false;
+    int r = 0, g = 0, b = 0;
+    if (!parseIntStrict(v.substring(0, c1), r) || !parseIntStrict(v.substring(c1 + 1, c2), g) ||
+        !parseIntStrict(v.substring(c2 + 1), b)) return false;
+    if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return false;
+    out = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+    return true;
+  }
+  if (v.length() != 6) return false;
+  uint32_t val = 0;
+  for (int i = 0; i < 6; i++) {
+    const int n = hexNibble(v[i]);
+    if (n < 0) return false;
+    val = (val << 4) | (uint32_t)n;
+  }
+  out = val;
+  return true;
+}
+
+// RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|#RRGGBB|R,G,B;bright=0..100;music=0|1
+void cmdRgb(const String& args) {
+  KvPair kv[6];
+  const int n = parsePairs(args, kv, 6);
+  if (!n) { txErr("empty"); return; }
+  int newMode = (int)rgbMode;
+  uint32_t newColor = rgbColor;
+  int newBright = (int)rgbBright;
+  bool newMusic = rgbMusic;
+  bool modeGiven = false, colorGiven = false;
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    const String& v = kv[i].value;
+    if (k == "mode") {
+      String lv = v;
+      lv.toLowerCase();
+      if (lv == "next") newMode = ((int)rgbMode + 1) % (int)RGB_MODE_COUNT;
+      else if (lv == "prev") newMode = ((int)rgbMode + (int)RGB_MODE_COUNT - 1) % (int)RGB_MODE_COUNT;
+      else if (lv == "off" || lv == "close" || lv == "none") newMode = (int)RGB_OFF;
+      else if (lv == "solid" || lv == "on" || lv == "static") newMode = (int)RGB_SOLID;
+      else if (lv == "breath" || lv == "breathe") newMode = (int)RGB_BREATH;
+      else if (lv == "breathcolor" || lv == "breath-color" || lv == "breath_color" || lv == "breathecolor" || lv == "cycle") newMode = (int)RGB_BREATH_COLOR;
+      else if (lv == "blink" || lv == "flash") newMode = (int)RGB_BLINK;
+      else if (lv == "rainbow" || lv == "flow") newMode = (int)RGB_RAINBOW;
+      else if (lv == "colorblink" || lv == "color-blink" || lv == "color_blink" || lv == "palette") newMode = (int)RGB_COLOR_BLINK;
+      else {
+        int mv = -1;
+        if (!parseIntStrict(lv, mv) || mv < 0 || mv >= (int)RGB_MODE_COUNT) { txErr("bad mode"); return; }
+        newMode = mv;
+      }
+      modeGiven = true;
+    } else if (k == "color" || k == "colour") {
+      if (!parseRgbColor(v, newColor)) { txErr("bad color"); return; }
+      colorGiven = true;
+    } else if (k == "bright" || k == "brightness") {
+      int bv = -1;
+      if (!parseIntStrict(v, bv) || bv < 0 || bv > 100) { txErr("bad bright"); return; }
+      newBright = bv;
+    } else if (k == "music") {
+      if (v == "1" || v == "on" || v == "true") newMusic = true;
+      else if (v == "0" || v == "off" || v == "false") newMusic = false;
+      else { txErr("bad music"); return; }
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+  rgbMode = (uint8_t)newMode;
+  rgbColor = newColor & 0xFFFFFFUL;
+  rgbBright = (uint8_t)newBright;
+  rgbMusic = newMusic;
+  rgbApplySettings(modeGiven || colorGiven);
+  txOk();
+}
+
 // MUSIC? → 播放器样式 / 当前音乐状态（歌曲 / 歌词 / 进度）
 void cmdMusicQuery() {
   const uint32_t nowMs = millis();
@@ -18777,6 +19358,7 @@ void loop() {
   wifiTick(now);
   gameTick(now);   // v5.1：游戏中心 UDP 遥测（WiFi 已连接时监听 20778 / 20779，非阻塞）
   musicTick(now);  // v5.4：音乐模式 UDP 20780（SMTC 歌名 / 歌词 / 进度）
+  rgbTick(now);    // v5.10.6：板载 WS2812 RGB 灯（常态灯效 + 音乐律动）
   clockToolsTick(now);   // v5.4：秒表 / 倒计时计时与蜂鸣
   // v5.8.2：天气协调器只投递请求 / 应用结果，HTTP 在独立任务中执行，不阻塞主循环
   weatherTick(now);

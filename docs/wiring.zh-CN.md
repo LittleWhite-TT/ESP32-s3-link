@@ -1,6 +1,6 @@
 # ESP32-S3 MacroPad 硬件接线指南
 
-本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.10.5"`，`FW_PROTOCOL 13`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.10.5 仅升级版本号（接线 / 协议 / NVS 与 v5.10.4 完全相同，音乐频谱无响应修复在电脑端 `pc-agent.py`）；v5.10.4 修复副屏背光过曝：副屏背光默认按主屏亮度的 50% 缩放（NVS `dispBright2` / `DISP bright2=0..100` / 配置工具「副屏背光比例」滑杆，`DISP?` 追加 `secondBright`，caps 追加 `second-bright`）；v5.10.3 新增第二块同规格 ST7735S 副屏常驻显示（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`，默认跟随主屏镜像，菜单「副屏常驻」或 `DISP second=...` 可固定显示任意页面，`TFT2_ENABLE 0` 可关闭恢复单屏，见 8.5）以及主机 / 音乐 / 时钟 / 倒计时 / 秒表新样式；v5.10.2 仅升级版本号并精简在线配置工具 / 修复其布局（固件功能与接线同 v5.10.1，protocol 13 不变）；v5.10.1 修复 v5.10.0 在 Arduino 下编译失败（`struct AnimStoreHeader;` 前向声明）；v5.10.0 新增游戏 3 套仪表 + 参数显隐 + 三连击设置页、主机 / 网络各 4 套仪表板、音乐 9 套样式 + 参数显隐、时钟中心模块菜单、代码编译与极光动画重做、离线 GIF 撕裂修复（接收 / 显示双缓冲）；v5.9.3 增加 HID 锁定屏幕提示并加固编码器解码表（DRAM）与 pc-agent 自动恢复；v5.9.2 修复动态屏保 GIF / 离线动画卡顿；v5.9.1 修复桌面助手通知弹窗频闪并重设计弹窗外观；v5.9.0 自定义 8MB 分区（双 OTA 槽 + LittleFS 2.625MB）支持 OTA 无线升级与回滚、离线动画保存、情景配置 Profiles / Scenes、设备内置 HTTP 桌面助手（通知 / 番茄钟 / 待办 / 快捷文本）；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断）。
+本文对应固件 `ESP32-S3-MacroPad.ino`（`FW_VERSION "5.10.6"`，`FW_PROTOCOL 13`；`TFT_RGB_ORDER 1` 修正红蓝通道；8 页屏幕含音乐中心 / 时钟中心；v5.10.6 修复板载 WS2812 RGB 灯复位后常白并新增 RGB 灯效 / 音乐律动：`RGB_LED_PIN 48`（默认，与副屏背光共用，副屏背光改 1kHz PWM 限幅 ≤70%，仅发帧 ~35µs 内临时切 GPIO）或 `38`（与副屏 CS 共用，v1.1 板）/ 独立 GPIO / `-1` 关闭，接线不变，新增 NVS 键 `rgbMode / rgbColor / rgbBright / rgbMusic`，串口 `RGB?` / `RGB ...`，见 8.5.1；v5.10.5 仅升级版本号（接线 / 协议 / NVS 与 v5.10.4 完全相同，音乐频谱无响应修复在电脑端 `pc-agent.py`）；v5.10.4 修复副屏背光过曝：副屏背光默认按主屏亮度的 50% 缩放（NVS `dispBright2` / `DISP bright2=0..100` / 配置工具「副屏背光比例」滑杆，`DISP?` 追加 `secondBright`，caps 追加 `second-bright`）；v5.10.3 新增第二块同规格 ST7735S 副屏常驻显示（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`，默认跟随主屏镜像，菜单「副屏常驻」或 `DISP second=...` 可固定显示任意页面，`TFT2_ENABLE 0` 可关闭恢复单屏，见 8.5）以及主机 / 音乐 / 时钟 / 倒计时 / 秒表新样式；v5.10.2 仅升级版本号并精简在线配置工具 / 修复其布局（固件功能与接线同 v5.10.1，protocol 13 不变）；v5.10.1 修复 v5.10.0 在 Arduino 下编译失败（`struct AnimStoreHeader;` 前向声明）；v5.10.0 新增游戏 3 套仪表 + 参数显隐 + 三连击设置页、主机 / 网络各 4 套仪表板、音乐 9 套样式 + 参数显隐、时钟中心模块菜单、代码编译与极光动画重做、离线 GIF 撕裂修复（接收 / 显示双缓冲）；v5.9.3 增加 HID 锁定屏幕提示并加固编码器解码表（DRAM）与 pc-agent 自动恢复；v5.9.2 修复动态屏保 GIF / 离线动画卡顿；v5.9.1 修复桌面助手通知弹窗频闪并重设计弹窗外观；v5.9.0 自定义 8MB 分区（双 OTA 槽 + LittleFS 2.625MB）支持 OTA 无线升级与回滚、离线动画保存、情景配置 Profiles / Scenes、设备内置 HTTP 桌面助手（通知 / 番茄钟 / 待办 / 快捷文本）；v5.8.2 开机动画固定播放且有 4 种风格、后台异步获取天气、任务看门狗与重启诊断）。
 所有引脚号都能在固件开头的“引脚定义”中找到，改线时请同步改固件。
 
 > **先看结论**
@@ -10,7 +10,7 @@
 > - 蜂鸣器接 **无源蜂鸣器**，由 `tone()` 驱动。
 > - v4.0.0 / v5.x 的 **1.8 寸 ST7735S TFT（8 脚 SPI 模块）**：`VCC` 接 **3.3V**（不要接 5V）、`GND` 接 GND，
 >   `SCL→GPIO39`、`SDA→GPIO40`、`CS→GPIO41`、`DC→GPIO42`、`RES→GPIO47`、`BLK→GPIO1`；横屏 160×128，8 页中文界面（设备状态 / 电脑状态 / 天气 / 动态屏保 / 网络信息 / 仅手柄模式的游戏模式 / 音乐中心 / 时钟中心，v5.4.0 起）。
-> - **v5.10.3 可选第二块同规格 ST7735S 副屏**：与屏幕 1 共用 `SCL→GPIO39`、`SDA→GPIO40`、`DC→GPIO42`、`RES→GPIO47`、`3V3`、`GND`，第二块单独接 `CS→GPIO38`、`BLK→GPIO48`（见 8.5；不接副屏或把 `TFT2_ENABLE` 改为 `0` 即为单屏）。v5.10.4 起副屏背光默认按主屏亮度的 **50%** 缩放，避免不同批次模块副屏过曝（`DISP bright2=0..100` / NVS `dispBright2` 可调）。
+> - **v5.10.3 可选第二块同规格 ST7735S 副屏**：与屏幕 1 共用 `SCL→GPIO39`、`SDA→GPIO40`、`DC→GPIO42`、`RES→GPIO47`、`3V3`、`GND`，第二块单独接 `CS→GPIO38`、`BLK→GPIO48`（见 8.5；不接副屏或把 `TFT2_ENABLE` 改为 `0` 即为单屏）。v5.10.4 起副屏背光默认按主屏亮度的 **50%** 缩放，避免不同批次模块副屏过曝（`DISP bright2=0..100` / NVS `dispBright2` 可调）。v5.10.6 起副屏背光在共用引脚上改用 1kHz PWM（占空比 ≤70%），并复用同一引脚（GPIO48）驱动板载 WS2812 RGB 灯（`RGB_LED_PIN`，见 8.5.1）；v1.1 板 RGB 若在 GPIO38（与副屏 CS 共用）把 `RGB_LED_PIN` 改为 `38`。
 > - v5.0.0+ 的 **WiFi 使用 ESP32-S3 模组内置天线（2.4GHz）**，**不需要额外接线，也不占用任何 GPIO**；不配置 WiFi 也能离线使用
 >   （v5.1.0 的 DiRT Rally 2.0 游戏仪表用 UDP 20778；v5.3.0 的欧卡2 / CS2 遥测用 UDP 20779，均由同一 WiFi 接收，不需要额外接线）。
 > - **不要使用 GPIO19 / GPIO20**（原生 USB），不要使用 GPIO26–32（Flash/PSRAM）；
@@ -47,8 +47,9 @@
 | TFT DC / RS | `TFT_DC_PIN` | **GPIO42** | 输出 | — | 数据 / 命令选择，接模块 `DC`/`RS` |
 | TFT RES / RST | `TFT_RST_PIN` | **GPIO47** | 输出 | 低 | 硬件复位，接模块 `RES`/`RST` |
 | TFT BLK / LED | `TFT_BL_PIN` | **GPIO1** | 输出 (PWM) | 高 | 背光 PWM 调光；`-1` = 不占用 GPIO（BLK 直接接 3V3） |
-| 副屏 TFT CS（v5.10.3） | `TFT2_CS_PIN` | **GPIO38** | 输出 | 低 | 第二块 ST7735S 片选（`TFT2_ENABLE` 默认 1） |
-| 副屏 TFT BLK / LED（v5.10.3） | `TFT2_BL_PIN` | **GPIO48** | 输出 (PWM) | 高 | 第二块背光 PWM，随主屏亮度调光并按 `secondBright`（默认 50%，v5.10.4）缩放；`-1` = 不单独控制（接 3V3 或与屏幕 1 共用 GPIO1 时改 `TFT_BL_PIN`） |
+| 副屏 TFT CS（v5.10.3） | `TFT2_CS_PIN` | **GPIO38** | 输出 | 低 | 第二块 ST7735S 片选（`TFT2_ENABLE` 默认 1）；v1.1 板板载 WS2812 可能也接在 GPIO38，此时把 `RGB_LED_PIN` 设为 `38` 复用（见 8.5.1） |
+| 副屏 TFT BLK / LED（v5.10.3） | `TFT2_BL_PIN` | **GPIO48** | 输出 (PWM) | 高 | 第二块背光 PWM（v5.10.6 起 1kHz / 占空比 ≤70%，与其他灯效共用时避免 WS2812 误锁存），随主屏亮度调光并按 `secondBright`（默认 50%，v5.10.4）缩放；`-1` = 不单独控制（接 3V3 或与屏幕 1 共用 GPIO1 时改 `TFT_BL_PIN`） |
+| 板载 WS2812 RGB 灯（v5.10.6） | `RGB_LED_PIN` | **GPIO48**（默认，与 `TFT2_BL_PIN` 共用）；`38` = 与 `TFT2_CS_PIN` 共用（v1.1 板）；`-1` = 关闭 | 输出 | — | 单总线 WS2812（GRB，24bit，0.4µs / 0.8µs）；`RGB_LED_ENABLE 0` 也可关闭；见 8.5.1 |
 | TFT 电源 | — | **3V3 / GND** | 电源 | — | 两块模块的 `VCC` 都接 **3.3V**（不要接 5V），`GND` 共地 |
 
 ---
@@ -293,7 +294,7 @@ ESP32-S3                                1.8" ST7735S TFT 模块（8 脚）
 
 - TFT 使用的 GPIO39、GPIO40、GPIO41、GPIO42、GPIO47、GPIO1 已避开
   GPIO26–37（Flash / Octal PSRAM）、GPIO19/20（USB）、GPIO0/3/45/46（Strapping）与 GPIO43/44（UART0）。
-- v5.10.3 的第二块屏使用 **GPIO38（CS）** 与 **GPIO48（BLK）**，同样避开上述保留引脚；不接副屏时这两个引脚可作它用（或把 `TFT2_ENABLE` 设为 `0` 并删除接线）。部分开发板把板载 RGB 灯接在 GPIO48（个别在 GPIO38），若接副屏后板载灯跟着闪，可换空闲引脚或在代码里改 `TFT2_CS_PIN` / `TFT2_BL_PIN`。
+- v5.10.3 的第二块屏使用 **GPIO38（CS）** 与 **GPIO48（BLK）**，同样避开上述保留引脚；不接副屏时这两个引脚可作它用（或把 `TFT2_ENABLE` 设为 `0` 并删除接线）。部分开发板把板载 WS2812 RGB 灯接在 GPIO48（个别在 GPIO38）；v5.10.6 起固件直接复用该引脚驱动 RGB 灯（`RGB_LED_PIN 48` 默认与副屏背光共用，`38` 为与副屏 CS 共用，也可改独立 GPIO 或 `-1` 关闭），不再出现复位后常白或跟着 PWM 乱闪，详见 8.5.1。
 - 如果要把 TFT 改到别的引脚，请同步检查第 12 节的 GPIO 注意事项，并避免与按键、编码器、蜂鸣器冲突。
 - v5.x 的 WiFi（在线天气 / NTP / v5.1 游戏模式 UDP 20778）使用模组内置天线，不需要外接天线，也不占用任何 GPIO。
 
@@ -310,7 +311,7 @@ v5.10.3 支持再挂一块**同规格 1.8 寸 ST7735S（128×160，横屏 160×1
 | `DC` / `RS` | **GPIO42**（与主屏并联） | 数据 / 命令（`TFT_DC_PIN`） |
 | `RES` / `RST` | **GPIO47**（与主屏并联） | 共用复位（`TFT_RST_PIN`）；第二块屏用 `init_without_reset()` 初始化（ST7735S 初始化指令自带 SWRESET，不会复位主屏） |
 | `CS` | **GPIO38**（副屏独占） | 片选（`TFT2_CS_PIN`） |
-| `BLK` / `LED` | **GPIO48**（副屏独占） | 背光 PWM（`TFT2_BL_PIN`），随主屏亮度调光，v5.10.4 起默认按 50% 比例缩放 |
+| `BLK` / `LED` | **GPIO48**（副屏独占） | 背光 PWM（`TFT2_BL_PIN`），随主屏亮度调光，v5.10.4 起默认按 50% 比例缩放；v5.10.6 起使用 1kHz PWM 且占空比 ≤70%，同一引脚同时复用为板载 WS2812 数据线（`RGB_LED_PIN 48`，见 8.5.1） |
 
 ```
 ESP32-S3                     主屏 ST7735S        副屏 ST7735S（v5.10.3）
@@ -330,9 +331,23 @@ ESP32-S3                     主屏 ST7735S        副屏 ST7735S（v5.10.3）
 - **副屏常驻页面**：在系统菜单（或各页面快捷菜单）选「副屏常驻」，或用 `DISP second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7`，可让副屏固定显示某一页面（`0..7`，对应主屏 8 页）；之后主屏切页、打开菜单、弹窗、通知 / OTA 浮层、秒表 / 倒计时全屏都不影响副屏，编码器双击只切主屏。`DISP second=follow`（或 `-1`）恢复镜像。
 - **副屏动画页**：主屏不在动画页时，若有电脑推来的自定义帧则显示最新帧；否则若已保存离线 GIF（PSRAM 整段缓存可用）由副屏按设定帧率独立循环播放；都没有时播放内置动画。
 - **编译开关**：固件开头 `#define TFT2_ENABLE 1` 默认启用副屏；改成 `0` 即恢复单屏（不再占用 / 初始化 GPIO38 / GPIO48，副屏相关逻辑不编译；`INFO?` 的 `display.second` 与 caps `second-screen` 仍随固件报告）。
-- **背光选项**：`TFT2_BL_PIN = 48` 默认独立 PWM；不想单独占 GPIO 时把副屏 `BLK` 接 3V3 并设 `TFT2_BL_PIN = -1`；想两块屏共用 GPIO1 调光则把 `TFT2_BL_PIN` 改成 `TFT_BL_PIN`（两块 `BLK` 并接 GPIO1，此时两块屏始终同占空比，不做副屏比例缩放）。
+- **背光选项**：`TFT2_BL_PIN = 48` 默认独立 PWM（v5.10.6 起为 1kHz / 占空比 ≤70%，给共用引脚上的 WS2812 留出 ≥280µs 复位低电平；主屏 `TFT_BL_PIN` 仍为 12kHz）；不想单独占 GPIO 时把副屏 `BLK` 接 3V3 并设 `TFT2_BL_PIN = -1`；想两块屏共用 GPIO1 调光则把 `TFT2_BL_PIN` 改成 `TFT_BL_PIN`（两块 `BLK` 并接 GPIO1，此时两块屏始终同占空比，不做副屏比例缩放）。
 - **副屏背光比例（v5.10.4，解决副屏过曝）**：不同批次 1.8 寸 ST7735S 模块的背光 LED / 限流电阻差异明显，相同 PWM 占空比下有的副屏会明显更亮。v5.10.4 起副屏占空比 = 主屏亮度对应占空比 × `secondBright` 百分比（NVS `dispBright2`，默认 **50%**；主屏 80% 时副屏实际约 40%）。可用 `DISP bright2=0..100`（别名 `brightness2=` / `secondbright=`）实时调节并保存，或在配置工具「屏幕显示」拖动「副屏背光比例」滑杆；`DISP?` 的 `secondBright` 可查看当前比例。`TFT2_BL_PIN` 独立时生效；`TFT2_BL_PIN=-1` 或与 `TFT_BL_PIN` 共用同一引脚时不缩放。
 - **注意**：SPI 时钟 40MHz 下并联两块屏，走线仍应尽量短（≤15cm）；若出现花屏，先缩短排线或把 `TFT_SPI_WRITE_HZ` 改回 `27000000`。
+
+### 8.5.1 板载 WS2812 RGB 灯（v5.10.6）
+
+很多 ESP32-S3 开发板板载一颗 WS2812 RGB 灯：默认接 **GPIO48**，少数 v1.1 板接 **GPIO38**。v5.10.3 起 GPIO48 被副屏背光（12kHz PWM）占用、GPIO38 被副屏 CS 占用，旧固件没有任何 RGB 代码，结果 12kHz PWM 的高电平脉冲被 WS2812 当成连续的“1”位，24 个周期后锁存成**常白**，之后每个 PWM 周期低电平只有约 40µs（< 280µs 复位时间）既不复位也不更新，只有断电才灭。v5.10.6 的处理：
+
+- **共用背光（默认，`RGB_LED_PIN 48`）**：`rgbInit()` 在 `displayInit()` 末尾把 GPIO48 从 LovyanGFX 的 12kHz 定时器解绑，改挂到 **LEDC 通道 7 / 1kHz / 9bit**（独立定时器，主屏 12kHz 与 `tone()` 自动使用的通道 1 / 定时器 2 不受影响），并把副屏背光占空比限制在 **≤70%**（`RGB_BL_MAX_LEVEL = 178`，低电平 303µs > WS2812 复位 280µs）——平时每个 PWM 周期都会复位灯珠，不会累积出白色帧。只有主动发帧的约 **35µs** 内才把引脚临时切成 GPIO 精确位翻转（24bit GRB），发完拉低 320µs 锁存，再切回 LEDC 背光 PWM；开机先发一帧黑色清灯。
+- **共用 CS（v1.1 板，`RGB_LED_PIN 38`）**：发帧前 CS 已为低（空闲低），位翻转前后各拉低 320µs，发完恢复 CS 空闲高；`tft2` 只在主循环访问，不会被打断。
+- **独立 GPIO**：把 `RGB_LED_PIN` 改成任意空闲 GPIO（如 `21`、`2` 等，避开第 8.4 节保留引脚），灯数据线单独接该引脚，不需要共用任何副屏信号。
+- **关闭**：`RGB_LED_PIN -1` 或 `RGB_LED_ENABLE 0`；此时副屏背光仍为 1kHz 限幅（无害）。
+- **常态灯效**（NVS `rgbMode`，默认 `3` 呼吸换色）：`0` 熄灭 / `1` 常亮 / `2` 呼吸 / `3` 呼吸换色 / `4` 闪烁 / `5` 彩虹 / `6` 彩色闪烁；颜色 `rgbColor`（默认 `#00A8FF`）、亮度 `rgbBright` 0–100（默认 `30`，按百分比缩放 RGB 三通道）。
+- **跟随主板音乐律动**（NVS `rgbMusic`，默认开）：主板音乐正在播放且 `pc-agent.py` 回环音频有效（`MUSIC?` 的 `audioActive:true` 且 flags 含 bit1）时自动接管——色相随电平加速旋转、节拍闪光跳色、亮度随电平 / 节拍 / 闪光变化；暂停 / 无音频 / 超时自动回到常态灯效。
+- **测试**：串口发 `RGB?` 查看 `mode / color / bright / music / musicActive / pin / share / out`；`RGB mode=4;color=#FF6600;bright=55;music=0` 设成橙色闪烁；`RGB mode=0` 熄灭；屏幕菜单「RGB 灯效 / RGB 音乐律动 / RGB 亮度 / RGB 颜色」与配置工具「板载 RGB 灯」卡片同样可调，设置写入 NVS 并在 `FACTORY` 时恢复默认。
+- **常见问题**：若灯仍常白，先确认烧的是 **v5.10.6** 且 `RGB?` 返回 `pin:48,share:"bl"`；灯不亮再对照开发板原理图确认 RGB 接的是 GPIO48 还是 GPIO38，后者把固件头部 `RGB_LED_PIN` 改为 `38` 重新编译。
+
 
 ---
 
@@ -503,7 +518,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 | 副屏和主屏显示一样 / 不会常驻 | `secondPage = -1`（默认跟随主屏镜像） | 长按编码器 →「副屏常驻」选页面，或发 `DISP second=clock` 等；`DISP?` 确认 `secondPage` 为 0–7、`secondMirror:false`；`DISP second=follow` 恢复镜像 |
 | 副屏画面花屏 / 颜色错乱 | 两块屏并联后杜邦线过长、40MHz SPI 偏快 | 缩短排线（≤15cm），或把 `TFT_SPI_WRITE_HZ` 改回 `27000000` 重新编译；主屏仍正常而仅副屏异常时优先检查副屏 `CS`/`BLK` 接线 |
 | 副屏过曝 / 明显比主屏亮（v5.10.4） | 副屏模块背光效率 / 限流电阻与主屏不同（GPIO48 PWM 调光本身正常：亮度 0 时两块屏都熄灭） | 默认副屏背光比例 50%；仍偏亮用 `DISP bright2=40` 等调低，偏暗调高（0–100，写入 NVS `dispBright2`）；配置工具「屏幕显示」→「副屏背光比例」滑杆同样可调；`DISP?` 看 `secondBright`；若副屏 `BLK` 直接接 3V3 或与主屏共用 GPIO1，则无法单独缩放 |
-| 接副屏后开发板板载 RGB 灯跟着闪 | 部分板子板载 RGB 灯接在 GPIO48（或 GPIO38） | 改 `TFT2_BL_PIN` / `TFT2_CS_PIN` 到空闲引脚并重新接线，或断开板载灯；不需要副屏时把 `TFT2_ENABLE` 设为 `0` |
+| 接副屏后开发板板载 RGB 灯一直亮白色 / 不灭（或灯效不生效） | v5.10.5 及更早固件没有 RGB 代码，副屏背光在共用引脚 GPIO48 上用 12kHz PWM 调光，会被 WS2812 当成连续“1”位锁存为全白；v1.1 板的灯可能接在 GPIO38（与副屏 CS 共用） | 升级到 **v5.10.6** 固件：共用引脚改 1kHz PWM（≤70%）+ 仅发帧 ~35µs 临时切 GPIO，开机发黑帧清灯，`RGB?` 应返回 `pin:48,share:"bl"`；RGB 实际在 GPIO38 的板子把固件头部 `RGB_LED_PIN` 改为 `38` 重新编译；不想用灯设为 `-1` 或 `RGB_LED_ENABLE 0`。详见 8.5.1 |
 | 电脑状态 / 动画页一直是等待提示 | 没运行 `pc-agent.py`，或串口被配置工具占用 | 关闭占用串口的程序后运行 `python pc-tool/pc-agent.py`（详见 `usage.zh-CN.md` 5.5）；想与配置工具共存用 `--yield-port` |
 | 屏幕不显示 WiFi / 天气 / 时间，NET 页提示未配置 | 未在配置工具填写 WiFi，或连接失败 | 在“WiFi 与在线数据”卡片填写 SSID / 密码并点“保存并应用 WiFi”；发 `WIFI?` 看 `state` / `err`（详见 `usage.zh-CN.md` 5.2） |
 | WiFi 一直“连接失败” | SSID / 密码错误、路由器为 5GHz-only、信号弱 | 仅支持 2.4GHz；重新扫描并核对密码；看 `WIFI?` 的 `failures` / `err`；单次超时 25 秒、失败后每 15 秒自动重试 |
@@ -532,6 +547,7 @@ ESP32-S3 的引脚不是全部都能随便用，下面这些务必避开：
 - TFT 驱动：`MacroPadDisplay` 类（LovyanGFX `Panel_ST7735S` + `Bus_SPI` + `Light_PWM`）；
   初始化与设置：`displayInit()` / `displayLoadSettings()` / `displaySaveSettings()` / `displayApplyBrightness()`；
   副屏常驻（v5.10.3）：`tft2`（`TFT2_CS_PIN=38` / `TFT2_BL_PIN=48`，`TFT2_ENABLE` 默认 1，`init_without_reset()` 初始化）、`canvas2` 独立离屏画布、`secondPage`（NVS `dispPage2`，`-1` 跟随主屏镜像 / `0..7` 固定页面）、`secondScreenTick()` 独立刷新、`displaySetSecondPage()`、`displayPushAnimFrameFrom()`；菜单选择器 `drawMenuSecondSelect()`（`UI_SECOND_SELECT`），串口 `DISP second=...` / `DISP?` 的 `secondPage/secondPageName/secondMirror`；v5.10.4 副屏背光缩放：`secondBrightPct`（NVS `dispBright2`，默认 `TFT2_BRIGHT_DEFAULT = 50`）、`displayApplyBrightness()` 内分别写 `tft` / `tft2`、串口 `DISP bright2=...` / `DISP?` 的 `secondBright` / caps `second-bright`；
+   板载 RGB 灯（v5.10.6）：`RGB_LED_ENABLE` / `RGB_LED_PIN`（48 共用副屏背光 / 38 共用副屏 CS / -1 关闭）、`rgbShareTft2Bl()` / `rgbShareTft2Cs()`、`rgbInit()`（`displayInit()` 末尾改挂 LEDC 通道 7 / 1kHz 并发送黑帧）、`rgbTick()`（`loop()` 中 `musicTick()` 之后）、`rgbSendFrame()` / `rgbSendBit()`（GPIO 位翻转 + 320µs 锁存）、`rgbApplySettings()`、`cmdRgbQuery()` / `cmdRgb()`（`RGB?` / `RGB ...`）、`RGB_BL_MAX_LEVEL`（`displayApplyBrightness()` 限幅）；菜单 `MI_RGBMODE / MI_RGBMUSIC / MI_RGBBRIGHT / MI_RGBCOLOR`；NVS `rgbMode / rgbColor / rgbBright / rgbMusic`；
   页面管理与切页：`pageAllowedForCurrentMode()` / `nextAllowedPage()` / `displaySetPage()` / `cycleDisplayPage()`；
   页面绘制：`drawCurrentPage()`、`drawStatusPage()`、`drawPcPage()`、`drawWeatherPage()`、`drawAnimPage()`、`drawBuiltinAnim()`、`drawNetPage()`，
   以及游戏中心 `drawGamePage()`（分发 DiRT / 欧卡2 / CS2）、DiRT `drawGameWaiting()` / `drawGameDashboard()` / `gameDrawCarRear()`、`drawEts2Waiting()` / `drawEts2Dashboard()`、`drawCs2Waiting()` / `drawCs2Dashboard()`；内置动画 `drawAnimRain()` / `drawAnimCompile()` / `drawAnimWave()` / `drawAnimStars()` / `drawAnimBounce()`；

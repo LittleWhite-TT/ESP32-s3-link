@@ -1069,3 +1069,38 @@
 - 自愈测试（假声卡桩，`_pcagent_audio_test.py`）：播放中前 3 秒静音 → 看门狗约 3 秒后重新打开回环并恢复频谱；暂停 / 未播放时静音不触发重连；默认扬声器切换（信号持续流动时）约 1 秒内触发重连并恢复音频；`py_compile` 通过。
 - 真机验证：更新后的 pc-agent 连接设备后 `MUSIC?` 返回 `level:127, beat:171, audioActive:true` 与非零 `spectrum`；设备设置（页面 / 副屏 / 亮度 / 样式等）刷入 v5.10.5 后全部保留。
 - 配置工具：JS 语法检查通过；演示模式在 `5.10.5` 下正常加载，无控制台错误。
+
+---
+
+## v5.10.6 — 2026-12-25（修复板载 RGB 灯复位后常白 + RGB 灯效 / 音乐律动）
+
+> 固件、配置工具、网页烧录工具、`pc-agent.py` 与助手开关升到 **v5.10.6**；`FW_PROTOCOL` 保持 **13**，`CONFIG_VERSION` 保持 5；新增 NVS 键 `rgbMode / rgbColor / rgbBright / rgbMusic`（全部带默认值，旧设置与页面 / 样式 / 副屏设置全部保留）。
+
+### 问题与根因
+
+- **现象**：接上第二块 ST7735S 副屏后，开发板板载 WS2812 RGB 灯按复位键后变成常白，一直亮且不再变化，只有断电才灭（重新上电又白）。
+- **根因**：旧固件没有任何 RGB 代码；v5.10.3 起副屏背光 `TFT2_BL_PIN = GPIO48` 由 LovyanGFX `Light_PWM` 以 12kHz / 9bit 调光（`ledcAttach(48, 12000, 9)`）。12kHz 的高电平脉冲（约 33–42µs，> WS2812 的 T0H 0.4µs / T1H 0.8µs）被灯珠当成连续的数据“1”位，24 个周期（2ms）后锁存为全白；之后每个 PWM 周期低电平只有约 40µs（< 280µs 复位时间），灯珠既不复位也收不到新的 24bit 帧，于是永远白亮。v1.1 板上 WS2812 实际接在 GPIO38（= `TFT2_CS_PIN`）。
+- **修复（固件 v5.10.6）**：
+  - 把共用引脚改挂到 **LEDC 通道 7 / 1kHz / 9bit**（独立定时器：主屏背光仍为 12kHz，`tone()` 自动使用通道 1 / 定时器 2，互不影响），并把副屏背光占空比限制在 **≤70%**（`RGB_BL_MAX_LEVEL = 178`，357/512；低电平 303µs > 280µs）——平时每个 PWM 周期都会把灯珠复位，永远不会累积出白色帧。
+  - 只有主动发帧的约 **35µs** 内才把引脚临时切成 GPIO 精确位翻转（24bit GRB，0.4µs / 0.8µs 量级，`esp_cpu_get_cycle_count()` + `GPIO.out_w1ts/w1tc`，期间关中断），发完拉低 320µs 锁存，再切回 LEDC 背光 PWM；开机 `rgbInit()` 先发一帧黑色清灯。
+  - 引脚可选：`RGB_LED_PIN 48`（默认，与副屏背光共用）/ `38`（与副屏 CS 共用，v1.1 板；发帧期间拉低 CS，仅主循环访问副屏）/ 独立 GPIO / `-1` 关闭；`RGB_LED_ENABLE 0` 也可关闭。
+
+### 新增功能
+
+- **常态灯效**（`rgbMode`，NVS `rgbMode`，默认 `3`）：`0` 熄灭、`1` 常亮、`2` 呼吸、`3` 呼吸换色（默认）、`4` 闪烁、`5` 彩虹、`6` 彩色闪烁；颜色 `rgbColor`（NVS，默认 `0x00A8FF` 天蓝）、亮度 `rgbBright` 0–100（NVS，默认 `30`%）。
+- **跟随主板音乐律动**（`rgbMusic`，NVS，默认开）：主板音乐正在播放且 `pc-agent.py` 回环音频有效（`MUSIC?` / `RGB?` 的 `musicActive`；`MUSIC` 包 flags bit1 + `audioActive`）时自动接管——色相随电平加速旋转（`35+300*level °/s`）、节拍闪光跳色（+120°），亮度随电平 / 节拍 / 闪光变化；暂停 / 无音频 / 超时（`MUSIC_TIMEOUT_MS`）自动回到常态灯效。帧间隔限流 30ms（约 33fps），每通道变化 ≤1 不重发。
+- **串口**：新增 `RGB?`（返回 `mode / modeName / color / r / g / b / bright / music / musicActive / pin / share / out` 与 `modes` 列表）与 `RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=#RRGGBB|RRGGBB|R,G,B;bright|brightness=0..100;music=0|1`（任选字段，可只设一项，写入 NVS 并立即生效）；`INFO?` caps 追加 `rgb-led`，并返回 `rgbModes[] / rgbPin / rgbShare`（`bl` / `cs` / `gpio` / `off`）；`HELP?` 同步更新。
+- **屏幕菜单**：完整菜单在「LED 指示灯」后新增「RGB 灯效」（循环 7 种，toast 提示）、「RGB 音乐律动」（开 / 关）、「RGB 亮度」（短按进入编辑，旋转每次 ±5 实时预览，短按保存 / 长按取消）、「RGB 颜色」（循环 13 个预设色，toast 显示 `#RRGGBB`）；完整菜单 26 → 30 项；状态页快捷设置新增「RGB 灯效」，音乐页快捷设置新增「RGB 灯效 / RGB 音乐律动」。
+- **配置工具**：「屏幕与动画」页在「屏幕显示」卡片后新增「板载 RGB 灯」卡片（灯效下拉 7 项、取色器 + 十六进制输入、亮度滑杆、跟随主板音乐律动复选框、状态说明含引脚共用方式与最近输出色、应用 / 刷新按钮）；`refreshDisplay()` 自动读取 `RGB?`，`INFO?` 的能力位 / 灯效列表 / 引脚 / 共用方式写入状态；配置导出 / 导入包含 `rgbMode / rgbColor / rgbBright / rgbMusic`（旧固件无 `rgb-led` 能力位时自动跳过）；演示模式支持 `RGB?` / `RGB ...` 与 `DISP?` 中的 RGB 字段。
+
+### 版本 / 工具 / 测试
+
+- 固件 `FW_VERSION` 升到 `5.10.6`（build `2026-12-25`）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.6-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.6**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+- 固件编译（本地 `arduino-cli` + `esp32:esp32@3.3.11` + `LovyanGFX 1.2.28`，FQBN `esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M`）：应用 **1,763,867 字节**，全局变量 **104,540 字节**。
+- 配置工具：`node --check` 语法检查通过；演示模式冒烟测试通过——默认 `RGB?` `{mode:3,color:#00A8FF,bright:30,music:true,pin:48,share:"bl"}`；应用 `mode=4/color=#FF6600/bright=55/music=false` 后 `RGB?` 与状态栏同步；无效颜色被拒绝且不写入；`RGB mode=next;color=255,0,128;bright=70;music=0` 正确解析为 `mode:0,color:#FF0080`；无控制台错误。
+- 真机验证（v5.10.6）：
+  - 刷入后 `INFO?` 返回 `version:"5.10.6"` / `build:"2026-12-25"` / `protocol:13`，`caps` 含 `rgb-led`、`second-screen`、`second-bright`，`rgbModes` 7 项、`rgbPin:48`、`rgbShare:"bl"`、`display.second:true`；`bootCount` 159 → 160；`DISP?` 除 `pc`（pc-agent 重启）与 `time` 外与刷机前完全一致（页面 6 音乐中心、副屏常驻 7 时钟中心、主屏亮度 80、副屏背光比例 50、`musicStyle 9`、`clockStyle 11`、`bootStyle 2`、WiFi `Lolisi` 等全部保留）。
+  - `RGB?` 默认返回 `mode:3`（呼吸换色）、`color:"#00A8FF"`、`bright:30`、`music:true`、`pin:48`、`share:"bl"`；`RGB mode=1;color=#FF6600;bright=55;music=0` → `RGB?` 返回 `mode:1,color:"#FF6600",bright:55,music:false,out:"#8C3800"`；`RGB mode=0` → `out:"#000000"`；`RGB mode=next` → `mode:1`；`RGB color=255,0,128;bright=100` → `color:"#FF0080",out:"#FF0080"`；非法输入 `mode=9` → `ERR:bad mode`、`color=#ZZZ` → `ERR:bad color`、`bright=101` → `ERR:bad bright`、`music=x` → `ERR:bad music`、`foo=1` → `ERR:unknown field`，且不改变已有设置。
+  - 常态灯效：`mode=3` 下连续查询 `out` 为 `#00091A` → `#180032` → `#2F001D` → `#1D4700` 等，呼吸明暗与色相循环都在推进。
+  - 音乐律动：本机后台播放时（`MUSIC?` `playing:true, audioActive:true, level:255, beat:64`）`RGB?` 返回 `musicActive:true`，`out` 随电平 / 节拍变化（`#560064` → `#4D0055` → `#004A00` 等）；另用构造的 MusicPacket v2（330 字节，`flags=3`，`audioActive=1`，15Hz，电平 / 节拍随时间变化）单测：播放中 `musicActive:true` 且输出色相 / 亮度连续变化，停止发送约 3.5 秒（`MUSIC_TIMEOUT_MS`）后 `musicActive:false` 并回到常态灯效（实测 +3s 仍为 true，+4s 变 false）。
+  - 测试后恢复默认 RGB 设置（`mode=3;color=#00A8FF;bright=30;music=1`），重启 `pc-agent.py` 日志显示连接固件 `v5.10.6 (build 2026-12-25, protocol 13)`。注：以上通过串口 `out` 色值验证发帧；灯珠实际观感需现场目视确认（若板子 WS2812 实际接 GPIO38 而非 GPIO48，把 `RGB_LED_PIN` 改为 `38` 重新编译）。

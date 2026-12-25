@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.5 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.6 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -868,6 +868,49 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
+      </div>
+    </div>
+
+    <!-- v5.10.6：板载 WS2812 RGB 灯 -->
+    <div class="card" id="rgbCard">
+      <div class="card-head">
+        <h2>板载 RGB 灯</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshRgb">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="rgbModeSel">常态灯效</label>
+          <select id="rgbModeSel">
+            <option value="0">0 · 熄灭</option>
+            <option value="1">1 · 常亮</option>
+            <option value="2">2 · 呼吸</option>
+            <option value="3">3 · 呼吸换色</option>
+            <option value="4">4 · 闪烁</option>
+            <option value="5">5 · 彩虹</option>
+            <option value="6">6 · 彩色闪烁</option>
+          </select>
+        </div>
+        <div class="grow" style="min-width:180px;max-width:240px">
+          <label class="field" for="rgbColor">颜色</label>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input type="color" id="rgbColor" value="#00a8ff" style="width:46px;height:40px;padding:2px;border:1px solid var(--line2);border-radius:10px;background:rgba(8,13,24,.65);cursor:pointer;flex-shrink:0">
+            <input type="text" id="rgbColorHex" value="#00A8FF" maxlength="7" spellcheck="false" autocomplete="off" style="font-family:ui-monospace,Consolas,monospace">
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="rgbBright">RGB 亮度 <span id="rgbBrightVal">30%</span></label>
+          <input type="range" id="rgbBright" min="0" max="100" step="1" value="30" style="width:100%">
+        </div>
+      </div>
+      <label class="switch" style="margin-top:14px">
+        <input type="checkbox" id="rgbMusic" checked>
+        跟随主板音乐律动（播放且音频有效时自动接管，暂停 / 无音频恢复常态灯效）
+      </label>
+      <div class="note" id="rgbStatus">未读取。</div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnApplyRgb">应用 RGB 设置</button>
       </div>
     </div>
 
@@ -1300,9 +1343,13 @@ const state = {
     wxStyle: 0, wxStyleName: '晴空卡片',
     pcStyle: 0, pcStyleName: '经典三卡', netStyle: 0, netStyleName: '经典卡片',
     musicVis: 63, gameStyle: 0, gameVis: 15, gameStyles: [0, 0, 0], gameVisAll: [15, 127, 127],
+    // v5.10.6：板载 WS2812 RGB 灯
+    rgbMode: 3, rgbModeName: '呼吸换色', rgbColor: '#00A8FF', rgbBright: 30, rgbMusic: true, rgbMusicActive: false,
+    rgbPin: 48, rgbShare: 'bl', rgbOut: '#000000',
     wifi: 'off', wx: true, menu: false, tz: 'CST-8', time: ''
   },
   animPresets: [],
+  rgbModes: [],
   games: [],
   pcStyles: [], netStyles: [], musicStyles: [], clockStyles: [], countdownStyles: [], stopwatchStyles: [], gameGaugeStyles: [], gameSettings: [],
   // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
@@ -1402,14 +1449,25 @@ const GAME_PARAM_FALLBACK = {
   cs2: ['生命/护甲', '弹药', '武器', '击杀统计', '金钱', '回合/比分', 'C4 状态']
 };
 const MUSIC_VIS_LABELS = ['歌名', '歌手', '歌词', '进度条', '频谱', '时间'];
+// v5.10.6：板载 RGB 灯灯效（固件 INFO? 会返回 rgbModes，这里作为旧固件 / 兜底列表）
+const RGB_MODE_FALLBACK = [
+  { id: 0, name: '熄灭' }, { id: 1, name: '常亮' }, { id: 2, name: '呼吸' }, { id: 3, name: '呼吸换色' },
+  { id: 4, name: '闪烁' }, { id: 5, name: '彩虹' }, { id: 6, name: '彩色闪烁' }
+];
+const RGB_SHARE_LABEL = {
+  bl: '与副屏背光共用 · 1kHz PWM 限幅 ≤70%',
+  cs: '与副屏片选 CS 共用',
+  gpio: '独立 GPIO',
+  off: '已关闭'
+};
 
 // ===================== 界面版本切换 =====================
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.5';
+const TOOL_VERSION = '5.10.6';
 const UI_VERSIONS = [
-  { id: 'v5.10.5', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.10.6', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
@@ -2077,8 +2135,12 @@ function demoSeed() {
     wxStyle: 0, wxStyleName: '晴空卡片',
     pcStyle: 0, pcStyleName: '经典三卡', netStyle: 0, netStyleName: '经典卡片',
     musicVis: 63, gameStyle: 0, gameVis: 15, gameStyles: [0, 0, 0], gameVisAll: [15, 127, 127],
+    // v5.10.6：板载 WS2812 RGB 灯（demo.ota 仍在下方初始化）
+    rgbMode: 3, rgbModeName: '呼吸换色', rgbColor: '#00A8FF', rgbBright: 30, rgbMusic: true, rgbMusicActive: false,
+    rgbPin: 48, rgbShare: 'bl', rgbOut: '#000000',
     wifi: 'connected', wx: true, menu: false, tz: 'CST-8', time: '2026-12-19 13:45:00'
   };
+  state.rgbModes = RGB_MODE_FALLBACK.map(x => Object.assign({}, x));
   state.pcStyles = PC_STYLE_FALLBACK.map(x => Object.assign({}, x));
   state.netStyles = NET_STYLE_FALLBACK.map(x => Object.assign({}, x));
   state.musicStyles = MUSIC_STYLE_FALLBACK.map(x => Object.assign({}, x));
@@ -2120,7 +2182,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.5', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.6', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2139,7 +2201,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.5-demo', build: 'demo', protocol: 13,
+      version: '5.10.6-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2155,7 +2217,10 @@ async function demoCommand(cmd) {
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright'],
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led'],
+      rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
+      rgbPin: 48,
+      rgbShare: 'bl',
       bootStyles: BOOT_STYLE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       games: [
         { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
@@ -2183,7 +2248,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.5-demo',
+      version: '5.10.6-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2249,6 +2314,10 @@ async function demoCommand(cmd) {
       pcStyle: d.pcStyle | 0, pcStyleName: d.pcStyleName || '经典三卡',
       netStyle: d.netStyle | 0, netStyleName: d.netStyleName || '经典卡片',
       musicVis: d.musicVis == null ? 63 : (d.musicVis | 0),
+      rgbMode: d.rgbMode == null ? 3 : (d.rgbMode | 0), rgbModeName: d.rgbModeName || '呼吸换色',
+      rgbColor: d.rgbColor || '#00A8FF', rgbBright: d.rgbBright == null ? 30 : (d.rgbBright | 0),
+      rgbMusic: d.rgbMusic !== false, rgbMusicActive: !!d.rgbMusicActive,
+      rgbPin: 48, rgbShare: 'bl', rgbOut: d.rgbOut || '#000000',
       gameStyle: (d.gameStyles || [0, 0, 0])[d.gameSel | 0] | 0,
       gameVis: (d.gameVisAll || [15, 127, 127])[d.gameSel | 0] | 0,
       gameStyles: (d.gameStyles || [0, 0, 0]).slice(),
@@ -2598,6 +2667,69 @@ async function demoCommand(cmd) {
     }
     return 'OK';
   }
+  // v5.10.6：板载 WS2812 RGB 灯（演示）
+  if (cmd === 'RGB?') {
+    const d = state.display;
+    const mode = Math.max(0, Math.min(RGB_MODE_FALLBACK.length - 1, d.rgbMode | 0));
+    const mm = (state.rgbModes || RGB_MODE_FALLBACK).find(x => Number(x.id) === mode) || RGB_MODE_FALLBACK[mode] || RGB_MODE_FALLBACK[0];
+    const hex = normalizeHexColor(d.rgbColor) || '#00A8FF';
+    const rgb = rgbHexToRgb(hex);
+    const bright = Number.isFinite(Number(d.rgbBright)) ? Math.max(0, Math.min(100, Math.round(Number(d.rgbBright)))) : 30;
+    const music = d.rgbMusic !== false;
+    return {
+      mode, modeName: d.rgbModeName || mm.name, color: hex, r: rgb.r, g: rgb.g, b: rgb.b,
+      bright, music, musicActive: !!(music && mode !== 0 && bright > 0 && d.music),
+      pin: 48, share: 'bl', out: d.rgbOut || '#000000'
+    };
+  }
+  if (cmd.startsWith('RGB ')) {
+    const k = kvParse(cmd.slice(4));
+    const d = state.display;
+    let mode = Math.max(0, Math.min(RGB_MODE_FALLBACK.length - 1, d.rgbMode | 0));
+    let color = normalizeHexColor(d.rgbColor) || '#00A8FF';
+    let bright = Number.isFinite(Number(d.rgbBright)) ? Math.max(0, Math.min(100, Math.round(Number(d.rgbBright)))) : 30;
+    let music = d.rgbMusic !== false;
+    if (k.mode !== undefined) {
+      const mv = String(k.mode).trim().toLowerCase();
+      const named = { off: 0, close: 0, none: 0, solid: 1, on: 1, static: 1, breath: 2, breathe: 2, breathcolor: 3, 'breath-color': 3, breath_color: 3, breathecolor: 3, cycle: 3, blink: 4, flash: 4, rainbow: 5, flow: 5, colorblink: 6, 'color-blink': 6, color_blink: 6, palette: 6 };
+      let n;
+      if (mv === 'next') n = (mode + 1) % RGB_MODE_FALLBACK.length;
+      else if (mv === 'prev') n = (mode + RGB_MODE_FALLBACK.length - 1) % RGB_MODE_FALLBACK.length;
+      else n = Object.prototype.hasOwnProperty.call(named, mv) ? named[mv] : Number(mv);
+      if (!Number.isInteger(n) || n < 0 || n >= RGB_MODE_FALLBACK.length) throw new Error('bad mode');
+      mode = n;
+    }
+    if (k.color !== undefined || k.colour !== undefined) {
+      const cv = String(k.color !== undefined ? k.color : k.colour).trim();
+      if (cv.includes(',')) {
+        const p = cv.split(',').map(x => Number(x.trim()));
+        if (p.length !== 3 || p.some(x => !Number.isInteger(x) || x < 0 || x > 255)) throw new Error('bad color');
+        color = rgbToHex(p[0], p[1], p[2]);
+      } else {
+        const c = normalizeHexColor(cv);
+        if (!c) throw new Error('bad color');
+        color = c;
+      }
+    }
+    if (k.bright !== undefined || k.brightness !== undefined) {
+      const bv = Number(k.bright !== undefined ? k.bright : k.brightness);
+      if (!Number.isInteger(bv) || bv < 0 || bv > 100) throw new Error('bad bright');
+      bright = bv;
+    }
+    if (k.music !== undefined) {
+      const mv = String(k.music).trim().toLowerCase();
+      if (['1', 'on', 'true'].includes(mv)) music = true;
+      else if (['0', 'off', 'false'].includes(mv)) music = false;
+      else throw new Error('bad music');
+    }
+    const mm = RGB_MODE_FALLBACK[mode] || RGB_MODE_FALLBACK[0];
+    d.rgbMode = mode; d.rgbModeName = mm.name; d.rgbColor = color; d.rgbBright = bright; d.rgbMusic = music;
+    const rgb = rgbHexToRgb(color);
+    const v = (mode === 0 || bright === 0) ? 0 : (bright / 100);
+    d.rgbOut = rgbToHex(Math.round(rgb.r * v), Math.round(rgb.g * v), Math.round(rgb.b * v));
+    d.rgbMusicActive = !!(music && mode !== 0 && bright > 0 && d.music);
+    return 'OK';
+  }
   if (cmd === 'WX?') {
     return { style: state.display.wxStyle | 0, styleName: state.display.wxStyleName || '晴空卡片' };
   }
@@ -2810,21 +2942,21 @@ async function demoCommand(cmd) {
     return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.5' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.6' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.5'); o.pending = o.tag || 'v5.10.5'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.6'); o.pending = o.tag || 'v5.10.6'; }
     }
-    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.5' };
+    return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.5', latest: 'v5.10.5', update: false };
+    return { current: '5.10.6', latest: 'v5.10.6', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.5'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.6'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -2885,8 +3017,8 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright'];
-  state.version = '5.10.5-demo';
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led'];
+  state.version = '5.10.6-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3521,8 +3653,8 @@ function renderDisplay() {
 }
 
 async function refreshDisplay() {
-  if (!serial.port && !demo.active) { renderDisplay(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); return; }
+  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); return; }
   try {
     const r = await send('DISP?');
     if (r && typeof r === 'object') {
@@ -3596,6 +3728,12 @@ async function refreshDisplay() {
     }
     renderDisplay();
     renderGifCard();
+    // v5.10.6：板载 RGB 灯（有 rgb-led 能力位才读取）
+    if (state.caps.length === 0 || state.caps.includes('rgb-led')) {
+      try { await refreshRgb(); } catch (e) {}
+    } else {
+      renderRgb();
+    }
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
 }
 
@@ -3812,6 +3950,128 @@ async function applyDisplay() {
     }
     renderDisplay();
     await refreshDisplay();
+  }
+}
+
+// ===================== v5.10.6 板载 WS2812 RGB 灯 =====================
+function rgbModeList() {
+  return (Array.isArray(state.rgbModes) && state.rgbModes.length) ? state.rgbModes : RGB_MODE_FALLBACK;
+}
+function normalizeHexColor(v) {
+  let s = String(v == null ? '' : v).trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(s)) s = s.split('').map(c => c + c).join('');
+  if (!/^[0-9a-fA-F]{6}$/.test(s)) return null;
+  return '#' + s.toUpperCase();
+}
+function rgbHexToRgb(hex) {
+  const h = normalizeHexColor(hex) || '#00A8FF';
+  return { r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16) };
+}
+function rgbToHex(r, g, b) {
+  const c = (x) => ('0' + Math.max(0, Math.min(255, Math.round(Number(x) || 0))).toString(16)).slice(-2).toUpperCase();
+  return '#' + c(r) + c(g) + c(b);
+}
+
+function renderRgb() {
+  const card = $('rgbCard');
+  if (!card) return;
+  const d = state.display || {};
+  const connected = !!(serial.port || demo.active);
+  const supported = !connected || state.caps.length === 0 || state.caps.includes('rgb-led');
+  // 已连接旧固件（没有 rgb-led 能力位）时隐藏整张卡片
+  card.hidden = connected && state.caps.length > 0 && !state.caps.includes('rgb-led');
+  const modeSel = $('rgbModeSel');
+  if (modeSel) {
+    const list = rgbModeList();
+    const sig = list.map(x => x.id + ':' + x.name).join('|');
+    if (modeSel.dataset.sig !== sig) {
+      modeSel.innerHTML = list.map(x => '<option value="' + (Number(x.id) | 0) + '">' + (Number(x.id) | 0) + ' · ' + escHtml(x.name || '') + '</option>').join('');
+      modeSel.dataset.sig = sig;
+    }
+    const cur = Math.max(0, Math.min(list.length - 1, d.rgbMode | 0));
+    if (document.activeElement !== modeSel) modeSel.value = String(cur);
+  }
+  const hex = normalizeHexColor(d.rgbColor) || '#00A8FF';
+  const col = $('rgbColor');
+  if (col && document.activeElement !== col) col.value = hex.toLowerCase();
+  const hexIn = $('rgbColorHex');
+  if (hexIn && document.activeElement !== hexIn) hexIn.value = hex;
+  const br = $('rgbBright');
+  if (br && document.activeElement !== br) br.value = String(Number.isFinite(Number(d.rgbBright)) ? Math.max(0, Math.min(100, Math.round(Number(d.rgbBright)))) : 30);
+  const brv = $('rgbBrightVal');
+  if (brv) brv.textContent = (br ? Number(br.value) : (Number.isFinite(Number(d.rgbBright)) ? Number(d.rgbBright) : 30)) + '%';
+  const mus = $('rgbMusic');
+  if (mus) mus.checked = d.rgbMusic !== false;
+  const st = $('rgbStatus');
+  if (!st) return;
+  if (!connected) { st.textContent = '未连接设备。'; return; }
+  if (!supported) { st.textContent = '需要 v5.10.6+ 固件（板载 RGB 灯效与音乐律动）。'; return; }
+  const list = rgbModeList();
+  const mm = list.find(x => Number(x.id) === (d.rgbMode | 0)) || list[0] || { name: '熄灭' };
+  const pin = d.rgbPin;
+  const share = d.rgbShare || 'off';
+  const pinText = (pin === undefined || pin === null || Number(pin) < 0 || share === 'off')
+    ? '未启用'
+    : ('GPIO' + (Number(pin) | 0) + (RGB_SHARE_LABEL[share] ? '（' + RGB_SHARE_LABEL[share] + '）' : ''));
+  const bright = Number.isFinite(Number(d.rgbBright)) ? Math.round(Number(d.rgbBright)) : 30;
+  st.textContent = '当前：' + (mm.name || d.rgbModeName || '熄灭') + ' · 颜色 ' + hex + ' · 亮度 ' + bright + '%' +
+    ' · 音乐律动 ' + (d.rgbMusic !== false ? '开' : '关') + (d.rgbMusicActive ? '（正在跟随音乐）' : '') +
+    ' · 引脚 ' + pinText + ' · 最近输出 ' + (d.rgbOut || '#000000') + '。';
+}
+
+async function refreshRgb() {
+  if (!serial.port && !demo.active) { renderRgb(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('rgb-led')) { renderRgb(); return; }
+  try {
+    const r = await send('RGB?');
+    if (r && typeof r === 'object') {
+      const d = state.display;
+      if (Number.isFinite(Number(r.mode))) d.rgbMode = Math.max(0, Math.min(RGB_MODE_FALLBACK.length - 1, Math.round(Number(r.mode))));
+      if (r.modeName) d.rgbModeName = r.modeName;
+      const hex = normalizeHexColor(r.color);
+      if (hex) d.rgbColor = hex;
+      else if (Number.isFinite(Number(r.r)) && Number.isFinite(Number(r.g)) && Number.isFinite(Number(r.b))) {
+        d.rgbColor = rgbToHex(Number(r.r), Number(r.g), Number(r.b));
+      }
+      if (Number.isFinite(Number(r.bright))) d.rgbBright = Math.max(0, Math.min(100, Math.round(Number(r.bright))));
+      if (r.music !== undefined) d.rgbMusic = !!r.music;
+      if (r.musicActive !== undefined) d.rgbMusicActive = !!r.musicActive;
+      if (r.pin !== undefined) d.rgbPin = Number(r.pin);
+      if (r.share !== undefined) d.rgbShare = String(r.share);
+      if (r.out) d.rgbOut = String(r.out).toUpperCase();
+    }
+  } catch (e) { /* 静默：不打断当前页 */ }
+  renderRgb();
+}
+
+async function applyRgb() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('rgb-led')) {
+    toast('需要 v5.10.6+ 固件', true);
+    return;
+  }
+  const mode = Number($('rgbModeSel').value) || 0;
+  const hexIn = $('rgbColorHex');
+  const col = $('rgbColor');
+  const hex = normalizeHexColor(hexIn && hexIn.value) || normalizeHexColor(col && col.value);
+  if (!hex) {
+    toast('颜色格式应为 #RRGGBB（例如 #00A8FF）', true);
+    if (hexIn) hexIn.focus();
+    return;
+  }
+  const bright = Math.max(0, Math.min(100, Math.round(Number($('rgbBright').value) || 0)));
+  const music = $('rgbMusic').checked ? 1 : 0;
+  const cmd = 'RGB mode=' + mode + ';color=' + hex.slice(1) + ';bright=' + bright + ';music=' + music;
+  if (await runCmd(cmd, 'RGB 灯设置已应用')) {
+    const list = rgbModeList();
+    const mm = list.find(x => Number(x.id) === mode) || list[0];
+    state.display.rgbMode = mode;
+    state.display.rgbModeName = (mm && mm.name) || '';
+    state.display.rgbColor = hex;
+    state.display.rgbBright = bright;
+    state.display.rgbMusic = !!music;
+    renderRgb();
+    await refreshRgb();
   }
 }
 
@@ -4609,6 +4869,7 @@ function renderAll() {
   renderAdvanced();
   renderSound();
   renderDisplay();
+  renderRgb();
   renderStyleCard();
   renderGifCard();
   renderWifi();
@@ -4706,6 +4967,9 @@ async function refreshAll() {
     state.pcStyles = Array.isArray(info.pcStyles) && info.pcStyles.length ? info.pcStyles : [];
     state.netStyles = Array.isArray(info.netStyles) && info.netStyles.length ? info.netStyles : [];
     state.musicStyles = Array.isArray(info.musicStyles) && info.musicStyles.length ? info.musicStyles : [];
+    state.rgbModes = Array.isArray(info.rgbModes) && info.rgbModes.length ? info.rgbModes : [];
+    if (info.rgbPin !== undefined) state.display.rgbPin = Number(info.rgbPin);
+    if (info.rgbShare !== undefined) state.display.rgbShare = String(info.rgbShare);
     state.clockStyles = Array.isArray(info.clockStyles) && info.clockStyles.length ? info.clockStyles : [];
     state.countdownStyles = Array.isArray(info.countdownStyles) && info.countdownStyles.length ? info.countdownStyles : [];
     state.stopwatchStyles = Array.isArray(info.stopwatchStyles) && info.stopwatchStyles.length ? info.stopwatchStyles : [];
@@ -5549,6 +5813,11 @@ async function exportConfig() {
           animPreset: state.display.animPreset | 0,
           pcStyle: state.display.pcStyle | 0, netStyle: state.display.netStyle | 0,
           musicVis: state.display.musicVis == null ? 63 : (state.display.musicVis | 0),
+          // v5.10.6：板载 RGB 灯
+          rgbMode: state.display.rgbMode | 0,
+          rgbColor: normalizeHexColor(state.display.rgbColor) || '#00A8FF',
+          rgbBright: state.display.rgbBright == null ? 30 : (state.display.rgbBright | 0),
+          rgbMusic: state.display.rgbMusic !== false,
           gameStyles: (state.display.gameStyles || [0, 0, 0]).slice(),
           gameVisAll: (state.display.gameVisAll || [15, 127, 127]).slice()
         },
@@ -5646,6 +5915,20 @@ async function applyConfigData(data) {
     if (d.secondPage !== undefined && state.caps.includes('second-screen')) {
       const sp = Number(d.secondPage);
       await tryCmd('DISP second=' + (Number.isInteger(sp) && sp >= 0 && sp <= 7 ? sp : 'follow'));
+    }
+    // v5.10.6：板载 RGB 灯（旧固件没有 rgb-led 能力位时跳过）
+    if ((d.rgbMode !== undefined || d.rgbColor !== undefined || d.rgbBright !== undefined || d.rgbMusic !== undefined) &&
+        state.caps.includes('rgb-led')) {
+      const parts = [];
+      if (d.rgbMode !== undefined) {
+        const rm = Math.max(0, Math.min(RGB_MODE_FALLBACK.length - 1, Number(d.rgbMode) | 0));
+        parts.push('mode=' + rm);
+      }
+      const rc = normalizeHexColor(d.rgbColor);
+      if (rc) parts.push('color=' + rc.slice(1));
+      if (d.rgbBright !== undefined) parts.push('bright=' + Math.max(0, Math.min(100, Math.round(Number(d.rgbBright) || 0))));
+      if (d.rgbMusic !== undefined) parts.push('music=' + (d.rgbMusic ? 1 : 0));
+      if (parts.length) await tryCmd('RGB ' + parts.join(';'));
     }
     if (d.wxStyle !== undefined) await tryCmd('WX style=' + (Number(d.wxStyle) | 0));
     if (d.musicStyle !== undefined) await tryCmd('MUSIC style=' + (Number(d.musicStyle) | 0) + (d.musicVis !== undefined ? ';vis=' + (Number(d.musicVis) & 63) : ''));
@@ -5904,7 +6187,7 @@ function switchTab(name) {
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
   if (name === 'device') { renderLayout(); refreshStatus(); }
-  if (name === 'display') { renderDisplay(); renderGifCard(); renderStyleCard(); }
+  if (name === 'display') { renderDisplay(); renderRgb(); renderGifCard(); renderStyleCard(); }
   if (name === 'network') renderWifi();
   if (name === 'tools') { if (serial.port || demo.active) { if (state.caps.includes('profiles')) refreshProfiles().catch(() => {}); } }
 }
@@ -6068,6 +6351,26 @@ function init() {
   if ($('btnAnimPreset')) $('btnAnimPreset').onclick = applyAnimPreset;
   $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
   if ($('dispBright2')) $('dispBright2').oninput = () => { $('dispBright2Val').textContent = $('dispBright2').value + '%'; };
+  // v5.10.6：板载 RGB 灯
+  if ($('btnApplyRgb')) $('btnApplyRgb').onclick = applyRgb;
+  if ($('btnRefreshRgb')) $('btnRefreshRgb').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshRgb();
+    if (!state.caps.length || state.caps.includes('rgb-led')) toast('已刷新 RGB 灯状态');
+  };
+  if ($('rgbBright')) $('rgbBright').oninput = () => { $('rgbBrightVal').textContent = $('rgbBright').value + '%'; };
+  if ($('rgbColor')) $('rgbColor').oninput = () => {
+    const h = normalizeHexColor($('rgbColor').value);
+    if (h && $('rgbColorHex')) $('rgbColorHex').value = h;
+  };
+  if ($('rgbColorHex')) $('rgbColorHex').oninput = () => {
+    const h = normalizeHexColor($('rgbColorHex').value);
+    if (h && $('rgbColor')) $('rgbColor').value = h.toLowerCase();
+  };
+  if ($('rgbColorHex')) $('rgbColorHex').onblur = () => {
+    const h = normalizeHexColor($('rgbColorHex').value);
+    if (h) { $('rgbColorHex').value = h; if ($('rgbColor')) $('rgbColor').value = h.toLowerCase(); }
+  };
 
   // ---------- v5.0.0 WiFi 与在线数据 ----------
   $('btnRefreshWifi').onclick = async () => {
