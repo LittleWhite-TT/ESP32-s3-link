@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.10.6 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.10.7 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -18,6 +18,8 @@ ESP32-S3 MacroPad v5.10.6 电脑端伴侣程序（pc-agent.py）
       按歌名 + 歌手从网易云音乐拉取 LRC 同步歌词（缓存），2Hz 发到设备 UDP 20780；
       v5.5.0 起酷狗音乐（20.1.x，SMTC 时间轴恒为 0）额外通过只读内存时间轴读取播放位置 / 总时长；
       v5.6.0 起通过 WASAPI 回环（soundcard + numpy）采集系统音频，计算 16 段频谱 / 电平 / 节拍脉冲随包发送（15Hz）
+      v5.10.7 起音乐模式 SMTC 轮询重构：会话管理器只请求一次并缓存、查询放到独立 smtc-worker 线程（约 3Hz）、
+      多会话优先选正在播放的会话、连续失败退避重建；15Hz 发送线程不再被 SMTC 慢查询 / 超时阻塞
 
 设计：
   - 只发文本命令 PC / WEA / ANIMSTREAM，不占用 HID 键盘/手柄输出
@@ -84,7 +86,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.10.6"
+AGENT_VERSION = "5.10.7"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -1774,6 +1776,8 @@ class KuGouTimelineReader:
     对象构造函数特征码定位虚表，再在私有可读写内存中找到以该虚表开头的播放器对象，读取
     +0x40 播放位置 / +0xF8 总时长（单位 100ns）。不修改酷狗内存、不注入、不写任何数据。
     版本不兼容或权限不足时返回 None，pc-agent 继续使用 SMTC（仅进度为 0）。
+    v5.10.7：只在独立 smtc-worker 线程调用；vtable 按进程缓存；对象失效后最小重扫间隔 1 秒；
+    扫描有时间 / 字节预算（1.2s / 512MB），失败指数退避（1s → 2s → 4s → 8s）。
     """
 
     _PROCESS_QUERY_INFORMATION = 0x0400
@@ -1800,6 +1804,14 @@ class KuGouTimelineReader:
         0x44, 0x89, 0x71, 0x20, 0x4C, 0x89, 0x71, 0x28, 0x4C, 0x89, 0x71, 0x30,
         0xC7, 0x41, 0x38, 0x64, 0x00, 0x00, 0x00,
     ]
+    # v5.10.7：扫描预算与缓存（切歌 / 重启酷狗时不再每次全量扫描内存；vtable 按进程缓存，不再重复扫 .text）
+    # 实测酷狗播放进程私有可读写内存约 200MB，播放器对象可能在靠后区域（完整扫描约 0.4~0.5 秒），
+    # 所以预算放宽到 512MB / 1.2 秒；但扫描只发生在独立 SMTC 工作线程里，且对象失效后有最小重扫间隔 + 失败退避。
+    _SCAN_CHUNK_BYTES = 2 * 1024 * 1024      # 每次 ReadProcessMemory 2MB
+    _SCAN_BUDGET_SEC = 1.2                   # 单次 _find_object 时间预算
+    _SCAN_MAX_BYTES = 512 * 1024 * 1024      # 单次 _find_object 最多读取的字节数
+    _VT_CACHE_MAX = 8                        # vtable 缓存条数上限（pid + 模块基址 → vtable）
+    _RESCAN_MIN_SEC = 1.0                    # 对象失效后的最小重扫间隔（秒）
 
     def __init__(self):
         self._ready = False
@@ -1812,6 +1824,8 @@ class KuGouTimelineReader:
         self._object = 0
         self._next_scan = 0.0
         self._excluded_pids = set()
+        self._vt_cache = {}
+        self._fail_streak = 0
         if os.name != "nt" or _wt is None:
             return
         try:
@@ -2007,6 +2021,8 @@ class KuGouTimelineReader:
         addr = 0
         needle = struct.pack("<Q", self._vtable)
         fallback = 0
+        deadline = time.monotonic() + self._SCAN_BUDGET_SEC
+        scanned = 0
         while k32.VirtualQueryEx(self._handle, ctypes.c_void_p(addr), ctypes.byref(mbi),
                                  ctypes.sizeof(mbi)) == ctypes.sizeof(mbi):
             base = int(mbi.BaseAddress)
@@ -2019,8 +2035,12 @@ class KuGouTimelineReader:
                     and mbi.RegionSize <= 256 * 1024 * 1024):
                 off = 0
                 while off < int(mbi.RegionSize):
-                    sz = min(4 * 1024 * 1024, int(mbi.RegionSize) - off)
+                    # v5.10.7：时间 / 字节预算，避免酷狗内存很大或对象迟迟找不到时长时间占用 CPU 与内核时间
+                    if time.monotonic() > deadline or scanned >= self._SCAN_MAX_BYTES:
+                        return fallback
+                    sz = min(self._SCAN_CHUNK_BYTES, int(mbi.RegionSize) - off)
                     chunk = self._read_mem(base + off, sz)
+                    scanned += sz
                     if chunk:
                         start = 0
                         while True:
@@ -2040,26 +2060,38 @@ class KuGouTimelineReader:
             addr = nxt
         return fallback
 
+    def _schedule_retry(self, now):
+        """v5.10.7：附着失败时指数退避（1s → 2s → 4s → 8s），避免每 5 秒反复全量扫描。"""
+        self._fail_streak = min(4, self._fail_streak + 1)
+        self._next_scan = now + min(8.0, float(1 << (self._fail_streak - 1)))
+
     def _attach(self, now):
         target = self._find_player_process()
         if not target:
-            self._next_scan = now + 5.0
+            self._schedule_retry(now)
             return
         self._close_target()
         self._pid, self._handle, self._base, self._size = target
-        vt = self._locate_vtable()
+        vt = self._vt_cache.get((self._pid, self._base))
+        if not vt or not (self._base < vt < self._base + self._size):
+            vt = self._locate_vtable()
+            if vt:
+                if len(self._vt_cache) >= self._VT_CACHE_MAX:
+                    self._vt_cache.clear()
+                self._vt_cache[(self._pid, self._base)] = vt
         if not vt:
             self._close_target()
-            self._next_scan = now + 5.0
+            self._schedule_retry(now)
             return
         self._vtable = vt
         obj = self._find_object()
         if not obj:
             self._close_target()
-            self._next_scan = now + 5.0
+            self._schedule_retry(now)
             return
         self._object = obj
-        self._next_scan = now + 5.0
+        self._fail_streak = 0
+        self._next_scan = now + 2.0
 
     def read(self):
         """返回 (position_sec, duration_sec)；未连接 / 版本不兼容 / 无歌曲时返回 None。"""
@@ -2070,7 +2102,7 @@ class KuGouTimelineReader:
             if self._handle is not None:
                 if self._k32.WaitForSingleObject(self._handle, 0) == 0:
                     self._close_target()
-                    self._next_scan = 0.0
+                    self._next_scan = now + 0.3
             if self._handle is None or not self._object:
                 if now < self._next_scan:
                     return None
@@ -2083,15 +2115,16 @@ class KuGouTimelineReader:
                     obj = self._find_object()
                     if obj:
                         self._object = obj
+                        self._fail_streak = 0
                     else:
-                        self._next_scan = now + 5.0
+                        self._schedule_retry(now)
                 if self._handle is None or not self._object:
                     return None
             sample = self._read_object(self._object)
             if not sample:
-                # 对象被释放（切歌 / 重启酷狗）：下次立即重新定位
+                # 对象被释放（切歌 / 重启酷狗）：延迟一小会儿再重新定位，避免连续全量扫描
                 self._object = 0
-                self._next_scan = 0.0
+                self._next_scan = time.monotonic() + self._RESCAN_MIN_SEC
                 return None
             pos_ticks, dur_ticks = sample
             if dur_ticks <= 0:
@@ -2108,7 +2141,7 @@ class KuGouTimelineReader:
                 self._close_target()
             except Exception:
                 pass
-            self._next_scan = time.monotonic() + 5.0
+            self._schedule_retry(time.monotonic())
             return None
 
 
@@ -2122,6 +2155,8 @@ class AudioSpectrumCapture:
     - v5.10.5：自愈。设备休眠/恢复或切换默认播放设备后，旧 WASAPI 回环流可能不报错但一直输出全 0
       （歌名 / 歌词正常、频谱全部为 0）。捕获线程每秒核对默认扬声器，播放中连续静音超过 3 秒
       或默认扬声器变化时自动重新打开回环；snapshot 超过 2.5 秒没有新数据也会把 audio_ok 置 False。
+    - v5.10.7：默认扬声器变化去抖 0.7 秒再确认；两次重开回环最小间隔 3 秒（避免切换设备时反复重开 WASAPI）；
+      只在连续播放中累计静音时长（暂停很久后恢复不会立刻误重开）。
     """
 
     BANDS = MUSIC_BANDS
@@ -2130,6 +2165,8 @@ class AudioSpectrumCapture:
     SILENCE_REOPEN_SEC = 3.0      # 播放中连续静音超过该秒数 → 重新打开回环（防止休眠/切换设备后流失效）
     STALE_DATA_SEC = 2.5          # snapshot 距上次数据超过该秒数 → audio_ok=False（捕获线程卡住）
     DEVICE_CHECK_SEC = 1.0        # 默认扬声器变化检查间隔
+    DEVICE_DEBOUNCE_SEC = 0.7     # v5.10.7：发现默认扬声器变化后再等 0.7 秒确认（耳机 / 蓝牙 / 显示器音频切换瞬间会抖动）
+    MIN_REOPEN_INTERVAL = 3.0     # v5.10.7：两次重开回环的最小间隔（防止设备来回切换或连续静音时反复重开 WASAPI 造成卡顿）
 
     def __init__(self):
         self.available = False
@@ -2287,15 +2324,43 @@ class AudioSpectrumCapture:
                                 cur_name = str(getattr(cur, "name", "") or "")
                             except Exception:
                                 cur = None
-                            if cur is not None and cur_id and cur_id != spk_id:
-                                reopen_reason = f"默认扬声器已切换为 {cur_name or cur_id}"
-                                break
-                            with self._lock:
-                                playing = self._playing
-                            if playing and (now - silent_since) >= self.SILENCE_REOPEN_SEC:
-                                reopen_reason = (f"播放中连续 {int(now - silent_since)} 秒无音频信号"
-                                                 f"（回环流可能已失效，重新打开默认扬声器）")
-                                break
+                            device_changed = bool(cur is not None and cur_id and cur_id != spk_id)
+                            if device_changed:
+                                # v5.10.7：去抖——0.7 秒后再确认默认扬声器仍是新设备，才重开回环（切换瞬间设备会抖动）
+                                self._stop.wait(self.DEVICE_DEBOUNCE_SEC)
+                                if self._stop.is_set():
+                                    break
+                                try:
+                                    cur2 = sc.default_speaker()
+                                    cur2_id = str(getattr(cur2, "id", "") or getattr(cur2, "name", "")) if cur2 is not None else ""
+                                    cur2_name = str(getattr(cur2, "name", "") or "") if cur2 is not None else ""
+                                except Exception:
+                                    cur2 = None
+                                    cur2_id = ""
+                                    cur2_name = ""
+                                device_changed = bool(cur2 is not None and cur2_id and cur2_id != spk_id)
+                                if device_changed:
+                                    cur_name = cur2_name or cur_name
+                            chk_now = time.monotonic()
+                            if device_changed:
+                                if (chk_now - opened_at) >= self.MIN_REOPEN_INTERVAL:
+                                    reopen_reason = f"默认扬声器已切换为 {cur_name or cur_id}"
+                                    break
+                                # 刚重开过：暂缓到下次设备检查再试（避免连续重开），并刷新静音计时避免误判
+                                silent_since = chk_now
+                                last_dev_check = chk_now - self.DEVICE_CHECK_SEC + 0.5
+                            else:
+                                with self._lock:
+                                    playing = self._playing
+                                if not playing:
+                                    # v5.10.7：只有连续播放中才累计静音时长（暂停很久后恢复播放不会立刻被误判为回环失效）
+                                    silent_since = chk_now
+                                elif (chk_now - silent_since) >= self.SILENCE_REOPEN_SEC:
+                                    if (chk_now - opened_at) >= self.MIN_REOPEN_INTERVAL:
+                                        reopen_reason = (f"播放中连续 {int(chk_now - silent_since)} 秒无音频信号"
+                                                         f"（回环流可能已失效，重新打开默认扬声器）")
+                                        break
+                                    silent_since = chk_now
                 if reopen_reason:
                     with self._lock:
                         self._audio_ok = False
@@ -2320,19 +2385,40 @@ class AudioSpectrumCapture:
 
 
 class MusicBridge:
-    """读取 Windows SMTC 当前媒体会话（歌名 / 歌手 / 播放状态 / 进度），异步拉取歌词并缓存。"""
+    """读取 Windows SMTC 当前媒体会话（歌名 / 歌手 / 播放状态 / 进度），异步拉取歌词并缓存。
+
+    v5.10.7：SMTC 轮询重构（修复切换媒体时电脑卡顿、关闭浏览器后设备一直“等待电脑数据”）：
+      - 会话管理器 GlobalSystemMediaTransportControlsSessionManager 只 request_async() 一次并缓存；
+        旧版每次 poll 都重新 request_async()（实测本机一次 0.2~2.5 秒，无媒体会话时直接 2.5 秒超时），
+        15Hz 轮询时会把发送线程占满、反复 TimeoutError 并在后台堆积等待 LPC 的线程；
+      - SMTC 查询放到独立后台线程 smtc-worker（约 3Hz），poll() 只取最新快照 + 15Hz 频谱 / 歌词，
+        SMTC 慢、超时或没有会话都不会阻塞音乐 / 游戏 UDP 发送；
+      - 多会话（浏览器视频 + 音乐播放器同时存在）优先选“正在播放且歌名 / 歌手非空”的会话，
+        关闭浏览器后能马上切到正在播放的音乐；当前会话正在播放时直接采用，不逐个查询其它会话；
+      - 连续失败退避并重建会话管理器与事件循环；工作线程意外退出时由 poll() 自动拉起。
+    """
+
+    SMTC_WORKER_INTERVAL = 0.3      # SMTC 工作线程轮询间隔（秒）
+    SMTC_QUERY_TIMEOUT = 1.2        # 缓存管理器后的单次查询超时（秒）
+    SMTC_PROPS_TIMEOUT = 0.5        # 单个会话 try_get_media_properties_async 超时（卡死的会话不拖住其它会话）
+    SMTC_REQUEST_TIMEOUT = 4.0      # 首次 request_async() 超时（秒；本机约 0.2~2.5 秒）
+    SMTC_STALE_SEC = 6.0            # 快照超过该秒数未更新即视为无媒体（设备显示等待）
 
     def __init__(self):
         self.available = False
         self.import_error = ""
         self._mgr_cls = None
-        self._loop = None
         self._lock = threading.Lock()
         self._cache = {}
         self._pending = set()
         self._warn_at = 0.0
         self._kugou = KuGouTimelineReader()
         self._kugou_logged = False
+        self._snap_lock = threading.Lock()
+        self._snap = None
+        self._snap_at = 0.0
+        self._worker = None
+        self._worker_stop = threading.Event()
         self.audio = AudioSpectrumCapture()
         self.audio.start()
         try:
@@ -2341,26 +2427,72 @@ class MusicBridge:
             self.available = True
         except Exception as exc:
             self.import_error = str(exc)
+        if self.available:
+            self._start_worker()
 
-    async def _query_async(self):
-        mgr = await self._mgr_cls.request_async()
-        sess = mgr.get_current_session()
-        if sess is None:
-            return None
-        props = await sess.try_get_media_properties_async()
-        title = (getattr(props, "title", "") or "").strip()
-        artist = (getattr(props, "artist", "") or "").strip()
-        if not title and not artist:
-            return None
+    def _start_worker(self):
+        if self._worker is not None and self._worker.is_alive():
+            return
+        self._worker = threading.Thread(target=self._smtc_worker, name="smtc-worker", daemon=True)
+        self._worker.start()
+
+    async def _query_async(self, mgr=None):
+        """查询一次 SMTC。mgr 传入已缓存的会话管理器（正常路径）；不传时兼容旧调用（request_async 一次）。"""
+        if mgr is None:
+            mgr = await self._mgr_cls.request_async()
+
+        def _src(s):
+            try:
+                return str(getattr(s, "source_app_user_model_id", "") or "")
+            except Exception:
+                return ""
+
+        sessions_err = None
         try:
-            source = str(getattr(sess, "source_app_user_model_id", "") or "")
-        except Exception:
-            source = ""
+            sessions = list(mgr.get_sessions())
+        except Exception as exc:
+            sessions = []
+            sessions_err = exc
         try:
-            status = int(sess.get_playback_info().playback_status)
-        except Exception:
-            status = 0
-        playing = (status == 4)   # PlaybackStatus.PLAYING
+            cur = mgr.get_current_session()
+        except Exception as exc:
+            cur = None
+            if sessions_err is not None:
+                # 缓存的会话管理器已失效（例如从休眠恢复 / 媒体服务重启）：抛给工作线程计数并重建
+                raise exc
+        cur_src = _src(cur) if cur is not None else ""
+        if cur is not None and not any((s is cur) or (_src(s) == cur_src and cur_src) for s in sessions):
+            sessions.insert(0, cur)
+        async def _props(sess):
+            return await asyncio.wait_for(sess.try_get_media_properties_async(), timeout=self.SMTC_PROPS_TIMEOUT)
+
+        best = None
+        for sess in sessions:
+            try:
+                st = int(sess.get_playback_info().playback_status)
+            except Exception:
+                st = 0
+            playing = (st == 4)   # PlaybackStatus.PLAYING
+            is_cur = (sess is cur) or (bool(cur_src) and _src(sess) == cur_src)
+            # 单个会话的元数据查询限时 0.5 秒：某个播放器卡死时跳过它，继续看其它会话
+            try:
+                props = await _props(sess)
+            except Exception:
+                continue
+            title = (getattr(props, "title", "") or "").strip()
+            artist = (getattr(props, "artist", "") or "").strip()
+            if not title and not artist:
+                continue
+            score = (2 if playing else 0) + (1 if is_cur else 0)
+            if best is None or score > best[0]:
+                best = (score, sess, title, artist, playing)
+            # 当前会话就在播放：直接采用（常见路径只查 1 个会话），不再查询其它会话
+            if playing and is_cur:
+                break
+        if best is None:
+            return None
+        _, sess, title, artist, playing = best
+        source = _src(sess)
         progress = 0.0
         duration = 0.0
         try:
@@ -2381,6 +2513,66 @@ class MusicBridge:
             pass
         return {"active": True, "playing": playing, "source": source, "title": title, "artist": artist,
                 "progress": progress, "duration": duration}
+
+    def _smtc_worker(self):
+        """后台 SMTC 查询线程：慢查询 / 超时 / 无会话都不影响 poll() 的 15Hz 发送。"""
+        loop = None
+        mgr = None
+        fail_streak = 0
+        backoff = 0.0
+        last_err_log = 0.0
+        while not self._worker_stop.is_set():
+            sleep_s = self.SMTC_WORKER_INTERVAL
+            try:
+                if loop is None:
+                    loop = asyncio.new_event_loop()
+                if mgr is None:
+                    mgr = loop.run_until_complete(asyncio.wait_for(
+                        self._mgr_cls.request_async(), timeout=self.SMTC_REQUEST_TIMEOUT))
+                info = loop.run_until_complete(asyncio.wait_for(
+                    self._query_async(mgr), timeout=self.SMTC_QUERY_TIMEOUT))
+                # 酷狗音乐：SMTC 时间轴恒为 0 → 用只读内存时间轴补齐（放在本线程，扫描内存不阻塞发送线程）
+                if info and "kugou" in str(info.get("source", "")).lower():
+                    kg = self._kugou.read()
+                    if kg:
+                        pos_s, dur_s = kg
+                        info["progress"] = max(0.0, min(pos_s, dur_s)) if dur_s > 0 else max(0.0, pos_s)
+                        info["duration"] = max(0.0, dur_s)
+                        if not self._kugou_logged:
+                            self._kugou_logged = True
+                            log("酷狗时间轴：已通过只读内存读取播放进度 / 总时长（SMTC 时间轴为 0）")
+                with self._snap_lock:
+                    self._snap = info
+                    self._snap_at = time.monotonic()
+                fail_streak = 0
+                backoff = 0.0
+            except Exception as exc:
+                fail_streak += 1
+                now = time.monotonic()
+                if now - last_err_log >= 30.0:
+                    last_err_log = now
+                    warn(f"读取系统媒体信息失败（SMTC）: {type(exc).__name__}: {exc}")
+                if fail_streak >= 3:
+                    # 连续失败（例如从休眠恢复 / 媒体服务重启）：丢弃会话管理器与事件循环，指数退避后重建
+                    fail_streak = 0
+                    try:
+                        if loop is not None and not loop.is_closed():
+                            loop.close()
+                    except Exception:
+                        pass
+                    loop = None
+                    mgr = None
+                    backoff = min(5.0, 1.0 if backoff <= 0.0 else backoff * 2.0)
+                    sleep_s = backoff
+                else:
+                    sleep_s = 0.4
+            if self._worker_stop.wait(sleep_s):
+                break
+        try:
+            if loop is not None and not loop.is_closed():
+                loop.close()
+        except Exception:
+            pass
 
     def _fetch_worker(self, key, title, artist):
         try:
@@ -2415,40 +2607,40 @@ class MusicBridge:
         return prev, cur, nxt
 
     def poll(self):
+        """非阻塞：读取后台线程的最新 SMTC 快照 + 当前 15Hz 频谱 / 歌词（绝不在这里做 SMTC 网络 / 跨进程等待）。"""
         if not self.available:
             if self.audio is not None:
                 self.audio.set_playing(False)
             return None
         try:
-            if self._loop is None:
-                self._loop = asyncio.new_event_loop()
-            info = self._loop.run_until_complete(asyncio.wait_for(self._query_async(), timeout=2.5))
-        except Exception as exc:
-            now = time.monotonic()
-            if now - self._warn_at >= 30.0:
-                self._warn_at = now
-                warn(f"读取系统媒体信息失败（SMTC）: {type(exc).__name__}: {exc}")
+            if self._worker is None or not self._worker.is_alive():
+                self._start_worker()
+        except Exception:
+            pass
+        now = time.monotonic()
+        with self._snap_lock:
+            snap = dict(self._snap) if self._snap is not None else None
+            snap_at = self._snap_at
+        if snap is None or (now - snap_at) > self.SMTC_STALE_SEC:
             if self.audio is not None:
                 self.audio.set_playing(False)
             return None
-        if not info:
-            if self.audio is not None:
-                self.audio.set_playing(False)
-            return None
-        # 酷狗音乐：SMTC 时间轴恒为 0 → 用只读内存时间轴补齐播放位置 / 总时长，歌词才能随进度滚动
-        if "kugou" in str(info.get("source", "")).lower():
-            kg = self._kugou.read()
-            if kg:
-                pos_s, dur_s = kg
-                info["progress"] = max(0.0, min(pos_s, dur_s)) if dur_s > 0 else max(0.0, pos_s)
-                info["duration"] = max(0.0, dur_s)
-                if not self._kugou_logged:
-                    self._kugou_logged = True
-                    log("酷狗时间轴：已通过只读内存读取播放进度 / 总时长（SMTC 时间轴为 0）")
-        # v5.6：系统音频回环频谱（仅播放中输出实时频谱；暂停 / 无音频捕获时发送全 0，设备端不做假律动）
+        info = snap
+        try:
+            if info.get("playing"):
+                dur = float(info.get("duration") or 0.0)
+                prog = float(info.get("progress") or 0.0) + max(0.0, now - snap_at)
+                if dur > 0.0:
+                    prog = min(prog, dur)
+                info["progress"] = max(0.0, prog)
+        except Exception:
+            pass
         if self.audio is not None:
-            self.audio.set_playing(bool(info.get("playing")))
-            bands, lvl, beat, ok = self.audio.snapshot()
+            try:
+                self.audio.set_playing(bool(info.get("playing")))
+                bands, lvl, beat, ok = self.audio.snapshot()
+            except Exception:
+                bands, lvl, beat, ok = [0] * MUSIC_BANDS, 0, 0, False
             info["audio_active"] = bool(ok)
             if info.get("playing") and ok:
                 info["spectrum"] = bands
@@ -2458,7 +2650,10 @@ class MusicBridge:
                 info["spectrum"] = [0] * MUSIC_BANDS
                 info["level"] = 0
                 info["beat"] = 0
-        prev, cur, nxt = self._get_lyrics(info["title"], info["artist"], info["progress"])
+        try:
+            prev, cur, nxt = self._get_lyrics(info["title"], info["artist"], info["progress"])
+        except Exception:
+            prev = cur = nxt = ""
         info["lyric_prev"] = prev
         info["lyric_cur"] = cur
         info["lyric_next"] = nxt
@@ -2633,7 +2828,11 @@ class GameBridge:
                 self._send(pkt)
             if now >= next_music:
                 next_music = now + 1.0 / MUSIC_RATE
-                minfo = self.music.poll()
+                try:
+                    minfo = self.music.poll()
+                except Exception as exc:
+                    minfo = None
+                    self._warn_every("musicpoll", f"音乐轮询异常: {type(exc).__name__}: {exc}", 30.0)
                 if minfo:
                     self._send(pack_music(minfo), MUSIC_UDP_PORT)
                     if not self.music_reported:

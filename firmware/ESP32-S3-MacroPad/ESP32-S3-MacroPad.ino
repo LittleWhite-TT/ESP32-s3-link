@@ -187,6 +187,15 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.7 修复（电脑端 pc-agent.py 音乐模式卡顿 / 设备一直等待；protocol 13 / CONFIG_VERSION 5 不变，固件仅版本号更新）：
+ *   - 根因：pc-agent 的 MusicBridge 每次 poll（15Hz）都重新调用 SMTC request_async()（本机 0.2~2.5 秒/次，
+ *     无媒体会话时直接 2.5 秒超时），发送线程被占满、反复 TimeoutError、后台等待线程堆积；切换浏览器视频 /
+ *     音乐播放器时电脑卡顿，关闭浏览器后设备长时间“等待电脑数据”；
+ *   - pc-agent v5.10.7：SMTC 会话管理器只请求一次并缓存，查询移到独立 smtc-worker 线程（约 3Hz、单会话 0.5s 超时、
+ *     连续失败退避重建），多会话优先选正在播放的会话；WASAPI 回环切换设备去抖 0.7s + 最小重开间隔 3s；
+ *     酷狗内存时间轴移入工作线程并按进程缓存 vtable、限制单次扫描预算与失败退避；
+ *   - 固件侧无功能改动（版本号 5.10.7），MUSIC 包格式 / 协议 / NVS 全部不变。
+ *
  * v5.10.6 新增（板载 WS2812 RGB 灯：修复复位后常白 + 灯效 + 音乐律动，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 修复板载 RGB 灯按复位键后常白不灭：旧固件没有 RGB 代码，而副屏背光默认用 GPIO48 的 12kHz PWM 调光，
  *     12kHz 高电平脉冲被 WS2812 当成连续“1”位，24 个周期后锁存成白色且不再复位；v5.10.6 把共用引脚改挂
@@ -244,7 +253,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.6"
+#define FW_VERSION "5.10.7"
 #define FW_BUILD   "2026-12-25"
 #define FW_PROTOCOL 13
 

@@ -4,6 +4,12 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.10.7 更新（修复 pc-agent 音乐模式卡顿 / 设备一直等待电脑数据）**：
+① **问题现象**：浏览器里播放视频后再切到音乐播放器（如酷狗）播放，电脑明显卡顿 / 卡住；关闭浏览器后设备（主机监控 / 音乐中心）长时间“等待电脑数据 / 等待电脑音乐数据”，再播放音乐也不能及时切回来。
+② **根因在电脑端 pc-agent**：`MusicBridge.poll()` 以 15Hz 被调用，每次 `poll()` 都重新 `Mgr.request_async()` 申请 SMTC 会话管理器（实测单次 0.19~2.5 秒，无媒体 / 切换媒体时直接 2.5 秒超时），发送线程被占满并反复 `TimeoutError`、后台等待线程堆积（旧进程 2 小时线程 24 → 66、内存 467MB、偶发单核 60%）；切歌时酷狗内存时间轴扫描也在这个 15Hz 线程里同步执行（约 200MB / 0.45 秒）；WASAPI 回环切换设备时立刻重开、设备抖动会反复重开。
+③ **pc-agent v5.10.7 修复**：SMTC 会话管理器只请求一次并缓存（正常查询约 0.9ms）；查询移到独立 `smtc-worker` 后台线程（约 3Hz、单会话 0.5s 超时、整个查询 1.2s 超时、连续失败退避并重建管理器 / 事件循环、线程退出由 `poll()` 自动拉起）；多会话优先选“正在播放且歌名非空”的会话，浏览器视频与音乐播放器同时存在 / 关闭浏览器都能及时跟随；`poll()` 非阻塞，15Hz 频谱 / 歌词 / 游戏遥测不再被拖慢；酷狗时间轴移入工作线程并按进程缓存 vtable、限制扫描预算与失败退避；WASAPI 回环切换设备去抖 0.7 秒 + 最小重开间隔 3 秒 + 只在连续播放中累计静音时长。
+④ **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关统一升到 **v5.10.7**（固件仅版本号更新）；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，无新增 NVS 键，全部设备设置保留。
+
 **v5.10.6 更新（修复板载 RGB 灯复位后常白 + RGB 灯效 / 音乐律动）**：
 ① **修复板载 WS2812 RGB 灯变白后常亮不灭**：旧固件没有任何 RGB 代码，而第二块屏背光默认用 GPIO48 做 12kHz PWM 调光，高电平脉冲被 WS2812 当成连续的“1”位，24 个周期后锁存为全白；之后每个 PWM 周期低电平只有约 40µs（< 280µs 复位时间），灯珠既不复位也收不到新数据，只有断电才灭。v5.10.6 把共用引脚改挂到 LEDC 通道 7 / 1kHz / 9bit（独立定时器，主屏背光 12kHz 与蜂鸣器 tone 不受影响），并把副屏背光占空比限制在 ≤70%（低电平 ≥300µs > 280µs，每个周期都会复位灯珠）；只有主动发帧的约 35µs 内才把引脚临时切成 GPIO 做 24bit GRB 位翻转，发完拉低 320µs 锁存再切回背光 PWM；开机先发一帧黑色清灯。
 ② **引脚共用**：`RGB_LED_PIN` 默认 `48`（与副屏背光共用）；`38` 为与副屏 CS 共用（v1.1 板）；也可设为独立 GPIO；`-1` 或 `RGB_LED_ENABLE 0` 关闭。
@@ -145,13 +151,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.10.6-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.10.7-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.10.6** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.10.7** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.6-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.10.6.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.7-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.10.7.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -233,6 +239,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **副屏背光独立缩放（v5.10.4）**：修复不同批次 ST7735S 模块背光效率差异导致的副屏过曝——副屏 PWM 占空比默认按主屏亮度的 **50%** 输出（NVS `dispBright2`，主屏 80% 时副屏约 40%），可用 `DISP bright2=0..100` 或配置工具「副屏背光比例」滑杆微调；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`。
 - **音乐频谱自愈（v5.10.5）**：`pc-agent.py` 的 WASAPI 系统音频回环增加看门狗：播放中连续 **3 秒**无音频信号自动重新打开默认扬声器回环流，每秒核对默认扬声器并在切换设备时立即重连；超过 2.5 秒没有新数据把 `audioActive` 置为 `false`；重连日志「音频频谱回环重新连接: …」。解决电脑休眠恢复 / 切换默认播放设备后歌名歌词正常但频谱全为 0、所有音乐律动停止的问题。
 - **板载 RGB 灯（v5.10.6）**：板载 WS2812（默认 `RGB_LED_PIN 48`，与副屏背光共用；`38` 为 v1.1 板副屏 CS 共用；`-1` 关闭）复位后不再常白；常态 7 种灯效（熄灭 / 常亮 / 呼吸 / 呼吸换色 / 闪烁 / 彩虹 / 彩色闪烁）+ 颜色 + 亮度，音乐播放且 `pc-agent.py` 回环音频有效时自动跟随律动；串口 `RGB?` / `RGB mode=...;color=...;bright=...;music=...`，菜单「RGB 灯效 / RGB 音乐律动 / RGB 亮度 / RGB 颜色」，配置工具「板载 RGB 灯」卡片；NVS `rgbMode / rgbColor / rgbBright / rgbMusic`。
+- **音乐模式 SMTC 轮询修复（v5.10.7）**：`pc-agent.py` 的 SMTC 会话管理器只请求一次并缓存、查询移到独立后台线程（约 3Hz、单会话 0.5s 超时、失败退避重建），多会话优先选正在播放的会话；酷狗时间轴移入工作线程并按进程缓存 vtable / 限制扫描预算；WASAPI 回环切换设备去抖 0.7s + 最小重开间隔 3s。解决“浏览器视频后再切音乐时电脑卡顿、关闭浏览器后设备一直等待电脑数据 / 切歌不及时”的问题。
 - **流畅动画（v5.2）**：TFT SPI 写时钟 27→40MHz（`TFT_SPI_WRITE_HZ` 可调回 27MHz）；动画页 30fps；游戏模式 30fps。
 - **15 个动态屏保（v5.7）**：动态屏保页**全屏纯展示（无标题 / 无页码）**——`0` 代码雨 01、`1` **C++ 编译 02**（真实终端构建日志）、`2` 霓虹示波 03、`3` 黑洞视界 04、`4` 霓虹弹球 05、`5` 智能之眼 06、`6` **JS 编译 07**（Vite / tsc / esbuild）、`7` **PHP 编译 08**（Composer / Artisan）、`8` **Java 编译 09**（Maven / Gradle）、`9` **Python 编译 10**（compileall / wheel）、`10` **极光流带 11**、`11` **星际穿梭 12**、`12` **赛博隧道 13**、`13` **霓虹立方 14**、`14` **心跳脉冲 15**；全部由程序按 `millis()` 实时绘制（30fps）。未收到自定义帧时播放所选屏保，屏保页**长按**打开动画选择器（15 个动画 2×3 分页，旋转翻页；或配置工具 / `ANIM preset=0..14` 切换并写入 NVS `animPreset`）。
 - **在线工具直接推本地 GIF / 图片（v5.2 / v5.3 / v5.4）**：配置工具“动态屏保 · 内置动画 / 本地 GIF / 图片推流”卡片选择本地 GIF / PNG / JPG / WebP，浏览器内解码并缩放居中为 160×128 RGB565，通过 `ANIMSTREAM` 直接推送到动态屏保页，**无需运行 pc-agent.py**。
@@ -493,12 +500,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.10.6.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.10.6-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.10.7.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.10.7-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.10.6-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.10.7-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录
@@ -819,6 +826,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
 | `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.8.2）；`INFO?` 需包含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
+| 浏览器视频切到音乐播放时电脑卡顿，或关闭浏览器后设备一直“等待电脑数据” / 切歌不及时 | v5.10.6 及更早的 `pc-agent.py` 每次轮询（15Hz）都重新申请 SMTC 会话管理器（单次 0.2~2.5 秒，无媒体 / 切换媒体时 2.5 秒超时），发送线程被占满、超时线程堆积，切歌时还在发送线程里全量扫描酷狗约 200MB 内存 | 升级到 **v5.10.7** 的 `pc-agent.py`（会话管理器只申请一次并缓存、SMTC 查询放独立线程约 3Hz、多会话优先选正在播放、酷狗扫描移入工作线程并限预算与退避、WASAPI 回环去抖 + 重开限频）；日志不再刷 `TimeoutError`，关闭浏览器 / 开始播放后约 1 秒内切换 |
 | 板载 RGB 灯一直亮白色 / 不灭，或灯效不生效 | v5.10.5 及更早固件没有 RGB 代码，副屏背光在共用引脚 GPIO48 上用 12kHz PWM 调光，会被 WS2812 当成连续的“1”位锁存为全白 | 升级到 **v5.10.6** 固件（`RGB?` 返回 `pin:48,share:"bl"`）。板子 RGB 实际接在 GPIO38（v1.1 板）时把固件头部 `RGB_LED_PIN` 改为 `38` 重新编译；不想用灯可设为 `-1` 或 `RGB_LED_ENABLE 0`。`RGB?` 查询；`RGB mode=...;color=...#RRGGBB;bright=0..100;music=0\|1` 设置 |
 | 音乐页歌名 / 歌词 / 进度正常，但频谱全为 0、律动不动 | 电脑休眠恢复或切换默认播放设备后 WASAPI 回环流持续输出全 0（v5.10.4 及更早的 pc-agent 不会自动重连） | 升级到 **v5.10.5** 的 `pc-agent.py`（自动自愈，日志出现「音频频谱回环重新连接」；也可先手动重启 pc-agent 验证）；确认已 `pip install soundcard numpy` 且 `MUSIC?` 的 `audioActive:true`；仍为 0 时播放音乐后等 3–5 秒或检查 Windows 默认播放设备 |
 
