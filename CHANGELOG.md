@@ -1220,3 +1220,32 @@
 - 固件 `FW_VERSION` 5.10.9（build 2026-12-26）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.9-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.9**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
 - 固件编译（arduino-cli，`--warnings all`）：新增代码无警告；应用 **1,781,263 字节**（v5.10.8 为 1,767,275 字节）/ 全局变量 **104,556 字节（31%）**。
 - 真机验证（COM8 + pc-agent v5.10.9，正在播放 B 站视频《凡人修仙传》第 206 集）：`INFO?` 返回 `5.10.9 / 2026-12-26 / protocol 13`、`musicStyles` 共 23 项且含 `{id:18,name:"STARLIGHT"}` … `{id:22,name:"DJ MIX"}`；`DISP?` 原设置全部保留（页面 6 音乐中心、副屏 7 时钟中心、亮度 80 / 副屏背光 50、`clockStyle 11`、`pcStyle 8`、`musicVis 63`、RGB 原设置等）；`MUSIC style=18..22` 均返回 `OK`，`MUSIC?` 的 `styleName` 依次为 `STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX`，`next` 从 22 回到 0、`prev` 从 0 回到 22，`style=23` / `-1` 返回 `ERR:bad style`，`vis=0/63` 生效、`vis=64` 返回 `ERR:bad vis`；有音乐数据时 `active:true, playing:true`，`title / progressSec / durationSec / level / beat / spectrum / 歌词` 实时更新；实时渲染 `PERF?`（每样式 `PERF reset` 后约 3.2 秒、约 21fps）：18 平均 15.5ms / 最长 32.4ms，19 平均 16.5ms / 最长 33.3ms，20 平均 13.5ms / 最长 30.3ms，21 平均 13.7ms / 最长 30.8ms，22 平均 14.1ms / 最长 30.7ms，推屏平均约 8.3ms，空闲堆 92~97KB，播放流畅无卡顿；配置工具演示模式 23 项下拉 / `22 · DJ MIX` / 切换与越界拦截全部通过，页面无报错。
+
+---
+
+## v5.10.10 — 2026-12-26（时钟中心新表盘 19「任务时钟 MISSION CLOCK」：双齿轮旋转 / 火箭持续喷焰 / 3D 自转星球 / 宇航员随机动作）
+
+> 固件新增时钟表盘 19；串口 `protocol 13`、`CONFIG_VERSION 5` 不变，无新增 NVS 键（`clockStyle` 取值范围扩展到 `0..19`），全部设备设置保留。
+
+### 新增
+
+- **表盘 19「任务时钟」**（`drawClockNew19`，`CLOCK style=19`）：
+  - 深棕机壳 + 四角螺丝 + 橙色标题条 `MISSION CLOCK` + 琥珀 LCD 面板：自绘 16×28 七段数码管 `HH:MM:SS`（4px 尖角笔段 + 1px 高光 + 上下 4×4 冒号方点）；
+  - LCD 顶部信息条：真实农历（如「丙午年冬月十五」）+ 中文星期（`CLK_WEEK_CN`）；底部信息行：`YYYY.MM.DD` 日期 + 点线 + `HOLD` 状态；
+  - 左侧黄色锯齿波形（按 `now` 每 100ms 推进的确定性哈希波形、两端渐弱，不使用假音频数据）；金属齿轮面板：两个 8 齿齿轮持续旋转（左顺时针 / 右逆时针，约 2.4 秒 / 圈），带内凹槽、中间计数器标签、四角铆钉；
+  - 中央宇航员随机动作：每 4.2 秒一个时隙，由 `clk19Hash` + 时隙序号从 7 种动作中选 1 且相邻时隙必不相同——0 待机（呼吸起伏 1px + 胸口 / 背包 LED 闪烁）、1 时不时转头张望（左看 → 右看 → 回正，面罩与高光随头滑动）、2 挥右手、3 左手指向左侧齿轮、4 敬礼、5 举双手欢呼（带小弹跳）、6 双臂向两侧伸展；动作缓入缓出，双腿与靴子固定站在月面；
+  - 右侧 3D 自转星球：球面 ±8px 逐像素经纬度映射 + 表面条带 + 风暴斑随经度移动 + 左上主光 / 边缘压暗（`phase = now×0.00065 + 0.4`，约 9.7 秒 / 圈）；土星环按后半圈 → 球体 → 前半圈三层遮挡（外圈亮带 + 内圈暗带）；
+  - 星座：5 颗亮星虚线折线连接 + 4 颗小星按 520ms 节拍闪烁；小火箭：橙色鼻锥 / 尾翼、奶油色箭体、橙色腰带、蓝色舷窗 + 持续喷焰（外 / 中 / 内三层火焰长度 9..11px 随 65ms 抖动、90ms 左右摆动 + 火星粒子）；
+  - 底部月面椭圆穹顶 + 高光 / 阴影边 + 9 个环形山 + 宇航员脚下阴影。
+
+### 数据 / 显隐 / 接线
+
+- 所有动画只由 `now`（`millis`）确定：`clk19Hash` 确定性伪随机选择动作 / 波形 / 火焰抖动，无额外全局状态，不改 NVS；日期 / 农历 / 星期来自设备实时时间与内置 2020–2045 农历表。
+- ASCII 统一使用 Font0 1x，中文使用 12px `drawCn`（`efontCN_12`）。
+- **接线 / 名称**：`CLOCK_STYLE_COUNT` 19 → 20，`clockStyleNameCn(19)` 返回 `"任务时钟"`，`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`（共 20 项）；`CLOCK style=next|prev` 在 `0..19` 间循环；配置工具兜底列表 `CLOCK_STYLE_FALLBACK` 同步追加。
+
+### 版本 / 构建 / 验证
+
+- 固件 `FW_VERSION` 5.10.10（build 2026-12-26）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.10-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.10**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+- 固件编译（arduino-cli，`--warnings all`）：新增代码无警告；应用 **1,795,295 字节** / 全局变量 **104,556 字节**。
+- 真机验证（COM8，主屏切到时钟中心 `DISP page=clock`）：`INFO?` 返回 `5.10.10 / 2026-12-26 / protocol 13`、`clockStyles` 共 20 项且含 `{id:19,name:"任务时钟"}`（`musicStyles` 仍 23 项）；`DISP?` 原设置全部保留（`musicStyle 22` / `DJ MIX`、`musicVis 63`、`pcStyle 8`、`cdStyle 3`、副屏 `secondPage 6` 音乐、亮度 80 / 副屏背光 50、RGB `mode 4` 闪烁 `#00A8FF` 30%、时区 `CST-8`）；`CLOCK style=19` 返回 `OK`，`CLOCK?` 的 `style:19, styleName:"任务时钟"`；`next` 从 19 回到 0（流光极简）、`prev` 从 0 回到 19，`style=18` 仍为黑白调，`style=20` / `-1` / `abc` 返回 `ERR:bad style`；`HELP?` 已列出 `CLOCK style=0..19` 与 `MUSIC style=0..22`；主屏时钟页连续 4 个 5 秒窗口 `PERF?`：每个窗口约 105 帧 / 5.4 秒（约 19.4fps），平均整帧 15.24~15.32ms、最长 15.6~15.8ms（含 8.31ms 推屏），loopMax 16.6~17.3ms，空闲堆稳定 96,432 字节、PSRAM 空闲 8,255,356 字节，无卡顿 / 无重启；配置工具演示模式 20 项下拉 / `19 · 任务时钟` / 切换与越界拦截全部通过，页面无报错。

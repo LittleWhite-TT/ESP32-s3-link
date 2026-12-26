@@ -1,7 +1,9 @@
-# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.10.9）
+# ESP32-S3 按键项目 · USB 配置 + WiFi 在线数据 + 中文屏幕版（v5.10.10）
 
-本目录是“增高架按键项目”的最新版本（**v5.10.9**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
-v5.10.9 新增**音乐中心 5 套像素风样式 18..22（STARLIGHT 星光唱片 / WAVE MODE 电磁脉冲 / MUSIC MODE 青幻点阵 / RADIO MODE 复古收音机 / DJ MIX）**：18 星光唱片（紫色星域闪烁星点 + 中央大黑胶 + 彩色环形进度 + 唱臂 + 真实低 / 高频统计）；19 电磁脉冲（深蓝点阵 + 五层镜像数据声波带 + 右侧刻度 + 虚线渐变进度）；20 青幻点阵（黑底绿色点阵 + 16 段真实频谱块 + 白色像素音符）；21 复古收音机（浅灰点阵 + 天线 / 旋钮 / 双 LCD / 扬声器网罩 + 左侧波形 + 右侧 EQ + STEREO 徽标 + 底部控制条）；22 DJ MIX（黑粉霓虹控制台 + 双打碟盘 + 中央推子混音台 + 时间牌 + 迷你频谱盒）。`MUSIC_STYLE_COUNT` 18 → 23，`MUSIC style=0..22`，`INFO?` 的 `musicStyles[]` 追加 `{id:18..22}`（共 23 项），配置工具兜底列表同步追加；全部文字受 `musicVis` 显隐位控制，ASCII 统一 Font0 1x、中文 12px 高度完整显示；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，无新增 NVS 键。详见下文「[v5.10.9 音乐中心样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX](#v5109-音乐中心样式-1822starlight--wave-mode--music-mode--radio-mode--dj-mix)」。
+本目录是“增高架按键项目”的最新版本（**v5.10.10**）：**USB HID 键盘 / 手柄即插即用，配置仍走同一根 USB 线**；
+v5.10.10 新增**时钟中心表盘 19「任务时钟 MISSION CLOCK」**：深棕机壳 + 四角螺丝 + 橙色 `MISSION CLOCK` 标题条 + 琥珀 LCD 七段大数字 `HH:MM:SS` + 顶部农历 / 中文星期 + 底部日期 / `HOLD`；左侧黄色锯齿波形 + 两个持续旋转的齿轮（左顺时针 / 右逆时针，约 2.4 秒 / 圈）；中央宇航员随机动作（每 4.2 秒一个时隙，从待机呼吸 / 时不时转头张望 / 挥右手 / 左手指向齿轮 / 敬礼 / 举双手欢呼 / 双臂伸展 7 种动作中选 1，相邻不重复）+ 胸口 / 背包 LED 闪烁；右侧 3D 自转星球（球面逐像素光照 + 条带 / 风暴斑随经度移动 + 土星环前后遮挡）+ 星座虚线闪烁 + 小火箭持续喷焰；底部月面穹顶 + 环形山。`CLOCK_STYLE_COUNT` 19 → 20，`CLOCK style=0..19`，`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`（共 20 项），配置工具兜底列表同步追加；所有动画只由 `millis` 确定，日期 / 农历 / 星期来自设备真实时间；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，无新增 NVS 键。详见下文「[v5.10.10 时钟中心表盘 19：任务时钟 MISSION CLOCK](#v51010-时钟中心表盘-19任务时钟-mission-clock)」。
+
+v5.10.9（历史）新增**音乐中心 5 套像素风样式 18..22（STARLIGHT 星光唱片 / WAVE MODE 电磁脉冲 / MUSIC MODE 青幻点阵 / RADIO MODE 复古收音机 / DJ MIX）**：18 星光唱片（紫色星域闪烁星点 + 中央大黑胶 + 彩色环形进度 + 唱臂 + 真实低 / 高频统计）；19 电磁脉冲（深蓝点阵 + 五层镜像数据声波带 + 右侧刻度 + 虚线渐变进度）；20 青幻点阵（黑底绿色点阵 + 16 段真实频谱块 + 白色像素音符）；21 复古收音机（浅灰点阵 + 天线 / 旋钮 / 双 LCD / 扬声器网罩 + 左侧波形 + 右侧 EQ + STEREO 徽标 + 底部控制条）；22 DJ MIX（黑粉霓虹控制台 + 双打碟盘 + 中央推子混音台 + 时间牌 + 迷你频谱盒）。`MUSIC_STYLE_COUNT` 18 → 23，`MUSIC style=0..22`，`INFO?` 的 `musicStyles[]` 追加 `{id:18..22}`（共 23 项），配置工具兜底列表同步追加；全部文字受 `musicVis` 显隐位控制，ASCII 统一 Font0 1x、中文 12px 高度完整显示；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，无新增 NVS 键。详见下文「[v5.10.9 音乐中心样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX](#v5109-音乐中心样式-1822starlight--wave-mode--music-mode--radio-mode--dj-mix)」。
 
 v5.10.8（历史）新增**音乐中心样式 17「RETRO MIX 复古磁带播放器」**：双卷轴反向旋转（速度随电平 / 节拍变化，暂停停转）+ 左右音频波形（仅频谱可见时显示，16 段真实频谱驱动）+ 右侧控制面板（▶ / ❚❚、`MONO`、`VOL` + 音量百分比）+ 磁带标签歌名 + `OLD SCHOOL` 标签 + 歌词滚动 / 歌手 / 进度条 / 两行时间 + 小齿轮；全部 ASCII 使用 Font0 1x（不使用小数缩放），中文歌名 / 歌手 / 歌词按 12px 高度完整显示，并修正控制面板文字溢出、右侧波形被面板遮挡、时间与齿轮 / 边框重叠、螺丝压到歌词条等问题。`MUSIC_STYLE_COUNT` 17 → 18，`MUSIC style=0..17`，`INFO?` 的 `musicStyles[]` 追加 `{id:17,name:"RETRO MIX"}`，配置工具兜底列表同步追加；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，无新增 NVS 键。详见下文「[v5.10.8 音乐中心样式 17：RETRO MIX](#v5108-音乐中心样式-17retro-mix)」。
 
@@ -64,7 +66,7 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 > 在线网页烧录工具（v5.8.2 新增，Chrome / Edge，Web Serial + esptool-js）：
 > <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>
 >
-> 在线工具只有一个链接；默认展示 **v5.10.9** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
+> 在线工具只有一个链接；默认展示 **v5.10.10** 界面（对应 5.x 固件）。烧录了旧固件时，在页面标题下方 **“界面版本”** 里切到
 > `v5.8.2`（v5.0.0~v5.8.2 固件，如需 5.8.2 旧界面）、`v4.0.0`（4.x，带屏幕、无 WiFi）、`v3.0.0`（3.x，无屏幕）或 `v2.0-usb`（原始 2.x 固件）即可使用对应版本的界面；下拉框只显示版本号。
 
 ---
@@ -73,10 +75,10 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.10.9（USB HID 三模式 + 可选设备端 WiFi 在线天气 / NTP / 游戏遥测 + ST7735S 8 页中文界面 + 可选第二块 ST7735S 副屏常驻显示与独立背光比例 + 板载 WS2812 RGB 灯效与音乐律动 + 4 种开机动画 + 天气 / 主机 / 音乐 / 时钟多套动态样式 + 15 个内置动画 + 游戏中心 3 套仪表 + OTA 无线升级 + LittleFS 离线动画 + 情景配置 + 桌面助手；protocol 13） |
-| `pc-tool/config-tool.html` | 电脑端配置界面（v5.10.9），用 Chrome/Edge 打开，通过 USB 串口读写设备：宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发 / 声音 / 设备状态与布局 / 屏幕与动画（含页面样式面板、副屏常驻显示、副屏背光比例、板载 RGB 灯、GIF 与图片推流、离线动画、开机动画风格）/ 网络与升级（WiFi、OTA）/ 情景与助手 / 备份与重置，带跨标签页快速查找与演示模式（GIF ≤10 帧） |
-| `pc-tool/flasher.html` + `pc-tool/vendor/esptool-js.js` | 网页烧录工具（v5.10.9）：Chrome / Edge 通过 Web Serial + esptool-js 从 `pc-tool/firmware/` 镜像或 GitHub Release 选择版本下载 `-merged.bin`（或选择本地文件）从 `0x0` 烧录，无需安装 Arduino IDE 或 Python |
-| `pc-tool/pc-agent.py` / `pc-tool/pc-agent-switch.pyw` | 电脑端伴侣与助手开关（v5.10.9，Python 3）：经 USB 串口向屏幕推送电脑状态 / 天气 / 游戏遥测桥接 / SMTC 音乐与 WASAPI 16 段频谱（v5.10.5 起回环带静音 / 切换设备自愈；v5.10.7 起 SMTC 会话管理器缓存 + 独立 smtc-worker 线程 + 多会话选择，酷狗时间轴移入工作线程，回环切换设备去抖 / 重开限频），支持 `--yield-port`、`--log-file` 等；助手开关可启动 / 暂停伴侣并管理开机自启 |
+| `firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino` | 当前最新固件 v5.10.10（USB HID 三模式 + 可选设备端 WiFi 在线天气 / NTP / 游戏遥测 + ST7735S 8 页中文界面 + 可选第二块 ST7735S 副屏常驻显示与独立背光比例 + 板载 WS2812 RGB 灯效与音乐律动 + 4 种开机动画 + 天气 / 主机 / 音乐 / 时钟多套动态样式 + 15 个内置动画 + 游戏中心 3 套仪表 + OTA 无线升级 + LittleFS 离线动画 + 情景配置 + 桌面助手；protocol 13） |
+| `pc-tool/config-tool.html` | 电脑端配置界面（v5.10.10），用 Chrome/Edge 打开，通过 USB 串口读写设备：宏按键 / 手柄 / 键盘映射 / 自定义快捷键 / 高级触发 / 声音 / 设备状态与布局 / 屏幕与动画（含页面样式面板、副屏常驻显示、副屏背光比例、板载 RGB 灯、GIF 与图片推流、离线动画、开机动画风格）/ 网络与升级（WiFi、OTA）/ 情景与助手 / 备份与重置，带跨标签页快速查找与演示模式（GIF ≤10 帧） |
+| `pc-tool/flasher.html` + `pc-tool/vendor/esptool-js.js` | 网页烧录工具（v5.10.10）：Chrome / Edge 通过 Web Serial + esptool-js 从 `pc-tool/firmware/` 镜像或 GitHub Release 选择版本下载 `-merged.bin`（或选择本地文件）从 `0x0` 烧录，无需安装 Arduino IDE 或 Python |
+| `pc-tool/pc-agent.py` / `pc-tool/pc-agent-switch.pyw` | 电脑端伴侣与助手开关（v5.10.10，Python 3）：经 USB 串口向屏幕推送电脑状态 / 天气 / 游戏遥测桥接 / SMTC 音乐与 WASAPI 16 段频谱（v5.10.5 起回环带静音 / 切换设备自愈；v5.10.7 起 SMTC 会话管理器缓存 + 独立 smtc-worker 线程 + 多会话选择，酷狗时间轴移入工作线程，回环切换设备去抖 / 重开限频），支持 `--yield-port`、`--log-file` 等；助手开关可启动 / 暂停伴侣并管理开机自启 |
 | `.github/workflows/build.yml` | push / PR 自动用 arduino-cli（`esp32:esp32@3.3.11` + `LovyanGFX@1.2.28`）编译固件；推送 `v*` 标签时自动构建 `ESP32-S3-MacroPad-vX.Y.Z.bin`、`-merged.bin` 与 `SHA256SUMS.txt` 并创建 GitHub Release，同时把产物与 `manifest.json` / `latest.json` / `versions.json` 镜像到 `firmware-dist` 分支与 `main` 的 `pc-tool/firmware/` |
 | `pc-tool/install-autostart.ps1` | **v5.1.0 新增**：一键安装 / 卸载 `pc-agent.py` 开机自启（默认共享串口、隐藏窗口运行；`-Remove` 卸载） |
 | `pc-tool/archive/`、`firmware/archive/` | 冻结的历史大版本（`v4.0.0` 带屏幕离线版、`v3.0.0` 无屏幕版、`v2.0-usb` 原始版） |
@@ -93,6 +95,26 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 ---
 
 ## 2. 这一版改了什么
+
+### v5.10.10 时钟中心表盘 19：任务时钟 MISSION CLOCK
+
+**新增（固件 v5.10.10）**：时钟中心新增复古任务面板表盘「任务时钟 MISSION CLOCK」（`drawClockNew19`，`CLOCK style=19`）：
+
+- **表盘 19「任务时钟」**（`drawClockNew19`，`CLOCK style=19`）：
+  - 深棕机壳 + 四角螺丝 + 橙色标题条 `MISSION CLOCK` + 琥珀 LCD 面板：自绘 16×28 七段数码管 `HH:MM:SS`（4px 尖角笔段 + 1px 高光 + 上下 4×4 冒号方点）；
+  - LCD 顶部信息条：真实农历（如「丙午年冬月十五」）+ 中文星期（`CLK_WEEK_CN`）；底部信息行：`YYYY.MM.DD` 日期 + 点线 + `HOLD` 状态；
+  - 左侧黄色锯齿波形（按 `now` 每 100ms 推进的确定性哈希波形、两端渐弱，不使用假音频数据）；金属齿轮面板：两个 8 齿齿轮持续旋转（左顺时针 / 右逆时针，约 2.4 秒 / 圈），带内凹槽、中间计数器标签、四角铆钉；
+  - 中央宇航员随机动作：每 4.2 秒一个时隙，由 `clk19Hash` + 时隙序号从 7 种动作中选 1 且相邻时隙必不相同——0 待机（呼吸起伏 1px + 胸口 / 背包 LED 闪烁）、1 时不时转头张望（左看 → 右看 → 回正，面罩与高光随头滑动）、2 挥右手、3 左手指向左侧齿轮、4 敬礼、5 举双手欢呼（带小弹跳）、6 双臂向两侧伸展；动作缓入缓出，双腿与靴子固定站在月面；
+  - 右侧 3D 自转星球：球面 ±8px 逐像素经纬度映射 + 表面条带 + 风暴斑随经度移动 + 左上主光 / 边缘压暗（`phase = now×0.00065 + 0.4`，约 9.7 秒 / 圈）；土星环按后半圈 → 球体 → 前半圈三层遮挡（外圈亮带 + 内圈暗带）；
+  - 星座：5 颗亮星虚线折线连接 + 4 颗小星按 520ms 节拍闪烁；小火箭：橙色鼻锥 / 尾翼、奶油色箭体、橙色腰带、蓝色舷窗 + 持续喷焰（外 / 中 / 内三层火焰长度 9..11px 随 65ms 抖动、90ms 左右摆动 + 火星粒子）；
+  - 底部月面椭圆穹顶 + 高光 / 阴影边 + 9 个环形山 + 宇航员脚下阴影。
+
+**接线 / 名称**：`CLOCK_STYLE_COUNT` 19 → 20；`clockStyleNameCn(19)` 返回 `"任务时钟"`；`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`（共 20 项）；`CLOCK style=next|prev` 在 `0..19` 间循环；配置工具 `CLOCK_STYLE_FALLBACK` 同步追加。所有动画只由 `millis` 确定（`clk19Hash` 确定性伪随机，无额外状态 / NVS），日期 / 农历 / 星期来自设备真实时间与内置 2020–2045 农历表；ASCII 使用 Font0 1x，中文使用 12px `drawCn`。
+
+**版本 / 构建 / 验证（v5.10.10）**：
+
+- 固件 `FW_VERSION "5.10.10"`（构建日期 `2026-12-26`，应用 **1,795,295 字节** / 全局变量 **104,556 字节**，arduino-cli `--warnings all` 新增代码无警告）；配置工具 / 网页烧录工具 / `pc-agent.py`（`AGENT_VERSION "5.10.10"`）/ `pc-agent-switch.pyw`（`SWITCH_VERSION "5.10.10"`）统一为 **v5.10.10**；`FW_PROTOCOL` 保持 **13**、`CONFIG_VERSION` 保持 **5**，无新增 NVS 键。
+- 真机验证：固件 `INFO?` 返回 `5.10.10 / 2026-12-26 / protocol 13`，`clockStyles` 共 20 项（含 `{id:19,name:"任务时钟"}`）；`CLOCK style=19` 生效，`CLOCK?` 的 `styleName` 为 `任务时钟`，`next/prev` 在 `0..19` 间循环，越界返回 `ERR:bad style`；`DISP?` 原设置全部保留（`musicStyle 22 DJ MIX`、副屏 `secondPage 6` 音乐、亮度 / RGB / 时区等）；主屏时钟页连续 4 个 5 秒窗口 `PERF?` 平均整帧约 15.25ms、最长约 15.8ms（含推屏 8.31ms，约 19.4fps），空闲堆稳定 96KB，无卡顿 / 无重启。
 
 ### v5.10.9 音乐中心样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX
 
@@ -239,13 +261,13 @@ v5.2.0（深色霓虹卡片 UI、40MHz / 30fps 动画、代码雨内置动画、
 
 v5.10.2 的在线配置工具把解释性文案从界面移到本节，界面只保留字段、按钮与必要状态：
 
-- **页头**：显示固件版本、工具版本与「演示 →」链接；页面标题下方的 **界面版本** 下拉框只列版本号（`v5.10.9` / `v5.8.2` / `v4.0.0` / `v3.0.0` / `v2.0-usb`），功能差异见 [`VERSIONS.md`](VERSIONS.md)。`?demo=1` 为演示模式，无需设备即可预览全套界面与流程。
+- **页头**：显示固件版本、工具版本与「演示 →」链接；页面标题下方的 **界面版本** 下拉框只列版本号（`v5.10.10` / `v5.8.2` / `v4.0.0` / `v3.0.0` / `v2.0-usb`），功能差异见 [`VERSIONS.md`](VERSIONS.md)。`?demo=1` 为演示模式，无需设备即可预览全套界面与流程。
 - **标签页**：桌面端 10 个标签页单行排列（宏按键 / 键盘映射 / 自定义快捷键 / 高级触发 / 声音 / 设备状态 / 屏幕与动画 / 网络与升级 / 情景与助手 / 备份与重置）；窗口 ≤980px 自动折成 5 列 2 行，≤620px 折成 2 列 5 行。
 - **快速查找**：标签页上方的搜索框可跨全部标签页查找设置（如输入“亮度”“GIF”“WiFi”），点击结果直接跳到对应卡片。
 - **屏幕与动画**：
   - 「屏幕显示」：当前页、背光亮度、8 秒自动轮播、**副屏常驻显示**（跟随主屏镜像或固定 0–7 页面，v5.10.3）、**副屏背光比例**（0–100%，默认 50%，v5.10.4）；
   - 「板载 RGB 灯」（v5.10.6）：常态灯效（熄灭 / 常亮 / 呼吸 / 呼吸换色 / 闪烁 / 彩虹 / 彩色闪烁）、颜色（取色器 + `#RRGGBB` 输入）、RGB 亮度 0–100%、跟随主板音乐律动开关；应用时发送 `RGB mode=...;color=...;bright=...;music=...` 并重新读取 `RGB?`，状态栏显示灯效 / 颜色 / 亮度 / 音乐律动 / 引脚共用方式 / 最近输出色；
-  - 「页面样式与参数显隐」：主机监控 9 套样式（原 4 套 + 持续加速 / 简易监控 / 绿进而生 / 赛博 / 黑客脑机），网络信息 4 套，音乐中心 23 套样式（原 9 套 + 复古卡片 / 复古磁带(新) / 宇宙星神 / 模拟声呐 / 绿野仙踪 / 调节器 / 赛博点整 / 赛博频段 / RETRO MIX（v5.10.8） / STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX（v5.10.9））并可单独隐藏歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间，新增「时钟中心」分组可选表盘样式（19 套）、倒计时表盘（7 套）、秒表表盘（4 套），游戏中心每个游戏可选仪表样式并单独显隐参数；保存后一次性写入设备；
+  - 「页面样式与参数显隐」：主机监控 9 套样式（原 4 套 + 持续加速 / 简易监控 / 绿进而生 / 赛博 / 黑客脑机），网络信息 4 套，音乐中心 23 套样式（原 9 套 + 复古卡片 / 复古磁带(新) / 宇宙星神 / 模拟声呐 / 绿野仙踪 / 调节器 / 赛博点整 / 赛博频段 / RETRO MIX（v5.10.8） / STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX（v5.10.9））并可单独隐藏歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间，新增「时钟中心」分组可选表盘样式（20 套）、倒计时表盘（7 套）、秒表表盘（4 套），游戏中心每个游戏可选仪表样式并单独显隐参数；保存后一次性写入设备；
   - 「动态屏保 · 动画与图片」：切换 15 个内置动画、推流或离线保存本地 GIF / 图片（GIF 最多 10 帧，实时推流自动限制 ≤8fps 且帧间 ≥40ms 空闲；静态图片只发送 1 帧并保持显示；勾选“保存到设备”后写入 LittleFS，断电循环播放）；
   - 「开机动画风格」：4 种风格（经典霓虹 / 极简脉冲 / 终端启动 / 像素方块），固定播放，下次启动生效。
 - **设备端手势对应说明**：游戏中心在游戏页三连击编码器进入该游戏专属设置页（旋转选择、短按切换、长按返回仪表盘）；时钟中心长按编码器进入模块大卡片菜单（秒表 / 倒计时）；这些手势在设备端完成，配置工具只负责写入对应样式与显隐参数。
@@ -262,7 +284,7 @@ v5.10.2 的在线配置工具把解释性文案从界面移到本节，界面只
 - **时钟中心（12 套表盘）**：便利贴、冷色调、喜庆节日、复古电子表、太空人一、太空人二、巨型月亮、绿色竹林、绿色调、赛博朋克、青黄色调、黑白调。日期 / 星期 / 农历（如「丙午年 冬月十五」）/ 节气均按设备实时时间与农历表计算；星期统一使用中文（空间足够显示「星期三」，窄处显示「周三」），不再出现英文缩写；大号时间使用标准像素字体整数倍（3x / 2x），中文 12px 不缩放；**太空人二**去掉步数/距离/卡路里和多余空白，改为紧凑布局；**巨型月亮**按真实时间切换（06:00–17:59 显示太阳，其余显示月亮）；**太空人一 / 太空人二**的宇航员为绕自身竖直轴的 3D 转身（球形头盔面罩随角度滑移收窄，背面显示圆形后舱盖与背包）。
 - **倒计时 / 秒表新表盘（各 3 套共用）**：宇航员一（宽面罩 + 高对比 2x 像素时间，不再与背景/装饰重叠）、宇航员二（着陆倒计时 + 3D 旋转宇航员，倒计时归零后点火并升空飞出画面）、宇航员三（MISSION 07 站立宇航员 + 控制台 + 3x 大时间）。倒计时样式新增 4/5/6，秒表新增表盘样式 1/2/3（0 为经典秒表）；时间统一为 HH:MM:SS。
 - **编码器双击**：双击判定改为「第一次松开后 520ms 内第二次按下即生效」，不再因第二下按住稍久而漏判，音乐页双击切页更稳定。
-- **串口 / NVS**：`CLOCK style=0..18`、`cdstyle=0..6`、`swstyle=0..3`、`MUSIC style=0..16`（v5.10.8 起 `0..17`，v5.10.9 起 `0..22`）、`DISP pcstyle=0..8`；NVS 新增 `swStyle`；`INFO?` 新增 `stopwatchStyles[]`，`DISP?` / `CLOCK?` 新增 `swStyle` / `swStyleName`。
+- **串口 / NVS**：`CLOCK style=0..18`（v5.10.10 起 `0..19`）、`cdstyle=0..6`、`swstyle=0..3`、`MUSIC style=0..16`（v5.10.8 起 `0..17`，v5.10.9 起 `0..22`）、`DISP pcstyle=0..8`；NVS 新增 `swStyle`；`INFO?` 新增 `stopwatchStyles[]`，`DISP?` / `CLOCK?` 新增 `swStyle` / `swStyleName`。
 
 ### 换电脑后能否直接使用？
 - **设备端功能直接可用**：按键 / 手柄 / 编码器 / 模式开关走标准 USB HID（原生 USB 板免驱；若是 CH340/CP2102 串口板才需装驱动），所有按键映射、自定义快捷键、双击 / 长按、模式配置、显示样式、WiFi 账号密码都保存在 ESP32 的 NVS 中，插到新电脑即可继续使用。
@@ -782,6 +804,7 @@ Arduino IDE → **Tools** 菜单：
 - v5.10.7 未新增 NVS 键（固件仅版本号更新，修复在 `pc-agent.py`）；全部设置保留。
 - v5.10.8 未新增 NVS 键（仅新增音乐样式 17，`musicStyle` 取值范围扩展到 `0..17`）；全部设置保留。
 - v5.10.9 未新增 NVS 键（仅新增音乐样式 18..22，`musicStyle` 取值范围扩展到 `0..22`）；全部设置保留。
+- v5.10.10 未新增 NVS 键（仅新增时钟表盘 19，`clockStyle` 取值范围扩展到 `0..19`）；全部设置保留。
 
 升级 / 重刷固件会保留；执行 `FACTORY` 恢复出厂（或系统菜单“恢复出厂设置”）会执行 `prefs.clear()` 清除全部键并重启：
 WiFi 账号密码、在线天气、屏幕页面 / 亮度 / 轮播、开机动画、LED 开关都会回到默认值，WiFi 需要重新配置。
@@ -920,12 +943,12 @@ CS  → GPIO41    DC  → GPIO42              RES → GPIO47    BLK → GPIO1
 | 4 | 网络信息（NET） | WiFi 状态 / SSID / IP / 信号强度与质量、NTP 本地时间、天气来源、AQI / PM2.5 | 固件自身（WiFi / NTP / 在线天气） |
 | 5 | 游戏中心（GAME） | **仅手柄（GAMEPAD）模式可用**：DiRT Rally 2.0 / 欧卡2（ETS2）/ CS2 三选一，双击切换游戏、长按退出回到最近普通页 | DiRT：UDP 20778；欧卡2 / CS2：`pc-agent.py` 桥接后发到 UDP 20779 |
 | 6 | 音乐中心（MUSIC，v5.10.9 共 23 套样式） | v5.8 原 6 套 + v5.10.0 频谱舞台 / 声波星球 / 复古磁带等共 9 套 + v5.10.3 复古卡片 / 复古磁带(新) / 宇宙星神 / 模拟声呐 / 绿野仙踪 / 调节器 / 赛博点整 / 赛博频段 + v5.10.8 RETRO MIX（复古磁带播放器：双卷轴反向旋转 + 左右波形 + 右侧控制面板 + 歌词 / 进度 / 时间）+ v5.10.9 STARLIGHT 星光唱片 / WAVE MODE 电磁脉冲 / MUSIC MODE 青幻点阵 / RADIO MODE 复古收音机 / DJ MIX（双打碟盘 + 推子混音台 + 时间牌 + 迷你频谱）；歌名 / 歌手、平滑歌词、进度条与 16 段真实频谱律动；等待界面区分在线 / 离线 / 无 WiFi | `pc-agent.py` 音乐桥（Windows SMTC + 酷狗只读内存时间轴 + 网易云 LRC）→ UDP 20780 |
-| 7 | 时钟中心（CLOCK，v5.10.3 共 19 套表盘） | 原 7 套（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟）+ v5.10.3 便利贴 / 冷色调 / 喜庆节日 / 复古电子表 / 太空人一 / 太空人二 / 巨型月亮 / 绿色竹林 / 绿色调 / 赛博朋克 / 青黄色调 / 黑白调；常显日期、星期、秒级时间、农历、节假日；长按进入时钟中心模块菜单，秒表（4 表盘）/ 倒计时（7 动画）为独立全屏界面 | 设备 NTP 本地时间 + 内置 2020–2045 农历表；秒表 / 倒计时 / 蜂鸣由固件本地运行 |
+| 7 | 时钟中心（CLOCK，v5.10.10 共 20 套表盘） | 原 7 套（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟）+ v5.10.3 便利贴 / 冷色调 / 喜庆节日 / 复古电子表 / 太空人一 / 太空人二 / 巨型月亮 / 绿色竹林 / 绿色调 / 赛博朋克 / 青黄色调 / 黑白调 + v5.10.10 任务时钟 MISSION CLOCK（橙色标题条 + 琥珀 LCD 七段大数字 + 农历 / 中文星期 / 日期；左侧波形 + 双齿轮旋转，中央宇航员随机动作（转头张望 / 挥手 / 指齿轮 / 敬礼 / 欢呼 / 伸展），右侧 3D 自转星球 + 星座 + 持续喷焰小火箭，底部月面）；常显日期、星期、秒级时间、农历、节假日；长按进入时钟中心模块菜单，秒表（4 表盘）/ 倒计时（7 动画）为独立全屏界面 | 设备 NTP 本地时间 + 内置 2020–2045 农历表；秒表 / 倒计时 / 蜂鸣由固件本地运行 |
 
-**操作速查（当前模式长按 / 菜单，v5.10.9 现状）：**
+**操作速查（当前模式长按 / 菜单，v5.10.10 现状）：**
 - **动态屏保页长按** → 打开 15 个内置动画选择器（2×3 卡片分页，共 3 页）：旋转选择 / 到页边缘自动翻页、短按播放并回到屏保、长按返回（不清自定义帧）。选择内置动画会清除自定义帧。
 - **天气页长按** → 首项「天气样式」短按循环 晴空卡片 → 动态天空 → 气象仪表 → 雷达回波（写入 NVS `wxStyle`，立即生效）；其余为在线天气开关、立即刷新、显示页面、**副屏常驻**、全部设置、退出。
-- **时钟中心长按** → 打开「时钟中心」大卡片模块菜单（v5.10.0 起）：**秒表**（进入独立秒表全屏，4 种表盘）/ **倒计时**（进入独立倒计时全屏，7 种动画）/ **时钟设置**（表盘样式 19 套、倒计时时长、倒计时动画、秒表表盘、报警音效、结束报警、计时蜂鸣、日历样式、副屏常驻、全部设置）/ **全部设置**（完整系统菜单）。倒计时 / 秒表界面内**单击暂停 / 继续，长按退回时钟表盘**。游戏页内三连击编码器进入该游戏专属设置页（仪表样式 + 参数显隐）。
+- **时钟中心长按** → 打开「时钟中心」大卡片模块菜单（v5.10.0 起）：**秒表**（进入独立秒表全屏，4 种表盘）/ **倒计时**（进入独立倒计时全屏，7 种动画）/ **时钟设置**（表盘样式 20 套、倒计时时长、倒计时动画、秒表表盘、报警音效、结束报警、计时蜂鸣、日历样式、副屏常驻、全部设置）/ **全部设置**（完整系统菜单）。倒计时 / 秒表界面内**单击暂停 / 继续，长按退回时钟表盘**。游戏页内三连击编码器进入该游戏专属设置页（仪表样式 + 参数显隐）。
 - **音乐中心长按** → 打开「音乐设置」：播放器样式（短按循环 23 套，写入 NVS `musicStyle`，立即重绘）、**RGB 灯效**、**RGB 音乐律动**（v5.10.6）、显示页面、副屏常驻、全部设置、退出；也可 `MUSIC style=0..22|next|prev`。
 - **设备概览 / 主机监控 / 天气信息 / 网络信息长按** → 进入对应页面快捷设置（含副屏常驻、显示页面、全部设置等；状态页快捷设置另含「RGB 灯效」）；**各页面快捷菜单**（状态 / 主机 / 天气 / 网络 / 音乐 / 时钟 / 默认）与完整系统菜单均含「副屏常驻」。
 - **游戏中心长按** → 仍为退出游戏页回到最近普通页；页内双击切换游戏，三连击进入游戏设置页。
@@ -1091,7 +1114,7 @@ WiFi 使用模组内置天线（2.4GHz），不需要额外接线。
 | 14 | RGB 亮度（v5.10.6） | 右侧显示 `n%`；短按进入编辑：旋转每次 ±5（0–100）并**实时预览** RGB 灯亮度；短按保存（写入 NVS `rgbBright`，toast“RGB 亮度已保存”）；长按取消并恢复进入前的亮度 |
 | 15 | RGB 颜色（v5.10.6） | 右侧显示 `#RRGGBB`；短按循环 13 个预设色（天蓝 `#00A8FF` → 蓝 → 紫 → 品红 → 玫红 → 红 → 橙红 → 橙 → 琥珀 → 黄 → 绿 → 青绿 → 白 → 回到天蓝），写入 NVS `rgbColor`，立即生效，toast 显示“RGB 颜色: #RRGGBB” |
 | 16 | 动态屏保（v5.3.0 / v5.7.0 扩展） | 右侧显示当前预设简称；短按打开 15 个内置动画选择器（分页大卡片），写入 NVS `animPreset`，同时清除自定义帧并立即生效；动态屏保页长按同样打开选择器 |
-| 17 | 表盘样式（v5.4.0 / v5.8.0 / v5.10.3 扩展） | 右侧显示当前表盘简称；短按循环切换 19 种表盘（v5.8 原 7 套 + v5.10.3 新增 12 套），写入 NVS `clockStyle`；时钟页立即重绘 |
+| 17 | 表盘样式（v5.4.0 / v5.8.0 / v5.10.3 扩展） | 右侧显示当前表盘简称；短按循环切换 20 种表盘（v5.8 原 7 套 + v5.10.3 新增 12 套 + v5.10.10 任务时钟），写入 NVS `clockStyle`；时钟页立即重绘 |
 | 18 | 计时蜂鸣（v5.4.0 / v5.8.1 增强） | 短按开关 NVS `clockBeep`；秒表 / 倒计时运行时按秒蜂鸣（普通秒清脆短滴、最后 10 秒双连滴 / 最后 3 秒三连急滴，详见 v5.8.1 变更） |
 | 19 | 倒计时时长（v5.4.0 / v5.8.1 分:秒） | 短按进入双字段编辑：旋转调 分（0–180）/ 秒（0–59），短按在分→秒间切换并保存（总时长 00:01–180:00，写入 NVS `cdSec`），长按取消恢复原剩余时间；秒表 / 倒计时运行界面已移到时钟页长按的「时钟中心」模块卡片 |
 | 20 | 倒计时动画（v5.8.1 / v5.10.3 扩展） | 右侧显示当前倒计时动画名；短按循环 7 种（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报 / 宇航员一 / 宇航员二 / 宇航员三），写入 NVS `cdStyle` |
@@ -1211,9 +1234,9 @@ v5.3.0 起该页是**游戏中心**，可在 DiRT Rally 2.0、欧卡2（Euro Tru
 - CS2（36 字节，`<4B12BHH16s`）：`magic0,magic1,version,type, flags, health, armor, ammoClip, ammoReserve, kills, deaths, assists, scoreCT, scoreT, roundPhase, r0, roundTimeSec(uint16), money(uint16), weapon[16]`；`flags` bit0 active / bit1 alive / bit2 helmet / bit3 defuseKit / bit4 bombPlanted / bit5 bombDefusing / bit6 teamT；`roundPhase` 1=准备 2=进行 3=结束 4=热身；`roundTimeSec=0xFFFF` 表示未知。
 - 仅 WiFi 已连接时监听 20778 / 20779；离开 WiFi 自动停止两个 UDP 套接字。
 
-### 5.5 电脑端伴侣 pc-agent.py（v5.10.9）
+### 5.5 电脑端伴侣 pc-agent.py（v5.10.10）
 
-`pc-tool/pc-agent.py`（v5.10.9）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
+`pc-tool/pc-agent.py`（v5.10.10）是一个 Python 3 脚本：通过**现有的 USB 串口**把电脑状态、天气与 GIF 帧推给固件，
 不需要额外接线，也不会发送键盘 / 手柄按键（不占用 HID，固件仍可正常当键盘 / 手柄使用）。
 v5.3.0 起还默认在后台运行**游戏遥测桥**（`--no-game-bridge` 关闭）：读取 ETS2 共享内存、接收 CS2 GSI，并通过 WiFi **UDP 20779** 直接发给设备（不占串口，配置工具占用 COM 时仍工作）；
 设备 IP 通过串口 `WIFI?` 自动获取，也可 `--game-udp-ip` / 环境变量 `MACROPAD_IP` 指定。
@@ -1268,7 +1291,7 @@ python pc-tool/pc-agent.py --cs2-gsi-port 3052            # CS2 GSI 本机 HTTP 
 | `--no-game-bridge` | 关闭 | v5.3.0：不启动后台游戏遥测桥（默认开启：ETS2 共享内存 + CS2 GSI → 设备 UDP 20779） |
 | `--game-udp-ip IP` | 自动 | v5.3.0：设备当前 WiFi IP（默认串口 `WIFI?` 自动获取；也可环境变量 `MACROPAD_IP`） |
 | `--cs2-gsi-port PORT` | `3052` | v5.3.0：CS2 GSI 本机 HTTP 监听端口（会写入 `gamestate_integration_macropad.cfg`） |
-| `--version` | — | 显示 `pc-agent.py 5.10.9` |
+| `--version` | — | 显示 `pc-agent.py 5.10.10` |
 
 **自动探测串口顺序**：ESP32 原生 USB（VID `0x303A`，优先）→ CH340 / CP210x（`0x1A86` / `0x10C4`）→ FTDI（`0x0403`）→ 其他 USB 串口；
 自动跳过 `COM1` 与蓝牙串口。也可先 `--list-ports` 看候选名称再 `--port COMx` 指定。
@@ -1400,11 +1423,11 @@ python pc-tool/pc-agent.py --yield-port
    - 也可以直接双击本地 `pc-tool/config-tool.html`；如果浏览器提示
      不支持 Web Serial，可在该目录执行 `python -m http.server 8000`，
      然后访问 `http://localhost:8000/config-tool.html`。
-   - **选择界面版本**：在线工具默认是 `v5.10.9` 界面（对应 5.x 固件），下拉框只显示版本号。
+   - **选择界面版本**：在线工具默认是 `v5.10.10` 界面（对应 5.x 固件），下拉框只显示版本号。
      如果设备烧录的是 `v5.0.0~v5.8.2`、`v4.0.0`（带屏幕、无 WiFi）、`v3.0.0`（无屏幕）或 `v2.0-usb` 原始固件，在标题下方的 **“界面版本”** 下拉框切到对应版本，
      页面会在同一链接内载入归档的旧版界面（地址栏出现 `?ui=v5.8.2` / `?ui=v4.0.0` / `?ui=v3.0.0` / `?ui=v2.0-usb`，刷新后保持）；
-     切回 `v5.10.9` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
-   - 也可以用 `v5.10.9` / `v5.8.2` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
+     切回 `v5.10.10` 即可回到最新界面（地址栏的 `ui` 参数会被去掉）。
+   - 也可以用 `v5.10.10` / `v5.8.2` 界面直接连接旧固件：连接后页面顶部会提示“固件版本与当前界面不匹配”，
      点 **“切换到对应界面”** 按钮即可。连接 v5.8.1 及更早固件时自动隐藏“开机动画样式”下拉框、WiFi 凭据回退明文、诊断 / USB 身份 / 异步天气相关项按能力位降级显示；
      连接 v5.2.0 及更早固件时游戏中心与内置动画切换按 `caps` 降级；连接 v5.10.5 及更早固件（无 `rgb-led`）时隐藏「板载 RGB 灯」卡片；
      连接 v4.0.0 固件时“WiFi 与在线数据”卡片自动隐藏、屏幕卡片按 4 页显示；
@@ -1488,7 +1511,7 @@ python pc-tool/pc-agent.py --yield-port
 如果你想把配置功能合并进自己的 Windows 辅助程序，可以直接发文本命令。
 串口参数：**115200, 8N1**，每条命令以 `\n` 结尾。
 
-> 固件 `INFO?` 返回的 `protocol` 当前为 **13**（v5.10.0 ~ v5.10.9：新增 `DISP pcstyle/netstyle`、`MUSIC style=0..22`、`CLOCK style=0..18` / `cdstyle=0..6` / `swstyle=0..3`、游戏仪表样式与参数显隐，`INFO?` 追加 `pcStyles/netStyles/gameGaugeStyles/stopwatchStyles` 等数组与 `musicVis/gameSettings`，`DISP?` 追加 `pcStyle/netStyle/swStyle/musicVis/gameStyle/gameVis` 等；**v5.10.3 新增副屏常驻 `DISP second=...` / 事件 `DISP:SECOND=n`，`DISP?` 追加 `secondPage / secondPageName / secondMirror`，`INFO?` 的 `display` 追加 `"second":true`、caps 追加 `second-screen`；v5.10.4 新增副屏背光 `DISP bright2=0..100`，`DISP?` 追加 `secondBright`，caps 追加 `second-bright`；v5.10.6 新增 `RGB?` / `RGB ...`，`INFO?` 追加 `rgbModes / rgbPin / rgbShare`，caps 追加 `rgb-led`；v5.10.7 串口协议与固件逻辑无变化（修复在电脑端 pc-agent）；v5.10.8 新增音乐样式 17（`MUSIC style=17`，`INFO?` 的 `musicStyles[]` 追加 `{id:17,name:"RETRO MIX"}`，共 18 项）；v5.10.9 新增音乐样式 18..22（`MUSIC style=0..22`，`INFO?` 的 `musicStyles[]` 追加 `{id:18,name:"STARLIGHT"}` … `{id:22,name:"DJ MIX"}`，共 23 项）**）；v5.9.0 ~ v5.9.3 为 12（v5.9.0：新增 `FS?` / `ANIMSTORE?` / `OTA?` / `OTA check` / `OTA update` / `PROFILE?` / `PROFILE save|load|del` / `SCENE?` / `SCENE ...` 与 `ANIMSTREAM save=1;fps=N`，`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort` 与 caps `ota / littlefs / anim-store / profiles / assistant`，`DISP?` 追加 `animStored / animStoredFrames / animStoredFps`）；v5.8.2 为 11（新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
+> 固件 `INFO?` 返回的 `protocol` 当前为 **13**（v5.10.0 ~ v5.10.10：新增 `DISP pcstyle/netstyle`、`MUSIC style=0..22`、`CLOCK style=0..19` / `cdstyle=0..6` / `swstyle=0..3`、游戏仪表样式与参数显隐，`INFO?` 追加 `pcStyles/netStyles/gameGaugeStyles/stopwatchStyles` 等数组与 `musicVis/gameSettings`，`DISP?` 追加 `pcStyle/netStyle/swStyle/musicVis/gameStyle/gameVis` 等；**v5.10.3 新增副屏常驻 `DISP second=...` / 事件 `DISP:SECOND=n`，`DISP?` 追加 `secondPage / secondPageName / secondMirror`，`INFO?` 的 `display` 追加 `"second":true`、caps 追加 `second-screen`；v5.10.4 新增副屏背光 `DISP bright2=0..100`，`DISP?` 追加 `secondBright`，caps 追加 `second-bright`；v5.10.6 新增 `RGB?` / `RGB ...`，`INFO?` 追加 `rgbModes / rgbPin / rgbShare`，caps 追加 `rgb-led`；v5.10.7 串口协议与固件逻辑无变化（修复在电脑端 pc-agent）；v5.10.8 新增音乐样式 17（`MUSIC style=17`，`INFO?` 的 `musicStyles[]` 追加 `{id:17,name:"RETRO MIX"}`，共 18 项）；v5.10.9 新增音乐样式 18..22（`MUSIC style=0..22`，`INFO?` 的 `musicStyles[]` 追加 `{id:18,name:"STARLIGHT"}` … `{id:22,name:"DJ MIX"}`，共 23 项）；v5.10.10 新增时钟表盘 19（`CLOCK style=0..19`，`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`，共 20 项）**）；v5.9.0 ~ v5.9.3 为 12（v5.9.0：新增 `FS?` / `ANIMSTORE?` / `OTA?` / `OTA check` / `OTA update` / `PROFILE?` / `PROFILE save|load|del` / `SCENE?` / `SCENE ...` 与 `ANIMSTREAM save=1;fps=N`，`INFO?` 追加 `fs / fsTotal / fsUsed / assistantPort` 与 caps `ota / littlefs / anim-store / profiles / assistant`，`DISP?` 追加 `animStored / animStoredFrames / animStoredFps`）；v5.8.2 为 11（新增 `BOOT?` / `BOOT style=`、`WIFI` 十六进制字段 `ssid_hex/pass_hex/city_hex/tz_hex`，`INFO?` / `STATUS?` / `WIFI?` 追加诊断、开机动画与异步天气字段）；v5.6.1 ~ v5.8.1 为 10；v5.6.0 为 9；v5.5.0 为 8；v5.4.0 为 7；v5.3.0 / v5.3.1 为 6；v5.1.0 / v5.2.0 为 5；v5.0.0 为 4；v4.0.0 为 3；v3.0.0 及更早为 2。
 > 每条文本命令回 `OK` / `ERR:原因` / `JSON:{...}` 之一；设备也可能主动上报事件行（见下文）。
 
 ### 读取命令
@@ -1509,7 +1532,7 @@ python pc-tool/pc-agent.py --yield-port
 | `ADV?` | 双击/长按配置 |
 | `SOUND?` | `JSON:{"enabled":true}` |
 | `LOCK?` | `JSON:{"lock":true}`（v3.0.0+） |
-| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，v5.3.0 为 6，v5.4.0 为 7，v5.5.0 为 8，v5.6.0 为 9，v5.6.1 ~ v5.8.1 为 10，v5.8.2 为 11，v5.9.0 ~ v5.9.3 为 12，**v5.10.0 ~ v5.10.9 为 13**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 追加 `games[]` / `animPresets[]`；v5.4.0+ 的 `display.pages` 为 8（v5.8.2 仍为 8）并陆续追加天气 / 音乐 / 时钟样式数组（`weatherStyles[]` / `musicStyles[]` / `clockStyles[]` / `countdownStyles[]` / `alarmSounds[]` / `clockInfoStyles[]`）；**v5.8.2 追加 `serial` / `manufacturer` / `product` / `resetReason` / `bootCount` / `crashStreak` / `safeMode` / `bootAnim`（固定 `true`）/ `bootStyle` / `bootStyleName` / `bootStyles[]`**，`caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`；v5.9.0 追加 `fs` / `fsTotal` / `fsUsed` / `assistantPort` 与 caps `ota` / `littlefs` / `anim-store` / `profiles` / `assistant`；v5.10.0 ~ v5.10.3 追加 `pcStyles[]` / `netStyles[]` / `gameGaugeStyles[]` / `stopwatchStyles[]`（4）/ `musicVis` / `gameSettings` 等，**`display` 追加 `"second":true`、`caps` 追加 `second-screen`（v5.10.3 副屏常驻）**；**v5.10.4 `caps` 追加 `second-bright`（副屏背光比例）；v5.10.5 字段不变（固件仅版本号更新）；v5.10.6 `caps` 追加 `rgb-led`，并追加 `rgbModes[]`（7 项 `{id,name}`）/ `rgbPin`（`RGB_LED_PIN` 宏值，关闭为 `-1`）/ `rgbShare`（`bl` / `cs` / `gpio` / `off`）；v5.10.7 字段不变（修复在 pc-agent）；v5.10.8 `musicStyles[]` 为 18 项（追加 `{id:17,name:"RETRO MIX"}`）；v5.10.9 `musicStyles[]` 为 23 项（追加 `{id:18..22}`：`STARLIGHT` / `WAVE MODE` / `MUSIC MODE` / `RADIO MODE` / `DJ MIX`）** |
+| `INFO?` | 固件版本、构建日期、`protocol`（v4 为 3，v5.0.0 为 4，v5.1.0 / v5.2.0 为 5，v5.3.0 为 6，v5.4.0 为 7，v5.5.0 为 8，v5.6.0 为 9，v5.6.1 ~ v5.8.1 为 10，v5.8.2 为 11，v5.9.0 ~ v5.9.3 为 12，**v5.10.0 ~ v5.10.10 为 13**）、动作数量、能力位 `caps`；v4.0.0+ 另有 `display` 对象；v5.0.0 另有 `"wifi":true`，`display.pages` 为 5；v5.1.0+ 的 `display.pages` 为 6，`caps` 另含 `game-mode` / `enc-dblclick`；v5.3.0 追加 `games[]` / `animPresets[]`；v5.4.0+ 的 `display.pages` 为 8（v5.8.2 仍为 8）并陆续追加天气 / 音乐 / 时钟样式数组（`weatherStyles[]` / `musicStyles[]` / `clockStyles[]` / `countdownStyles[]` / `alarmSounds[]` / `clockInfoStyles[]`）；**v5.8.2 追加 `serial` / `manufacturer` / `product` / `resetReason` / `bootCount` / `crashStreak` / `safeMode` / `bootAnim`（固定 `true`）/ `bootStyle` / `bootStyleName` / `bootStyles[]`**，`caps` 追加 `boot-styles` / `wifi-hex` / `usb-identity` / `reset-diag` / `async-weather`；v5.9.0 追加 `fs` / `fsTotal` / `fsUsed` / `assistantPort` 与 caps `ota` / `littlefs` / `anim-store` / `profiles` / `assistant`；v5.10.0 ~ v5.10.3 追加 `pcStyles[]` / `netStyles[]` / `gameGaugeStyles[]` / `stopwatchStyles[]`（4）/ `musicVis` / `gameSettings` 等，**`display` 追加 `"second":true`、`caps` 追加 `second-screen`（v5.10.3 副屏常驻）**；**v5.10.4 `caps` 追加 `second-bright`（副屏背光比例）；v5.10.5 字段不变（固件仅版本号更新）；v5.10.6 `caps` 追加 `rgb-led`，并追加 `rgbModes[]`（7 项 `{id,name}`）/ `rgbPin`（`RGB_LED_PIN` 宏值，关闭为 `-1`）/ `rgbShare`（`bl` / `cs` / `gpio` / `off`）；v5.10.7 字段不变（修复在 pc-agent）；v5.10.8 `musicStyles[]` 为 18 项（追加 `{id:17,name:"RETRO MIX"}`）；v5.10.9 `musicStyles[]` 为 23 项（追加 `{id:18..22}`：`STARLIGHT` / `WAVE MODE` / `MUSIC MODE` / `RADIO MODE` / `DJ MIX`）；v5.10.10 `clockStyles[]` 为 20 项（追加 `{id:19,name:"任务时钟"}`）** |
 | `BOOT?` | v5.8.2：开机动画风格 JSON `{"style":0,"styleName":"经典霓虹","alwaysOn":true,"styles":[{"id":0,"name":"经典霓虹"},…]}` |
 | `HELP?` | 一行命令帮助 |
 | `DISP?` | 屏幕状态 JSON（v4.0.0+）：`present/page/pageName/auto/bright/width/height/pages/sprite/psram/pc/weather/anim/stream/frames/dropped`；v5.0.0 另含 `wifi/wx/menu/tz/time`；v5.1.0 的 `pages` 为 6 并新增 `game`，`pageName` 可为 `game`；v5.3.0 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2/animPreset/animName`，`game` 表示**当前所选游戏**遥测是否新鲜；v5.4.0+ `pages` 为 8，`pageName` 可为 `music` / `clock`，并追加 `music/musicBridge/musicTitle/musicStyle/musicStyleName/clockStyle/clockStyleName/clockBeep/swRunning/swMs/cdRunning/cdRemainSec/cdSetSec/cdSetMin/cdStyle/cdStyleName/cdAlarmName/cdAlarmActive/clockTool`；v5.8.0 追加 `wxStyle/wxStyleName`；v5.9.0 追加 `animStored/animStoredFrames/animStoredFps`；v5.10.0 追加 `pcStyle/pcStyleName/netStyle/netStyleName/musicVis/gameStyle/gameVis/gameStyles/gameVisAll`；**v5.10.3 追加 `secondPage/secondPageName/secondMirror` 与 `swStyle/swStyleName`**；**v5.10.4 追加 `secondBright`（副屏背光比例 0–100）** |
@@ -1540,7 +1563,7 @@ python pc-tool/pc-agent.py --yield-port
 | `animPreset` / `animName` | 当前内置动画预设（v5.7.0 起 0–14）/ 中文名（如 `JS 编译 07`） |
 | `wxStyle` / `wxStyleName` | v5.8.0：天气样式 0–3 / 中文名 |
 | `musicStyle` / `musicStyleName` / `music` / `musicBridge` / `musicTitle` | v5.4.0+：播放器样式 0–22（v5.10.9 共 23 套）/ 中文名 / 是否收到音乐遥测 / 音乐桥是否在线 / 当前歌名 |
-| `clockStyle` / `clockStyleName` / `clockBeep` / `clockTool` | 表盘样式 0–18（v5.10.3 共 19 套）/ 中文名 / 计时蜂鸣开关 / `none`、`stopwatch`、`countdown` |
+| `clockStyle` / `clockStyleName` / `clockBeep` / `clockTool` | 表盘样式 0–19（v5.10.10 共 20 套）/ 中文名 / 计时蜂鸣开关 / `none`、`stopwatch`、`countdown` |
 | `pcStyle` / `pcStyleName` / `netStyle` / `netStyleName` | v5.10.0+：主机监控样式 0–8（v5.10.3 共 9 套）/ 中文名；网络信息样式 0–3（共 4 套）/ 中文名 |
 | `musicVis` / `gameStyle` / `gameVis` / `gameStyles` / `gameVisAll` | v5.10.0+：音乐参数显隐位掩码、当前游戏仪表样式（0–2）、当前游戏参数显隐位掩码、三个游戏各自的仪表样式数组、三个游戏各自的显隐掩码数组 |
 | `swRunning` / `swMs` / `cdRunning` / `cdRemainSec` / `cdSetSec` / `cdSetMin` / `cdStyle` / `cdStyleName` / `swStyle` / `swStyleName` / `cdAlarmName` / `cdAlarmActive` | 秒表运行 / 毫秒累计、倒计时运行 / 剩余秒 / 设定秒 / 设定分 / 动画样式（0–6，共 7 套）/ 动画名 / **秒表表盘样式（0–3，共 4 套）/ 表盘名（v5.10.3）** / 报警音名 / 是否正在报警 |
@@ -1608,7 +1631,7 @@ python pc-tool/pc-agent.py --yield-port
 | `WIFI scan` / `WIFI connect` / `WIFI refresh` / `WIFI reset` | 扫描附近网络（阻塞约 2–4 秒，返回 JSON，最多 24 个）/ 强制重连已保存网络（无 SSID 返回 `ERR:no ssid`）/ 立即刷新在线天气 / 清除已保存 SSID 与密码并关闭射频；均回复 `OK`（scan 为 JSON）（v5.0.0+，见 8.2） |
 | `ANIM preset=0..14\|next\|prev` | v5.7.0：选择内置动画预设（0 代码雨 01 / 1 C++ 编译 02 / 2 霓虹示波 03 / 3 黑洞视界 04 / 4 霓虹弹球 05 / 5 智能之眼 06 / 6 JS 编译 07 / 7 PHP 编译 08 / 8 Java 编译 09 / 9 Python 编译 10 / 10 极光流带 11 / 11 星际穿梭 12 / 12 赛博隧道 13 / 13 霓虹立方 14 / 14 心跳脉冲 15），写入 NVS `animPreset`，同时清除自定义帧让所选内置动画立即显示；未知字段返回 `ERR:unknown field`，非法预设 `ERR:bad preset` |
 | `WX style=0..3\|next\|prev` / `WX?` | v5.8.0：切换天气样式（0 晴空卡片 / 1 动态天空 / 2 气象仪表 / 3 雷达回波），写入 NVS `wxStyle`；`WX?` 返回当前天气与样式字段（`style` / `styleName`）；非法样式返回 `ERR:bad style` |
-| `CLOCK ...`（v5.10.3 扩展） | `style=0..18\|next\|prev` 表盘样式（v5.8 原 7 套 + v5.10.3 新增 12 套，写入 NVS `clockStyle`）；`sec=1..10800` / `mmss=MM:SS` / `min=1..180` 设置倒计时总时长；`cd=reset\|clear` 清空重置；`cdstyle=0..6\|next\|prev` 倒计时动画（v5.10.3 共 7 套）；`swstyle=0..3\|next\|prev` 秒表表盘（v5.10.3 共 4 套，写入 NVS `swStyle`）；`alarm=0..5\|next\|prev\|stop\|test` 选择 / 停止 / 试听报警音；`alarm_en=0\|1` 结束报警开关（`alarmon=0\|1` 同义）；`info=0..4\|next\|prev` 日历样式；`tool=stopwatch\|countdown\|exit` 进入 / 退出全屏工具（v5.4.0+）；`CLOCK?` 查询当前时钟样式与状态（含 `swStyle` / `swStyleName`） |
+| `CLOCK ...`（v5.10.3 扩展） | `style=0..19\|next\|prev` 表盘样式（v5.8 原 7 套 + v5.10.3 新增 12 套 + v5.10.10 任务时钟，写入 NVS `clockStyle`）；`sec=1..10800` / `mmss=MM:SS` / `min=1..180` 设置倒计时总时长；`cd=reset\|clear` 清空重置；`cdstyle=0..6\|next\|prev` 倒计时动画（v5.10.3 共 7 套）；`swstyle=0..3\|next\|prev` 秒表表盘（v5.10.3 共 4 套，写入 NVS `swStyle`）；`alarm=0..5\|next\|prev\|stop\|test` 选择 / 停止 / 试听报警音；`alarm_en=0\|1` 结束报警开关（`alarmon=0\|1` 同义）；`info=0..4\|next\|prev` 日历样式；`tool=stopwatch\|countdown\|exit` 进入 / 退出全屏工具（v5.4.0+）；`CLOCK?` 查询当前时钟样式与状态（含 `swStyle` / `swStyleName`） |
 | `BOOT style=0..3\|next\|prev` | v5.8.2：切换开机动画风格（0 经典霓虹 / 1 极简脉冲 / 2 终端启动 / 3 像素方块），写入 NVS `bootStyle`，下次开机生效；开机动画始终播放、不可关闭；未知字段 `ERR:unknown field`，缺少 `style` 为 `ERR:missing style`，非法值为 `ERR:bad style`；`BOOT?` 查询当前风格与可用风格列表 |
 | `RGB mode=0..6\|off\|solid\|breath\|breathcolor\|blink\|rainbow\|colorblink\|next\|prev;color=RRGGBB\|#RRGGBB\|R,G,B;bright\|brightness=0..100;music=0\|1` | v5.10.6：设置板载 RGB 灯（字段任选、可只设一项）；`mode` 0 熄灭 / 1 常亮 / 2 呼吸 / 3 呼吸换色 / 4 闪烁 / 5 彩虹 / 6 彩色闪烁（也接受 `off/solid/breath/breathcolor/blink/rainbow/colorblink/next/prev`）；`color` 十六进制或十进制 `R,G,B`；`music` 接受 `0/1/on/off/true/false`；写入 NVS `rgbMode / rgbColor / rgbBright / rgbMusic` 并立即生效；非法值返回 `ERR:bad mode` / `ERR:bad color` / `ERR:bad bright` / `ERR:bad music`，空参数 `ERR:empty`，未知字段 `ERR:unknown field` |
 | `ANIMSTREAM` | 自动切到动画页并持久化；回复 `OK` 后进入二进制推帧模式（见 8.1；固件无屏幕 / 画布时返回 `ERR:no display` / `ERR:no anim buffer`）（v4.0.0+） |
@@ -1701,6 +1724,10 @@ python pc-tool/pc-agent.py --yield-port
 > **v5.10.9 追加（`protocol` 保持 `13`，向后兼容，旧字段全部保留）**：
 > - **音乐中心样式 18..22**：`MUSIC style=18..22`（`style=next|prev` 在 `0..22` 间循环）；`INFO?` 的 `musicStyles[]` 追加 `{id:18,name:"STARLIGHT"}` / `{id:19,name:"WAVE MODE"}` / `{id:20,name:"MUSIC MODE"}` / `{id:21,name:"RADIO MODE"}` / `{id:22,name:"DJ MIX"}`（共 23 项）；`MUSIC?` 的 `styleName` / `DISP?` 的 `musicStyleName` 返回对应英文名；`MUSIC` UDP 包（330 字节，MusicPacket v2）与 `musicVis` 显隐位不变；固件新增 `drawMusicStyle18`..`drawMusicStyle22` 与共用辅助（`musRound / musRangeAvg / musMiniNote / musLineThick / musRingColor / musDiscSheen / musDjDeck`）。
 > - **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / `pc-agent-switch.pyw` 统一为 **v5.10.9**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5，无新增 NVS 键。
+>
+> **v5.10.10 追加（`protocol` 保持 `13`，向后兼容，旧字段全部保留）**：
+> - **时钟中心表盘 19**：`CLOCK style=19`（`style=next|prev` 在 `0..19` 间循环）；`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`（共 20 项）；`CLOCK?` 的 `styleName` / `DISP?` 的 `clockStyleName` 返回 `"任务时钟"`；固件新增 `drawClockNew19` 与表盘辅助（`clk19Hash / clk19Gear / clk19Wave / clk19Planet / clk19Rocket / clk19Astro` 等）；`clockStyle` NVS 取值范围扩展到 `0..19`，无新增 NVS 键。
+> - **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / `pc-agent-switch.pyw` 统一为 **v5.10.10**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
 
 ### 8.1 二进制动画推帧协议（ANIMSTREAM，v4.0.0+）
 
@@ -1856,6 +1883,7 @@ JSON:{"networks":[{"ssid":"MyWiFi","rssi":-52,"enc":1},{"ssid":"Guest","rssi":-7
 | 副屏和主屏显示一样 / 不会常驻 | `secondPage = -1`（默认跟随主屏镜像） | 长按编码器 →「副屏常驻」选择页面，或发 `DISP second=clock` 等；`DISP?` 确认 `secondMirror:false`，`DISP second=follow` 恢复镜像；主屏切页 / 打开菜单 / 通知 / 秒表全屏不会影响已固定的副屏 |
 | 副屏过曝 / 明显比主屏亮（v5.10.4） | 不同批次 ST7735S 模块背光效率 / 限流电阻不同（GPIO48 PWM 调光正常：亮度 0 时两块屏都熄灭） | 默认副屏背光比例 50%（主屏 80% 时副屏约 40%）；仍偏亮用 `DISP bright2=40` 等调低、偏暗调高（0–100，写入 NVS `dispBright2`），或在配置工具「屏幕显示」→「副屏背光比例」滑杆调整；`DISP?` 看 `secondBright`；副屏 `BLK` 接 3V3 或与主屏共用 GPIO1 时无法独立缩放 |
 | 音乐频谱全为 0 / 所有音乐律动不动，但歌名歌词进度正常（v5.10.5） | Windows 休眠恢复或切换默认播放设备后，旧 WASAPI 回环流不报错却持续输出全 0（v5.10.4 及更早的 pc-agent 不会自动重连）；`MUSIC?` 可能仍显示 `audioActive:true` 而 `level:0 / beat:0 / spectrum` 全 0 | 升级到 **v5.10.5** 的 `pc-agent.py` 并重启 pc-agent（之后自动自愈，日志出现「音频频谱回环重新连接: …」）；确认 `pip install soundcard numpy` 且 `MUSIC?` 为 `audioActive:true`；播放音乐后等 3–5 秒；若仍为 0 检查 Windows 默认播放设备是否为正在出声的扬声器，或临时重启 pc-agent 验证 |
+| 时钟中心表盘 19「任务时钟」下拉列表没有 / `CLOCK style=19` 报 `bad style`（v5.10.10） | 固件低于 v5.10.10（`INFO?` 的 `clockStyles` 只有 19 项） | 升级到 **v5.10.10** 固件（`clockStyles` 共 20 项，含 `{id:19,name:"任务时钟"}`），`CLOCK style=19` 或 `CLOCK style=next` 切换；界面版本切回 `v5.10.10` |
 | 音乐中心新样式 18..22 下拉列表没有 / `MUSIC style=18..22` 报 `bad style`（v5.10.9） | 固件低于 v5.10.9（`INFO?` 的 `musicStyles` 只有 18 项） | 升级到 **v5.10.9** 固件（`musicStyles` 共 23 项，含 `{id:18,name:"STARLIGHT"}` … `{id:22,name:"DJ MIX"}`），`MUSIC style=18..22` 或 `MUSIC style=next` 切换；界面版本切回 `v5.10.9` |
 | 音乐中心样式 17 RETRO MIX 波形 / 歌词 / 时间被遮挡或文字溢出（v5.10.8） | 初版草稿样式 17 未适配 160×128 布局（Font0 使用 0.75 / 0.8 小数缩放、控制面板 15px 放不下 PLAY / PAUSE / MONO、右侧波形被面板遮住、时间与齿轮重叠、中文标题 / 歌手框高度不足被裁切） | 升级到 **v5.10.8** 固件（`INFO?` 的 `musicStyles` 应含 `{id:17,name:"RETRO MIX"}` 且共 18 项）；`MUSIC style=17` 后在配置工具「页面样式与参数显隐」或 `MUSIC vis=...` 调整显隐 |
 | 浏览器视频切到音乐播放时电脑卡顿，或关闭浏览器后设备一直“等待电脑数据 / 等待电脑音乐数据”、切歌不及时（v5.10.7） | v5.10.6 及更早的 pc-agent 每次轮询（15Hz）都重新申请 SMTC 会话管理器（单次 0.2~2.5 秒，无媒体 / 切换媒体时 2.5 秒超时），发送线程被占满、超时线程堆积；切歌时还在发送线程里全量扫描酷狗约 200MB 内存；WASAPI 回环切换设备瞬间反复重开 | 升级到 **v5.10.7** 的 `pc-agent.py`（可在助手开关里暂停再启动）；正常日志不再刷 `TimeoutError`，关闭浏览器 / 开始播放后约 1 秒内切到正在播放的会话；`MUSIC?` 显示 `playing:true` 与实时 `level/beat/spectrum`。若仍“等待电脑数据”，先确认 pc-agent 在运行且 COM8 未被配置工具 / Arduino 串口监视器占用 |
@@ -1874,10 +1902,10 @@ JSON:{"networks":[{"ssid":"MyWiFi","rssi":-52,"enc":1},{"ssid":"Guest","rssi":-7
 | 开机动画想跳过 / 想关掉 | v5.8.2 起开机动画**固定播放、不可关闭** | 只能换风格不能关：系统菜单第 8 项「开机动画」/ `BOOT style=0..3` 在经典霓虹（5s）/ 极简脉冲（3.2s）/ 终端启动（3.6s）/ 像素方块（3.2s）间切换；旧 NVS `bootAnim` 开关已移除并被忽略 |
 | 设备反复重启 / WiFi 连不上导致重启 | 连续 3 次异常重启（panic / 看门狗 / 掉电）后进入安全启动 | `INFO?` / `STATUS?` 看 `resetReason` / `crashStreak` / `safeMode`；安全启动时跳过 WiFi，默认仍可当键盘 / 手柄用并可用配置工具改配置；在菜单打开「WiFi 开关」、发 `WIFI on=1` / `WIFI connect` 或重新保存 WiFi 凭据即可退出；稳定运行 60 秒后异常计数清零。若仍反复重启，看串口启动日志 `[BOOT] reset=...` 定位 |
 | 串口设备名变成 `ESP32-S3 MacroPad`、序列号 `MP-xxxxxxxxxxxx` | v5.8.2 设置 USB 产品名 / 厂商名 / 序列号 | 正常现象；设备管理器与 `INFO?` 的 `product` / `manufacturer` / `serial` 一致 |
-| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0+ 固件（当前 v5.10.9），界面保持 `v5.10.9`（或切到 `v5.8.2`） |
+| 配置工具里看不到“WiFi 与在线数据”卡片 | 设备是 v4 及更早固件，或界面版本不匹配 | 确认 `INFO?` 的 `caps` 含 `wifi`；烧录 v5.0.0+ 固件（当前 v5.10.10），界面保持 `v5.10.10`（或切到 `v5.8.2`） |
 | 配置工具总连不上 / 串口被 `pc-agent.py` 占用 | 常规模式独占串口 | 改用 `pc-agent.py --yield-port`（推送后释放串口），或运行 `install-autostart.ps1` 安装默认共享串口的开机自启（见 5.5）；GIF 推流不能共享 |
 | `pc-agent.py` 开机没有自动运行 | 未安装自启 / Python 路径或依赖变化 / 启动失败 | 重新运行 `powershell -ExecutionPolicy Bypass -File pc-tool\install-autostart.ps1`，查看 `%LOCALAPPDATA%\ESP32-S3-MacroPad\pc-agent.log`；`-Remove` 卸载 |
-| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.10.9）；`INFO?` 需含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出（退出码 2） | 固件不是 v4.0.0+ | 烧录 v4.0.0 及以上固件（当前 v5.10.10）；`INFO?` 需含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具或串口监视器占着 COM 口 | 关闭占用程序；用 `--list-ports` 确认端口，`--port COMx` 指定 |
 | 电脑状态页 CPU / GPU 温度显示 `--` | Windows 上 psutil 无 CPU 温度；GPU 非 NVIDIA 或缺 `nvidia-smi` | 正常现象，其余数据不受影响 |
 | 推 GIF 很慢 / 几乎不动 | 板子走 CH340/CP2102 等 UART 口，115200 带宽不足 | 改用板子的原生 USB 口（VID `0x303A`，`pc-agent.py` 自动优先） |

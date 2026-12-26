@@ -187,6 +187,17 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.10 新增（时钟中心新表盘 19「任务时钟 MISSION CLOCK」，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 橙色标题条 MISSION CLOCK + 琥珀 LCD 7 段大数字 HH:MM:SS（16x28 自绘 7 段数码管）+ 顶部农历 / 中文星期 + 底部日期 / HOLD 状态；
+ *   - 左侧黄色波形（随 millis 推进的锯齿波）+ 金属齿轮面板（两个齿轮持续旋转：左顺时针 / 右逆时针，约 2.4 秒一圈）；
+ *   - 中央宇航员随机动作：每 4.2 秒一个时隙，由哈希 + 时隙序号从 7 种动作中选取且相邻不重复——待机呼吸 /
+ *     时不时转头张望（面罩左右滑动）/ 挥右手 / 左手指向齿轮 / 敬礼 / 举双手欢呼 / 双臂伸展；
+ *   - 右侧 3D 自转星球（球面逐像素光照 + 条带 / 风暴斑随经度移动 + 土星环后半圈 / 球体 / 前半圈三层遮挡）
+ *     + 星座虚线闪烁 + 小火箭持续喷焰（长度 / 摆动 / 火星逐帧变化）；底部月面穹顶 + 环形山 + 宇航员脚下阴影；
+ *   - 所有动画只由 millis 确定，日期 / 农历 / 星期来自设备真实时间；
+ *   - 表盘数量 19 -> 20（CLOCK style=0..19），INFO? clockStyles 追加 {id:19,name:"任务时钟"}；
+ *   - 固件功能仅新增表盘 19，其余表盘 / 协议 / NVS 全部不变。
+ *
  * v5.10.9 新增（音乐中心 5 套新样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 18 STARLIGHT 星光唱片：紫色星域闪烁星点 + 中央大黑胶（旋转高光）+ 彩色环形进度 + 唱臂 + 真实低 / 高频统计 + 歌词；
  *   - 19 WAVE MODE 电磁脉冲：深蓝点阵底 + 五层镜像数据声波带 + 中央竖线 + 右侧刻度 + 虚线渐变进度 + 底部栏；
@@ -271,7 +282,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.9"
+#define FW_VERSION "5.10.10"
 #define FW_BUILD   "2026-12-26"
 #define FW_PROTOCOL 13
 
@@ -1412,8 +1423,8 @@ void rgbTick(uint32_t now) { (void)now; }
 #endif
 
 // ================= v5.4/v5.8/v5.8.1 时钟模式（样式 / 日历样式 / 秒表 / 倒计时 / 报警 / 农历） =================
-const uint8_t CLOCK_STYLE_COUNT = 19;  // 0..6 旧表盘 + 7 便利贴 / 8 冷色调 / 9 喜庆节日 / 10 复古电子表 / 11 太空人一 / 12 太空人二 / 13 巨型月亮 / 14 绿色竹林 / 15 绿色调 / 16 赛博朋克 / 17 青黄色调 / 18 黑白调
-uint8_t clockStyle = 0;        // NVS clockStyle 0..18
+const uint8_t CLOCK_STYLE_COUNT = 20;  // 0..6 旧表盘 + 7 便利贴 / 8 冷色调 / 9 喜庆节日 / 10 复古电子表 / 11 太空人一 / 12 太空人二 / 13 巨型月亮 / 14 绿色竹林 / 15 绿色调 / 16 赛博朋克 / 17 青黄色调 / 18 黑白调 / 19 任务时钟
+uint8_t clockStyle = 0;        // NVS clockStyle 0..19
 bool clockBeep = true;         // NVS clockBeep：计时蜂鸣（秒表滴答 + 倒计时滴答）
 // v5.8.1：倒计时支持分秒设定（1 秒..3 小时，默认 5 分钟）、4 种动画、6 种结束报警音
 const uint8_t COUNTDOWN_STYLE_COUNT = 7;   // 0..3 旧动画 + 4 宇航员一 / 5 宇航员二 / 6 宇航员三
@@ -4213,7 +4224,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..18|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..16|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -12657,6 +12668,7 @@ const char* clockStyleNameCn(int style) {
     case 16: return "赛博朋克";
     case 17: return "青黄色调";
     case 18: return "黑白调";
+    case 19: return "任务时钟";
     default: return "流光极简";
   }
 }
@@ -14091,7 +14103,676 @@ static void drawClockNew18(const struct tm& lt, uint32_t now) {
   drawCn(130, 103, solarTermCnFromEn(term), bg, box, lgfx::textdatum_t::top_center);
 }
 
-// 新增时钟表盘统一入口（7..18）
+// ================= v5.10.10 新增：时钟表盘 19「任务时钟 MISSION CLOCK」 =================
+// 参考图：MISSION CLOCK 复古任务面板——橙色标题条 + 琥珀 LCD 7 段大数字 + 农历/星期/日期 + HOLD 状态；
+// 下方场景：左侧波形 + 两个旋转齿轮（左顺 / 右逆）+ 月面；宇航员随机动作（时不时转头张望、挥手、指齿轮、敬礼、欢呼、伸展）；
+// 右侧 3D 自转星球（球面逐像素光照 + 条带 / 风暴斑随自转移动 + 环的前后遮挡）、星座、持续喷焰的小火箭。
+// 全部动画只由 now（millis）确定、所有日期 / 农历 / 星期来自设备真实时间；不新增 NVS 键。
+static const int32_t CLK19_SLOT_MS = 4200;   // 宇航员动作时隙（每个时隙一个动作，相邻时隙动作必不相同）
+static const uint16_t C19_FRAME_DARK = rgb565(24, 14, 9);
+static const uint16_t C19_FRAME_MID = rgb565(92, 58, 34);
+static const uint16_t C19_FRAME_HI = rgb565(126, 84, 50);
+static const uint16_t C19_BG = rgb565(58, 38, 24);
+static const uint16_t C19_BG_DOT = rgb565(46, 30, 18);
+static const uint16_t C19_SCREW = rgb565(142, 116, 88);
+static const uint16_t C19_SCREW_DK = rgb565(34, 22, 14);
+static const uint16_t C19_SCREW_HI = rgb565(206, 184, 150);
+static const uint16_t C19_HDR_EDGE = rgb565(96, 44, 18);
+static const uint16_t C19_HDR_ORANGE = rgb565(226, 110, 34);
+static const uint16_t C19_HDR_HI = rgb565(250, 150, 58);
+static const uint16_t C19_HDR_LO = rgb565(172, 76, 24);
+static const uint16_t C19_HDR_DOT = rgb565(190, 86, 28);
+static const uint16_t C19_HDR_TEXT = rgb565(255, 228, 156);
+static const uint16_t C19_LCD_EDGE = rgb565(92, 40, 18);
+static const uint16_t C19_LCD_ORANGE = rgb565(242, 126, 38);
+static const uint16_t C19_LCD_ORANGE_HI = rgb565(255, 174, 84);
+static const uint16_t C19_LCD_ORANGE_LO = rgb565(186, 84, 26);
+static const uint16_t C19_LCD_BG = rgb565(250, 206, 112);
+static const uint16_t C19_LCD_HI = rgb565(255, 226, 152);
+static const uint16_t C19_LCD_LO = rgb565(228, 172, 78);
+static const uint16_t C19_LCD_STRIP = rgb565(255, 220, 136);
+static const uint16_t C19_DIGIT = rgb565(82, 46, 20);
+static const uint16_t C19_DIGIT_HI = rgb565(112, 68, 32);
+static const uint16_t C19_INFO_TXT = rgb565(74, 40, 18);
+static const uint16_t C19_INFO_DIM = rgb565(168, 112, 52);
+static const uint16_t C19_WAVE_COL = rgb565(244, 200, 96);
+static const uint16_t C19_WAVE_HI = rgb565(255, 238, 170);
+static const uint16_t C19_WAVE_DIM = rgb565(148, 112, 56);
+static const uint16_t C19_METAL = rgb565(142, 120, 94);
+static const uint16_t C19_METAL_HI = rgb565(198, 178, 146);
+static const uint16_t C19_METAL_LO = rgb565(86, 68, 50);
+static const uint16_t C19_RECESS = rgb565(40, 26, 16);
+static const uint16_t C19_RECESS_HI = rgb565(62, 42, 26);
+static const uint16_t C19_GEAR = rgb565(198, 174, 136);
+static const uint16_t C19_GEAR_HI = rgb565(240, 224, 192);
+static const uint16_t C19_GEAR_SH = rgb565(128, 102, 74);
+static const uint16_t C19_MOON = rgb565(176, 170, 156);
+static const uint16_t C19_MOON_HI = rgb565(210, 204, 190);
+static const uint16_t C19_MOON_SH = rgb565(140, 134, 122);
+static const uint16_t C19_MOON_LOW = rgb565(164, 158, 144);
+static const uint16_t C19_CRATER = rgb565(116, 110, 100);
+static const uint16_t C19_CRATER_HI = rgb565(222, 216, 202);
+static const uint16_t C19_CRATER_SH = rgb565(96, 90, 82);
+static const uint16_t C19_MOON_OUT = rgb565(34, 22, 14);
+static const uint16_t C19_ASTRO_W = rgb565(240, 238, 230);
+static const uint16_t C19_ASTRO_W2 = rgb565(252, 250, 244);
+static const uint16_t C19_ASTRO_SH = rgb565(186, 182, 172);
+static const uint16_t C19_ASTRO_G = rgb565(146, 142, 134);
+static const uint16_t C19_ASTRO_D = rgb565(50, 46, 44);
+static const uint16_t C19_ASTRO_BOX = rgb565(224, 216, 202);
+static const uint16_t C19_ASTRO_SHADOW = rgb565(127, 121, 110);
+static const uint16_t C19_VISOR = rgb565(24, 22, 26);
+static const uint16_t C19_VISOR_RIM = rgb565(104, 100, 96);
+static const uint16_t C19_VISOR_GLINT = rgb565(128, 152, 174);
+static const uint16_t C19_VISOR_GLINT2 = rgb565(70, 84, 100);
+static const uint16_t C19_ORANGE_EM = rgb565(234, 118, 42);
+static const uint16_t C19_CHEST_Y = rgb565(246, 198, 74);
+static const uint16_t C19_CHEST_R = rgb565(222, 74, 44);
+static const uint16_t C19_CHEST_R_DIM = rgb565(140, 56, 40);
+static const uint16_t C19_LED_G = rgb565(110, 232, 132);
+static const uint16_t C19_LED_R = rgb565(250, 96, 72);
+static const uint16_t C19_STAR = rgb565(248, 232, 172);
+static const uint16_t C19_STAR_DIM = rgb565(196, 176, 122);
+static const uint16_t C19_CONST_LINE = rgb565(176, 156, 108);
+static const uint16_t C19_RKT_W = rgb565(242, 236, 224);
+static const uint16_t C19_RKT_W2 = rgb565(255, 252, 246);
+static const uint16_t C19_RKT_SH = rgb565(188, 180, 168);
+static const uint16_t C19_RKT_O = rgb565(236, 112, 40);
+static const uint16_t C19_RKT_O_HI = rgb565(252, 162, 74);
+static const uint16_t C19_RKT_O_LO = rgb565(170, 68, 24);
+static const uint16_t C19_RKT_D = rgb565(52, 38, 30);
+static const uint16_t C19_RKT_WIN = rgb565(28, 36, 48);
+static const uint16_t C19_RKT_WIN_HI = rgb565(140, 172, 196);
+static const uint16_t C19_FLAME_O = rgb565(244, 116, 34);
+static const uint16_t C19_FLAME_M = rgb565(255, 192, 62);
+static const uint16_t C19_FLAME_C = rgb565(255, 244, 190);
+static const uint16_t C19_RING_BACK_OUT = rgb565(190, 152, 98);
+static const uint16_t C19_RING_BACK_IN = rgb565(146, 108, 66);
+static const uint16_t C19_RING_FRONT_OUT = rgb565(244, 212, 152);
+static const uint16_t C19_RING_FRONT_IN = rgb565(192, 148, 92);
+
+static inline uint32_t clk19Hash(uint32_t x) {
+  x ^= x >> 16; x *= 0x7feb352dUL;
+  x ^= x >> 15; x *= 0x846ca68bUL;
+  x ^= x >> 16;
+  return x;
+}
+static inline float clk19Ease(float u) {
+  if (u <= 0.0f) return 0.0f;
+  if (u >= 1.0f) return 1.0f;
+  return u * u * (3.0f - 2.0f * u);
+}
+static inline float clk19Ramp(int32_t t, int32_t a, int32_t d) {
+  return clk19Ease((float)(t - a) / (float)d);
+}
+static inline int clk19Rnd(float v) { return (int)floorf(v + 0.5f); }
+
+// 实心椭圆（逐行 fillRect，像素风无抗锯齿）
+static void clk19FillEllipse(int cx, int cy, int rx, int ry, uint16_t col) {
+  if (ry <= 0) { ui->fillRect(cx - rx, cy, rx * 2 + 1, 1, col); return; }
+  for (int dy = -ry; dy <= ry; dy++) {
+    const float t = 1.0f - (float)(dy * dy) / (float)(ry * ry);
+    if (t < 0.0f) continue;
+    const int hw = (int)((float)rx * sqrtf(t));
+    ui->fillRect(cx - hw, cy + dy, hw * 2 + 1, 1, col);
+  }
+}
+
+// ---- 7 段数码管：16x28 单字，4px 粗，尖角笔段 + 1px 高光 ----
+static void clk19SegH(int x, int y, int ln, uint16_t col, uint16_t hi) {
+  ui->fillRect(x + 2, y, ln - 4, 4, col);
+  ui->fillTriangle(x, y + 2, x + 2, y, x + 2, y + 3, col);
+  ui->fillTriangle(x + ln - 1, y + 2, x + ln - 3, y, x + ln - 3, y + 3, col);
+  ui->fillRect(x + 3, y, ln - 6, 1, hi);
+}
+static void clk19SegV(int x, int y, int ln, uint16_t col, uint16_t hi) {
+  ui->fillRect(x, y + 2, 4, ln - 4, col);
+  ui->fillTriangle(x + 2, y, x, y + 2, x + 3, y + 2, col);
+  ui->fillTriangle(x + 2, y + ln - 1, x, y + ln - 3, x + 3, y + ln - 3, col);
+  ui->drawPixel(x + 1, y + 1, hi);
+  ui->drawPixel(x + 1, y + 2, hi);
+}
+static void clk19Digit(int x0, int y0, int d) {
+  static const uint8_t SEG[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+  const uint8_t s = SEG[(d < 0 || d > 9) ? 0 : d];
+  const int W = 16, H = 28;
+  if (s & 0x01) clk19SegH(x0, y0, W, C19_DIGIT, C19_DIGIT_HI);
+  if (s & 0x40) clk19SegH(x0, y0 + 12, W, C19_DIGIT, C19_DIGIT_HI);
+  if (s & 0x08) clk19SegH(x0, y0 + H - 4, W, C19_DIGIT, C19_DIGIT_HI);
+  if (s & 0x20) clk19SegV(x0, y0 + 1, 13, C19_DIGIT, C19_DIGIT_HI);
+  if (s & 0x02) clk19SegV(x0 + W - 4, y0 + 1, 13, C19_DIGIT, C19_DIGIT_HI);
+  if (s & 0x10) clk19SegV(x0, y0 + 15, 13, C19_DIGIT, C19_DIGIT_HI);
+  if (s & 0x04) clk19SegV(x0 + W - 4, y0 + 15, 13, C19_DIGIT, C19_DIGIT_HI);
+}
+
+// ---- 左侧齿轮（8 齿 + 亮环 + 深孔；ang 为旋转角） ----
+static void clk19Gear(int cx, int cy, float ang) {
+  ui->fillCircle(cx, cy, 5, C19_GEAR);
+  ui->fillCircle(cx, cy, 4, C19_GEAR_SH);
+  ui->fillCircle(cx, cy, 3, C19_GEAR);
+  for (int k = 0; k < 8; k++) {
+    const float a = ang + (float)k * 0.7853982f;
+    const int tx = cx + clk19Rnd(cosf(a) * 4.9f);
+    const int ty = cy + clk19Rnd(sinf(a) * 4.9f);
+    ui->fillRect(tx - 1, ty - 1, 2, 2, C19_GEAR);
+  }
+  ui->fillCircle(cx, cy, 2, C19_RECESS);
+  ui->drawPixel(cx - 1, cy - 1, C19_RECESS_HI);
+  ui->drawPixel(cx - 3, cy - 3, C19_GEAR_HI);
+  ui->drawPixel(cx + 3, cy + 3, C19_GEAR_SH);
+}
+
+static void clk19GearPanel(uint32_t now) {
+  const int px = 8, py = 93, pw = 44, ph = 21;
+  ui->fillRoundRect(px, py, pw, ph, 3, rgb565(30, 20, 12));          // 投影
+  ui->fillRoundRect(px + 1, py, pw - 2, ph - 1, 2, C19_METAL);       // 金属面板
+  ui->fillRect(px + 4, py, pw - 8, 1, C19_METAL_HI);
+  ui->fillRect(px + 1, py + 3, 1, 14, C19_METAL_HI);
+  ui->fillRect(px + 4, py + ph - 2, pw - 8, 1, C19_METAL_LO);
+  ui->fillRect(px + pw - 2, py + 3, 1, 14, C19_METAL_LO);
+  // 内凹槽
+  ui->fillRoundRect(12, 96, 36, 15, 2, C19_RECESS);
+  ui->fillRect(14, 96, 32, 1, rgb565(28, 18, 11));
+  ui->fillRect(14, 110, 32, 1, C19_RECESS_HI);
+  // 中间小计数器标签
+  ui->fillRect(28, 99, 4, 9, rgb565(66, 46, 30));
+  ui->fillRect(29, 100, 3, 7, C19_METAL);
+  ui->drawPixel(30, 101, C19_METAL_LO);
+  ui->drawPixel(30, 103, C19_METAL_HI);
+  ui->drawPixel(30, 104, C19_METAL_LO);
+  // 四角铆钉
+  static const int8_t RV[4][2] = {{11, 95}, {48, 95}, {11, 110}, {48, 110}};
+  for (int i = 0; i < 4; i++) {
+    ui->drawPixel(RV[i][0], RV[i][1], rgb565(226, 208, 176));
+    ui->drawPixel(RV[i][0], RV[i][1] + 1, C19_METAL_LO);
+  }
+  // 双齿轮：左顺时针、右逆时针（转速约 2.4 秒 / 圈）
+  const float ga = (float)(now % 600000UL) * 0.0026f;
+  clk19Gear(20, 103, ga);
+  clk19Gear(40, 103, -ga + 0.3926991f);
+}
+
+// ---- 左侧黄色波形（随 now 推进的锯齿波，两端渐弱） ----
+static void clk19Wave(uint32_t now) {
+  const int cy = 86, x0 = 10, x1 = 62;
+  for (int x = x0; x <= x1; x++) ui->drawPixel(x, cy, C19_WAVE_DIM);
+  const uint32_t shift = now / 100UL;
+  int prev = cy;
+  for (int x = x0; x <= x1; x++) {
+    float env = (float)(x - x0) / 7.0f;
+    const float e2 = (float)(x1 - x) / 8.0f;
+    if (e2 < env) env = e2;
+    if (env > 1.0f) env = 1.0f;
+    if (env < 0.0f) env = 0.0f;
+    const uint32_t idx = (uint32_t)x + shift;
+    const uint32_t h = clk19Hash(idx * 2654435761UL + 0x51ED270BUL);
+    const uint32_t h2 = clk19Hash(idx * 2246822519UL + 0x9E3779B9UL);
+    const float v = (float)((h >> 15) & 0xFFFFu) / 32767.5f - 1.0f;
+    const float ampv = 0.55f + 0.45f * ((float)((h2 >> 16) & 0xFFu) / 255.0f);
+    const int y = cy - clk19Rnd(v * ampv * env * 5.5f);
+    if (x > x0) ui->drawLine(x - 1, prev, x, y, C19_WAVE_COL);
+    if ((y > cy ? y - cy : cy - y) >= 4) ui->drawPixel(x, y, C19_WAVE_HI);
+    prev = y;
+  }
+}
+
+// ---- 底部月面（椭圆穹顶 + 环形山 + 宇航员脚下阴影） ----
+static void clk19Crater(int cx, int cy, int rx, int ry) {
+  clk19FillEllipse(cx, cy, rx, ry, C19_CRATER);
+  for (int dx = -rx + 1; dx <= rx - 1; dx++) {
+    if (dx * dx <= (rx - 1) * (rx - 1) * 7 / 10) ui->drawPixel(cx + dx, cy - ry, C19_CRATER_HI);
+  }
+  ui->fillRect(cx - rx / 2, cy + ry, rx, 1, C19_CRATER_SH);
+}
+
+static void clk19Moon() {
+  const float cyM = 134.0f, ry = 20.0f, rx = 68.0f;
+  int prevHw = -1;
+  for (int y = 114; y <= 127; y++) {
+    const float dy = (cyM - (float)y) / ry;
+    if (dy >= 1.0f || dy <= -1.0f) continue;
+    const int hw = clk19Rnd(rx * sqrtf(1.0f - dy * dy));
+    const uint16_t col = (y <= 117) ? C19_MOON_HI : ((y <= 123) ? C19_MOON : C19_MOON_LOW);
+    ui->fillRect(80 - hw, y, hw * 2 + 1, 1, col);
+    if (prevHw >= 0 && hw > prevHw) {
+      ui->fillRect(80 - hw, y, hw - prevHw, 1, C19_MOON_OUT);
+      ui->fillRect(80 + prevHw + 1, y, hw - prevHw, 1, C19_MOON_OUT);
+    } else if (prevHw < 0) {
+      ui->drawPixel(80, y - 1, C19_MOON_OUT);
+      ui->drawPixel(79, y - 1, C19_MOON_OUT);
+      ui->drawPixel(80, y, C19_MOON_HI);
+      ui->drawPixel(79, y, C19_MOON_HI);
+    }
+    prevHw = hw;
+  }
+  for (int y = 115; y <= 123; y++) {
+    const float dy = (cyM - (float)y) / ry;
+    const int hw = clk19Rnd(rx * sqrtf(1.0f - dy * dy));
+    ui->drawPixel(80 - hw + 2, y, C19_MOON_HI);
+    ui->drawPixel(80 + hw - 2, y, C19_MOON_SH);
+  }
+  clk19Crater(26, 122, 5, 2);
+  clk19Crater(42, 119, 3, 1);
+  clk19Crater(58, 125, 4, 1);
+  clk19Crater(66, 120, 3, 1);
+  clk19Crater(100, 119, 5, 2);
+  clk19Crater(116, 122, 4, 2);
+  clk19Crater(130, 125, 5, 1);
+  clk19Crater(92, 124, 3, 1);
+  clk19Crater(76, 127, 4, 1);
+  clk19FillEllipse(79, 124, 14, 2, C19_ASTRO_SHADOW);
+}
+
+// ---- 右侧星球：球面逐像素 3D 自转（条带 + 风暴斑随经度移动 + 左上光照）+ 环（后半圈 / 球体 / 前半圈） ----
+static void clk19PlanetRGB(float lat, float lon, int& r, int& g, int& b) {
+  const float band = sinf(lat * 10.5f + 0.95f * sinf(lon * 2.0f + lat * 3.2f) + 0.45f * sinf(lon * 3.0f - 1.0f - lat * 4.0f));
+  if (band > 0.42f) { r = 246; g = 212; b = 138; }
+  else if (band > -0.12f) { r = 224; g = 176; b = 90; }
+  else if (band > -0.58f) { r = 188; g = 132; b = 66; }
+  else { r = 156; g = 104; b = 54; }
+  float dl = lon - 0.55f;
+  while (dl > 3.14159265f) dl -= 6.2831853f;
+  while (dl < -3.14159265f) dl += 6.2831853f;
+  if (dl > -1.6f && dl < 1.6f) {
+    const float a = dl / 0.55f, c = (lat + 0.18f) / 0.34f;
+    const float e = a * a + c * c;
+    if (e < 1.0f) {
+      r = 202; g = 110; b = 48;
+      if (e < 0.38f) { r = 236; g = 158; b = 78; }
+    }
+  }
+}
+
+static void clk19Planet(int cx, int cy, float phase) {
+  const int R = 8;
+  const float ct = 0.9396926f, st = -0.3420201f;   // 环倾角 -20°
+  // 后半圈（v < 0，位于球体后面）
+  for (int sy = -8; sy <= 8; sy++) {
+    for (int sx = -15; sx <= 15; sx++) {
+      const float u = (float)sx * ct + (float)sy * st;
+      const float v = -(float)sx * st + (float)sy * ct;
+      if (v >= 0.0f) continue;
+      const float rho = sqrtf((u / 13.6f) * (u / 13.6f) + (v / 4.7f) * (v / 4.7f));
+      if (rho >= 0.93f && rho <= 1.045f) ui->drawPixel(cx + sx, cy + sy, C19_RING_BACK_OUT);
+      else if (rho >= 0.77f && rho <= 0.87f) ui->drawPixel(cx + sx, cy + sy, C19_RING_BACK_IN);
+    }
+  }
+  // 球体
+  for (int dy = -R; dy <= R; dy++) {
+    for (int dx = -R; dx <= R; dx++) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 > R * R) continue;
+      const float nzr = sqrtf((float)(R * R - d2)) / (float)R;
+      const float nx = (float)dx / (float)R, ny = (float)dy / (float)R;
+      const float lon = atan2f(nx, nzr) + phase;
+      float latS = ny;
+      if (latS > 1.0f) latS = 1.0f;
+      if (latS < -1.0f) latS = -1.0f;
+      const float lat = asinf(latS);
+      int r, g, b;
+      clk19PlanetRGB(lat, lon, r, g, b);
+      float dot = nx * (-0.50f) + ny * (-0.56f) + nzr * 0.66f;
+      if (dot < 0.0f) dot = 0.0f;
+      float shade = (0.40f + 0.70f * dot) * (0.86f + 0.14f * nzr);
+      int rr = (int)((float)r * shade), gg = (int)((float)g * shade), bb = (int)((float)b * shade);
+      if (rr > 255) rr = 255;
+      if (gg > 255) gg = 255;
+      if (bb > 255) bb = 255;
+      ui->drawPixel(cx + dx, cy + dy, rgb565((uint8_t)rr, (uint8_t)gg, (uint8_t)bb));
+    }
+  }
+  // 前半圈（v >= 0，压在球体前面）
+  for (int sy = -8; sy <= 8; sy++) {
+    for (int sx = -15; sx <= 15; sx++) {
+      const float u = (float)sx * ct + (float)sy * st;
+      const float v = -(float)sx * st + (float)sy * ct;
+      if (v < 0.0f) continue;
+      const float rho = sqrtf((u / 13.6f) * (u / 13.6f) + (v / 4.7f) * (v / 4.7f));
+      if (rho >= 0.93f && rho <= 1.045f) ui->drawPixel(cx + sx, cy + sy, C19_RING_FRONT_OUT);
+      else if (rho >= 0.77f && rho <= 0.87f) ui->drawPixel(cx + sx, cy + sy, C19_RING_FRONT_IN);
+    }
+  }
+}
+
+// ---- 星座：折线虚线 + 闪烁十字星 ----
+static void clk19Constellation(uint32_t now) {
+  static const int16_t ST[9][3] = {
+    {124, 88, 1}, {131, 92, 1}, {125, 98, 1}, {134, 102, 1}, {127, 108, 1}, {135, 112, 0},
+    {137, 96, 0}, {122, 103, 0}, {131, 114, 0}
+  };
+  static const uint8_t LK[5][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}};
+  for (int i = 0; i < 5; i++) {
+    const int x0 = ST[LK[i][0]][0], y0 = ST[LK[i][0]][1];
+    const int x1 = ST[LK[i][1]][0], y1 = ST[LK[i][1]][1];
+    const int dx = x1 - x0, dy = y1 - y0;
+    const int n = (abs(dx) > abs(dy)) ? abs(dx) : abs(dy);
+    for (int k = 1; k < n; k++) {
+      if (k % 3 == 1) ui->drawPixel(x0 + clk19Rnd((float)dx * (float)k / (float)n), y0 + clk19Rnd((float)dy * (float)k / (float)n), C19_CONST_LINE);
+    }
+  }
+  for (int i = 0; i < 9; i++) {
+    const int sx = ST[i][0], sy = ST[i][1];
+    const uint32_t tw = (now / 520UL + (uint32_t)i * 3u) % 5u;
+    const uint16_t col = (tw != 0) ? C19_STAR : C19_STAR_DIM;
+    ui->drawPixel(sx, sy, col);
+    if (ST[i][2]) {
+      ui->drawPixel(sx - 1, sy, col); ui->drawPixel(sx + 1, sy, col);
+      ui->drawPixel(sx, sy - 1, col); ui->drawPixel(sx, sy + 1, col);
+      if (tw == 2 || tw == 4) {
+        ui->drawPixel(sx - 1, sy - 1, C19_STAR_DIM);
+        ui->drawPixel(sx + 1, sy + 1, C19_STAR_DIM);
+      }
+    } else {
+      ui->drawPixel(sx - 1, sy, C19_STAR_DIM);
+      ui->drawPixel(sx + 1, sy, C19_STAR_DIM);
+    }
+  }
+}
+
+// ---- 右侧小火箭：持续喷射的火焰（长度 / 摆动 / 火星随 now 变化） ----
+static void clk19Rocket(uint32_t now) {
+  const int rx = 146;
+  // 尾焰
+  const int fy = 106;
+  const int fl = 9 + (int)(clk19Hash(now / 65UL) % 3u);
+  const int sway = (int)((now / 90UL) % 3UL) - 1;
+  ui->fillTriangle(rx - 3, fy, rx, fy + fl, rx + 3, fy, C19_FLAME_O);
+  ui->fillTriangle(rx - 2, fy, rx + sway, fy + fl - 2, rx + 2, fy, C19_FLAME_M);
+  ui->fillTriangle(rx - 1, fy, rx + (sway / 2), fy + fl - 5, rx + 1, fy, C19_FLAME_C);
+  for (int k = 0; k < 3; k++) {
+    const int ph = (int)((now / 55UL + (uint32_t)k * 5u) % 11u);
+    const int py = fy + 5 + ph;
+    const int px = rx + ((k % 3) - 1) + (((ph / 3) & 1) ? -1 : 1) * (k == 1 ? 1 : 0);
+    if (py <= 123) ui->drawPixel(px, py, (ph & 1) ? C19_FLAME_M : C19_FLAME_O);
+  }
+  // 尾翼
+  ui->fillTriangle(rx - 4, 98, rx - 8, 108, rx - 4, 106, C19_RKT_O);
+  ui->fillTriangle(rx + 4, 98, rx + 8, 108, rx + 4, 106, C19_RKT_O);
+  ui->drawLine(rx - 8, 108, rx - 4, 106, C19_RKT_O_LO);
+  ui->drawLine(rx + 8, 108, rx + 4, 106, C19_RKT_O_LO);
+  ui->drawLine(rx - 4, 98, rx - 8, 108, C19_RKT_O_LO);
+  ui->drawLine(rx + 4, 98, rx + 8, 108, C19_RKT_O_LO);
+  // 喷口
+  ui->fillRect(rx - 3, 104, 7, 2, C19_RKT_D);
+  ui->fillRect(rx - 2, 104, 5, 1, C19_RKT_O_LO);
+  // 箭体
+  ui->fillRect(rx - 5, 90, 11, 15, C19_RKT_D);
+  ui->fillRect(rx - 4, 91, 9, 13, C19_RKT_W);
+  ui->fillRect(rx - 4, 91, 2, 12, C19_RKT_W2);
+  ui->fillRect(rx + 3, 92, 2, 11, C19_RKT_SH);
+  ui->fillRect(rx - 4, 101, 9, 2, C19_RKT_O);
+  ui->fillRect(rx - 4, 101, 2, 2, C19_RKT_O_HI);
+  ui->fillRect(rx + 3, 101, 2, 2, C19_RKT_O_LO);
+  // 橙色鼻锥
+  ui->fillTriangle(rx, 83, rx - 5, 90, rx + 5, 90, C19_RKT_O);
+  ui->fillTriangle(rx, 84, rx - 4, 90, rx - 1, 90, C19_RKT_O_HI);
+  ui->fillTriangle(rx, 84, rx + 4, 90, rx + 2, 90, C19_RKT_O_LO);
+  // 舷窗
+  ui->fillCircle(rx, 96, 3, C19_RKT_D);
+  ui->fillCircle(rx, 96, 2, C19_RKT_WIN);
+  ui->drawPixel(rx - 1, 95, C19_RKT_WIN_HI);
+  ui->drawPixel(rx - 1, 96, C19_RKT_WIN_HI);
+}
+
+// ---- 中央宇航员：随机动作（0 待机 / 1 转头张望 / 2 挥右手 / 3 左手指向齿轮 / 4 敬礼 / 5 举双手欢呼 / 6 双臂伸展） ----
+struct Clk19AstroPose {
+  uint32_t slot;
+  int32_t t;
+  uint8_t action;
+  float yaw, eL, eR;
+  uint8_t modeL, modeR;
+  int wave, bobA;
+};
+
+static void clk19AstroPose(uint32_t now, Clk19AstroPose& p) {
+  memset(&p, 0, sizeof(p));
+  p.slot = now / (uint32_t)CLK19_SLOT_MS;
+  p.t = (int32_t)(now % (uint32_t)CLK19_SLOT_MS);
+  const uint32_t r = clk19Hash(p.slot * 2654435761UL + 0x9E3779B9UL);
+  p.action = (uint8_t)(((r >> 8) + p.slot) % 7u);
+  const int32_t t = p.t;
+  switch (p.action) {
+    case 1:   // 时不时转头张望：左看 → 停 → 右看 → 停 → 回正
+      p.yaw = -clk19Ramp(t, 0, 500) + 2.0f * clk19Ramp(t, 1300, 600) - clk19Ramp(t, 2800, 600);
+      break;
+    case 2:   // 举起右手挥动
+      p.eR = clk19Ramp(t, 0, 450) - clk19Ramp(t, 1700, 450);
+      p.modeR = 1;
+      if (t >= 450 && t <= 1700) p.wave = clk19Rnd(sinf((float)(t - 450) / 190.0f * 6.2831853f) * 2.0f);
+      break;
+    case 3:   // 左手指向左侧齿轮
+      p.eL = clk19Ramp(t, 0, 450) - clk19Ramp(t, 1700, 450);
+      p.modeL = 2;
+      if (t >= 450 && t <= 1700) p.bobA = clk19Rnd(sinf((float)(t - 450) / 330.0f * 6.2831853f));
+      break;
+    case 4:   // 右手敬礼
+      p.eR = clk19Ramp(t, 0, 500) - clk19Ramp(t, 1500, 500);
+      p.modeR = 3;
+      break;
+    case 5:   // 双手举高欢呼（带小弹跳）
+      p.eL = clk19Ramp(t, 0, 400) - clk19Ramp(t, 1400, 400);
+      p.eR = p.eL;
+      p.modeL = 4; p.modeR = 4;
+      if (t >= 400 && t <= 1400) p.bobA = ((int32_t)((t - 400) / 220) & 1) == 0 ? -1 : 0;
+      break;
+    case 6:   // 双臂向两侧伸展
+      p.eL = clk19Ramp(t, 0, 450) - clk19Ramp(t, 1400, 450);
+      p.eR = p.eL;
+      p.modeL = 5; p.modeR = 5;
+      break;
+    default:  // 0 待机：呼吸起伏 + 胸口 / 背包指示灯闪烁
+      break;
+  }
+}
+
+static void clk19AstroArm(int sx, int sy, int ex, int ey, int hx, int hy) {
+  musLineThick(sx, sy, ex, ey, 5, C19_ASTRO_D);
+  musLineThick(ex, ey, hx, hy, 5, C19_ASTRO_D);
+  ui->fillCircle(hx, hy, 3, C19_ASTRO_D);
+  musLineThick(sx, sy, ex, ey, 3, C19_ASTRO_W);
+  musLineThick(ex, ey, hx, hy, 3, C19_ASTRO_W);
+  ui->fillCircle(hx, hy, 2, C19_ASTRO_W);
+  ui->drawPixel(hx + 1, hy + 1, C19_ASTRO_SH);
+  ui->drawPixel(hx, hy + 2, C19_ASTRO_SH);
+  ui->drawPixel(hx + 1, hy - 1, C19_ASTRO_W2);
+}
+
+struct Clk19Joint { int x, y; };
+struct Clk19Arm { Clk19Joint s, e, h; };
+
+static void clk19Astro(uint32_t now) {
+  const int cx = 79;
+  Clk19AstroPose p;
+  clk19AstroPose(now, p);
+  const int bob = ((now % 3200UL) < 1600UL) ? 0 : 1;   // 呼吸起伏 1px
+  const float yaw = p.yaw;
+
+  // 背包（躯干右后方）
+  ui->fillRoundRect(cx + 7, 95 + bob, 6, 12, 2, C19_ASTRO_D);
+  ui->fillRoundRect(cx + 8, 96 + bob, 4, 10, 1, C19_ASTRO_G);
+  ui->fillRect(cx + 8, 97 + bob, 1, 7, C19_ASTRO_W);
+  const bool ledOn = (((now / 700UL) + p.slot) & 1UL) == 0UL;
+  ui->drawPixel(cx + 10, 103 + bob, ledOn ? C19_LED_G : C19_LED_R);
+
+  // 双腿 + 靴子（固定在地面）
+  ui->fillRoundRect(69, 108, 9, 16, 2, C19_ASTRO_D);
+  ui->fillRoundRect(70, 109, 7, 13, 2, C19_ASTRO_W);
+  ui->fillRect(75, 111, 2, 9, C19_ASTRO_SH);
+  ui->fillRect(71, 115, 5, 2, C19_ASTRO_G);
+  ui->fillRect(72, 115, 3, 1, C19_ASTRO_W);
+  ui->fillRoundRect(68, 119, 11, 5, 2, C19_ASTRO_D);
+  ui->fillRoundRect(69, 119, 9, 3, 1, C19_ASTRO_W);
+  ui->fillRect(69, 122, 9, 1, C19_ASTRO_G);
+  ui->fillRect(70, 119, 2, 2, C19_ASTRO_W2);
+  ui->fillRoundRect(81, 108, 9, 16, 2, C19_ASTRO_D);
+  ui->fillRoundRect(82, 109, 7, 13, 2, C19_ASTRO_W);
+  ui->fillRect(87, 111, 2, 9, C19_ASTRO_SH);
+  ui->fillRect(83, 115, 5, 2, C19_ASTRO_G);
+  ui->fillRect(84, 115, 3, 1, C19_ASTRO_W);
+  ui->fillRoundRect(80, 119, 11, 5, 2, C19_ASTRO_D);
+  ui->fillRoundRect(81, 119, 9, 3, 1, C19_ASTRO_W);
+  ui->fillRect(81, 122, 9, 1, C19_ASTRO_G);
+  ui->fillRect(82, 119, 2, 2, C19_ASTRO_W2);
+
+  // 躯干
+  ui->fillRoundRect(69, 96 + bob, 21, 14, 4, C19_ASTRO_D);
+  ui->fillRoundRect(70, 97 + bob, 19, 12, 3, C19_ASTRO_W);
+  ui->fillRect(85, 99 + bob, 3, 9, C19_ASTRO_SH);
+  ui->fillRect(71, 98 + bob, 1, 8, C19_ASTRO_W2);
+  // 肩部橙色徽标
+  ui->fillRect(71, 98 + bob, 2, 2, C19_ORANGE_EM);
+  ui->fillRect(85, 98 + bob, 2, 2, C19_ORANGE_EM);
+  ui->drawPixel(71, 98 + bob, C19_RKT_O_HI);
+  // 胸前控制盒
+  ui->fillRect(74, 99 + bob, 11, 8, C19_ASTRO_D);
+  ui->fillRect(75, 100 + bob, 9, 6, C19_ASTRO_BOX);
+  ui->fillRect(76, 101 + bob, 2, 2, C19_CHEST_Y);
+  ui->fillRect(79, 101 + bob, 2, 2, ((now / 800UL) & 1UL) == 0UL ? C19_CHEST_R : C19_CHEST_R_DIM);
+  ui->fillRect(82, 101 + bob, 1, 2, C19_ASTRO_D);
+  ui->fillRect(76, 104 + bob, 2, 1, C19_ASTRO_G);
+  ui->fillRect(79, 104 + bob, 2, 1, C19_ASTRO_G);
+  ui->fillRect(82, 104 + bob, 1, 1, C19_ASTRO_G);
+
+  // 颈环
+  ui->fillRoundRect(74, 93 + bob, 11, 4, 2, C19_ASTRO_D);
+  ui->fillRoundRect(75, 94 + bob, 9, 2, 1, C19_ASTRO_G);
+
+  // 头盔（转头时整体偏移 1px，面罩偏移最多 3px）
+  const int hx = cx + clk19Rnd(yaw * 1.0f);
+  const int hy = 85 + bob;
+  ui->fillCircle(hx, hy, 10, C19_ASTRO_D);
+  ui->fillCircle(hx, hy, 9, C19_ASTRO_SH);
+  ui->fillCircle(hx - 1, hy - 1, 8, C19_ASTRO_W);
+  ui->fillRect(hx - 4, hy - 8, 6, 1, C19_ASTRO_W2);
+  ui->fillRect(hx - 6, hy - 6, 2, 1, C19_ASTRO_W2);
+  // 两侧耳罩
+  ui->fillRoundRect(hx - 12, hy - 2, 3, 5, 1, C19_ASTRO_D);
+  ui->fillRect(hx - 11, hy - 1, 1, 3, C19_ASTRO_G);
+  ui->fillRoundRect(hx + 10, hy - 2, 3, 5, 1, C19_ASTRO_D);
+  ui->fillRect(hx + 11, hy - 1, 1, 3, C19_ASTRO_G);
+  // 面罩（随转头方向滑动）
+  const int vx = hx + clk19Rnd(yaw * 2.6f);
+  const int vy = hy + 1;
+  clk19FillEllipse(vx, vy, 7, 6, C19_VISOR_RIM);
+  clk19FillEllipse(vx, vy, 6, 5, C19_VISOR);
+  // 面罩高光（随面罩一起滑动）
+  ui->fillRect(vx - 3, vy - 3, 3, 1, C19_VISOR_GLINT);
+  ui->fillRect(vx - 4, vy - 2, 1, 2, C19_VISOR_GLINT);
+  ui->drawPixel(vx - 2, vy - 4, C19_VISOR_GLINT2);
+  ui->fillRect(vx + 2, vy + 3, 2, 1, C19_VISOR_GLINT2);
+  ui->drawPixel(vx + 4, vy + 2, C19_VISOR_GLINT2);
+
+  // 手臂（在头盔 / 躯干前）
+  const Clk19Arm idleL = {{cx - 9, 99 + bob}, {cx - 12, 104 + bob}, {cx - 11, 110 + bob}};
+  const Clk19Arm idleR = {{cx + 9, 99 + bob}, {cx + 12, 104 + bob}, {cx + 11, 110 + bob}};
+  Clk19Arm tgtL = idleL, tgtR = idleR;
+  if (p.modeL == 2) tgtL = {idleL.s, {cx - 15, 99 + bob}, {cx - 21, 98 + bob + p.bobA}};
+  else if (p.modeL == 4) tgtL = {idleL.s, {cx - 14, 92 + bob}, {cx - 13, 82 + bob + p.bobA}};
+  else if (p.modeL == 5) tgtL = {idleL.s, {cx - 15, 99 + bob}, {cx - 20, 98 + bob}};
+  if (p.modeR == 1) tgtR = {idleR.s, {cx + 15, 93 + bob}, {cx + 15 + p.wave, 85 + bob}};
+  else if (p.modeR == 3) tgtR = {idleR.s, {cx + 14, 92 + bob}, {cx + 10, 81 + bob}};
+  else if (p.modeR == 4) tgtR = {idleR.s, {cx + 14, 92 + bob}, {cx + 13, 82 + bob + p.bobA}};
+  else if (p.modeR == 5) tgtR = {idleR.s, {cx + 15, 99 + bob}, {cx + 20, 98 + bob}};
+  for (int side = 0; side < 2; side++) {
+    const float e = (side == 0) ? p.eL : p.eR;
+    const Clk19Arm& a0 = (side == 0) ? idleL : idleR;
+    const Clk19Arm& a1 = (side == 0) ? tgtL : tgtR;
+    const int ex = clk19Rnd((float)a0.e.x + (float)(a1.e.x - a0.e.x) * e);
+    const int ey = clk19Rnd((float)a0.e.y + (float)(a1.e.y - a0.e.y) * e);
+    const int hx2 = clk19Rnd((float)a0.h.x + (float)(a1.h.x - a0.h.x) * e);
+    const int hy2 = clk19Rnd((float)a0.h.y + (float)(a1.h.y - a0.h.y) * e);
+    clk19AstroArm(a0.s.x, a0.s.y, ex, ey, hx2, hy2);
+  }
+}
+
+static void drawClockNew19(const struct tm& lt, uint32_t now) {
+  // ---- 机壳 / 木纹背景 ----
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, C19_FRAME_DARK);
+  ui->fillRoundRect(0, 0, TFT_WIDTH, TFT_HEIGHT, 5, C19_FRAME_MID);
+  ui->fillRoundRect(2, 2, 156, 124, 4, C19_BG);
+  // 四角螺丝
+  static const int16_t SC[4][2] = {{5, 5}, {154, 5}, {5, 122}, {154, 122}};
+  for (int i = 0; i < 4; i++) {
+    const int sx = SC[i][0], sy = SC[i][1];
+    ui->fillCircle(sx, sy, 2, C19_SCREW_DK);
+    ui->fillCircle(sx, sy, 1, C19_SCREW);
+    ui->drawPixel(sx, sy, C19_SCREW_DK);
+    ui->drawPixel(sx - 1, sy - 1, C19_SCREW_HI);
+  }
+  // 下半区背景点阵（细微）
+  for (int y = 80; y < 126; y += 4) {
+    const int off = ((y / 4) & 1) * 3;
+    for (int x = 6 + off; x < 155; x += 8) ui->drawPixel(x, y, C19_BG_DOT);
+  }
+
+  // ---- 橙色标题条 MISSION CLOCK ----
+  ui->fillRoundRect(8, 6, 144, 12, 2, C19_HDR_EDGE);
+  ui->fillRoundRect(9, 7, 142, 10, 2, C19_HDR_ORANGE);
+  ui->fillRect(11, 7, 138, 1, C19_HDR_HI);
+  ui->fillRect(11, 16, 138, 1, C19_HDR_LO);
+  for (int x = 12; x < 22; x += 2) {
+    for (int y = 9; y <= 15; y += 2) {
+      const int o = (y >> 1) & 1;
+      ui->drawPixel(x + o, y, C19_HDR_DOT);
+      ui->drawPixel(147 - x - o, y, C19_HDR_DOT);
+    }
+  }
+  drawPxF(41, 8, "MISSION CLOCK", C19_HDR_TEXT, C19_HDR_ORANGE, 1.0f, lgfx::textdatum_t::top_left);
+
+  // ---- 琥珀 LCD 面板 ----
+  ui->fillRoundRect(10, 20, 140, 55, 4, C19_LCD_EDGE);
+  ui->fillRoundRect(11, 21, 138, 53, 4, C19_LCD_ORANGE);
+  ui->fillRect(15, 21, 130, 1, C19_LCD_ORANGE_HI);
+  ui->fillRect(15, 72, 130, 1, C19_LCD_ORANGE_LO);
+  ui->fillRoundRect(12, 22, 136, 51, 3, C19_LCD_BG);
+  ui->fillRect(15, 23, 130, 1, C19_LCD_HI);
+  ui->fillRect(15, 71, 130, 1, C19_LCD_LO);
+  ui->drawPixel(13, 23, C19_LCD_HI);
+  ui->drawPixel(14, 23, C19_LCD_HI);
+  // 顶部信息条：农历（左）+ 中文星期（右）
+  ui->fillRoundRect(14, 23, 132, 12, 2, C19_LCD_STRIP);
+  ui->fillRect(17, 35, 126, 1, C19_LCD_LO);
+  char lunar[40], lunarC[40], term[16];
+  buildClockLunarNew(lt, lunar, sizeof(lunar), term, sizeof(term));
+  clkLunarCompact(lunar, lunarC, sizeof(lunarC));
+  drawCn(16, 23, lunarC, C19_INFO_TXT, C19_LCD_STRIP, lgfx::textdatum_t::top_left);
+  drawCn(144, 23, CLK_WEEK_CN[lt.tm_wday], C19_INFO_TXT, C19_LCD_STRIP, lgfx::textdatum_t::top_right);
+
+  // 7 段大数字 HH:MM:SS（每位 16x28，y 36..63）
+  const int hh = lt.tm_hour, mm = lt.tm_min, ss = lt.tm_sec;
+  static const int8_t DX[6] = {19, 37, 63, 81, 107, 125};
+  clk19Digit(DX[0], 36, hh / 10);
+  clk19Digit(DX[1], 36, hh % 10);
+  clk19Digit(DX[2], 36, mm / 10);
+  clk19Digit(DX[3], 36, mm % 10);
+  clk19Digit(DX[4], 36, ss / 10);
+  clk19Digit(DX[5], 36, ss % 10);
+  // 冒号（上下两个 4x4 方点）
+  static const int8_t CX[2] = {56, 100};
+  for (int i = 0; i < 2; i++) {
+    ui->fillRect(CX[i], 44, 4, 4, C19_DIGIT);
+    ui->fillRect(CX[i], 55, 4, 4, C19_DIGIT);
+    ui->fillRect(CX[i] + 1, 44, 2, 1, C19_DIGIT_HI);
+    ui->fillRect(CX[i] + 1, 55, 2, 1, C19_DIGIT_HI);
+  }
+  // 底部信息行：日期（左）+ 点线 + HOLD（右）
+  char dateDot[16];
+  clkMakeDateDot(lt, dateDot, sizeof(dateDot));
+  drawPxF(16, 65, dateDot, C19_INFO_TXT, C19_LCD_BG, 1.0f, lgfx::textdatum_t::top_left);
+  for (int x = 84; x < 116; x += 4) ui->drawPixel(x, 69, C19_INFO_DIM);
+  drawPxF(144, 65, "HOLD", C19_INFO_TXT, C19_LCD_BG, 1.0f, lgfx::textdatum_t::top_right);
+
+  // ---- 下半区场景 ----
+  clk19Wave(now);
+  clk19GearPanel(now);
+  clk19Moon();
+  clk19Planet(108, 96, (float)(now % 600000UL) * 0.00065f + 0.4f);
+  clk19Constellation(now);
+  clk19Rocket(now);
+  clk19Astro(now);
+}
+
+// 新增时钟表盘统一入口（7..19）
 static void drawClockNewStyle(const struct tm& lt, uint32_t now) {
   switch (clockStyle) {
     case 7:  drawClockNew7(lt, now); break;
@@ -14106,6 +14787,7 @@ static void drawClockNewStyle(const struct tm& lt, uint32_t now) {
     case 16: drawClockNew16(lt, now); break;
     case 17: drawClockNew17(lt, now); break;
     case 18: drawClockNew18(lt, now); break;
+    case 19: drawClockNew19(lt, now); break;
     default: drawClockNew7(lt, now); break;
   }
 }
@@ -18482,7 +19164,7 @@ static bool parseMmSs(const String& raw, uint16_t& outSec) {
   return true;
 }
 
-// CLOCK style=0..18|next|prev; info=0..4|next|prev; beep=0|1; sw=start|pause|reset;
+// CLOCK style=0..19|next|prev; info=0..4|next|prev; beep=0|1; sw=start|pause|reset;
 //       cd=start|pause|stop|toggle|reset|clear; sec=1..10800 | min=1..180 | mmss=MM:SS;
 //       cdstyle=0..6|next|prev; swstyle=0..3|next|prev; alarm=0..5|next|prev|stop|test; alarm_en=0|1; tool=...
 void cmdClock(const String& args) {

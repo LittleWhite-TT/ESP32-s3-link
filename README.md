@@ -4,6 +4,11 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.10.10 更新（时钟中心新表盘 19「任务时钟 MISSION CLOCK」）**：
+① **新增时钟表盘 19「任务时钟」**：深棕机壳 + 四角螺丝 + 橙色 `MISSION CLOCK` 标题条 + 琥珀 LCD 七段大数字 `HH:MM:SS`（16×28 自绘数码管）+ 顶部农历 / 中文星期 + 底部日期 / `HOLD`；左侧黄色锯齿波形 + 两个持续旋转的齿轮（左顺时针 / 右逆时针，约 2.4 秒 / 圈）；中央宇航员随机动作（每 4.2 秒一个时隙，从待机呼吸 / 时不时转头张望 / 挥右手 / 左手指向齿轮 / 敬礼 / 举双手欢呼 / 双臂伸展 7 种动作中选 1，相邻时隙不重复）+ 胸口 / 背包 LED 闪烁；右侧 3D 自转星球（球面逐像素光照 + 条带 / 风暴斑随经度移动 + 土星环前后遮挡）+ 星座虚线闪烁 + 小火箭持续喷焰（长度 / 摆动 / 火星逐帧变化）；底部月面穹顶 + 环形山 + 宇航员阴影。
+② **日期 / 农历**：顶部信息条显示真实农历与中文星期，底部信息行显示 `YYYY.MM.DD` 日期；所有动画只由 `millis` 确定，不新增 NVS 键。
+③ **接线 / 版本**：`CLOCK_STYLE_COUNT` 19 → 20，`clockStyleNameCn(19)` 返回 `"任务时钟"`，`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`，配置工具兜底列表同步追加；`CLOCK style=19`（`next|prev` 在 0..19 间循环）；固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关统一升到 **v5.10.10**；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，全部设备设置保留。
+
 **v5.10.9 更新（音乐中心新增 5 套像素风样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX）**：
 ① **新增 5 套音乐样式**：`18 STARLIGHT` 星光唱片（紫色星域闪烁星点 + 中央大黑胶 + 彩色环形进度 + 唱臂 + 真实低 / 高频统计 + 歌词）；`19 WAVE MODE` 电磁脉冲（深蓝点阵 + 五层镜像数据声波带 + 中央竖线 + 右侧刻度 + 虚线渐变进度 + 底部栏）；`20 MUSIC MODE` 青幻点阵（黑底绿色点阵 + 16 段真实频谱块 + 白色像素音符 + 时间 / 播放 / 歌词 / 进度）；`21 RADIO MODE` 复古收音机（浅灰点阵 + 天线 / 旋钮 / 双 LCD / 扬声器网罩 + 左侧波形 + 右侧 EQ + STEREO 徽标 + 底部控制条）；`22 DJ MIX`（黑粉霓虹控制台 + 双打碟盘 + 中央推子混音台 + 时间牌 + VOL 胶囊 + 迷你频谱盒 + 歌词 / 进度）。
 ② **数据 / 显隐**：全部由真实音乐遥测驱动，歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间分别受 `musicVis` 显隐位控制；ASCII 使用 Font0 1x，中文使用 12px 高度标签框；`MUSIC style=18..22`（`next|prev` 在 0..22 间循环）。
@@ -41,7 +46,7 @@
 
 **v5.10.3 更新（副屏常驻显示 + 新增主题 / 表盘样式 + 编码器双击优化）**：
 ① **副屏常驻显示（双屏）**：支持第二块同规格 ST7735S（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`，`TFT2_ENABLE 0` 可关闭）。默认仍为**跟随主屏 / 镜像**（与 v5.10.2 行为一致，含开机动画、菜单、弹窗、通知 / OTA 浮层）；菜单「副屏常驻」（完整菜单与各页面快捷菜单）或 `DISP second=...` 可让第二块屏固定显示任意页面（设备概览 / 主机监控 / 天气信息 / 动态屏保 / 网络信息 / 游戏中心 / 音乐中心 / 时钟中心），主屏切页、菜单、弹窗、通知、秒表 / 倒计时全屏都不影响副屏；编码器双击只切主屏。副屏动画页支持电脑推帧与离线 GIF 独立循环播放。`DISP?` 追加 `secondPage/secondPageName/secondMirror`，`INFO?` 追加 `display.second:true` 与 caps `second-screen`，配置工具新增「副屏常驻显示」下拉框（NVS `dispPage2`）。
-② **新增主题 / 表盘（只新增，不改旧样式）**：主机监控 +5 套（共 9 套：持续加速 / 简易监控 / 绿进而生 / 赛博 / 黑客脑机）；音乐中心 +8 套（v5.10.3 共 17 套：复古卡片 / 复古磁带(新) / 宇宙星神 / 模拟声呐 / 绿野仙踪 / 调节器 / 赛博点整 / 赛博频段；v5.10.8 再 +1 套共 18 套：RETRO MIX；v5.10.9 再 +5 套共 23 套：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX）；时钟中心 +12 套表盘（共 19 套：便利贴 / 冷色调 / 喜庆节日 / 复古电子表 / 太空人一 / 太空人二 / 巨型月亮 / 绿色竹林 / 绿色调 / 赛博朋克 / 青黄色调 / 黑白调）；倒计时 / 秒表各 +3 套宇航员表盘。
+② **新增主题 / 表盘（只新增，不改旧样式）**：主机监控 +5 套（共 9 套：持续加速 / 简易监控 / 绿进而生 / 赛博 / 黑客脑机）；音乐中心 +8 套（v5.10.3 共 17 套：复古卡片 / 复古磁带(新) / 宇宙星神 / 模拟声呐 / 绿野仙踪 / 调节器 / 赛博点整 / 赛博频段；v5.10.8 再 +1 套共 18 套：RETRO MIX；v5.10.9 再 +5 套共 23 套：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX）；时钟中心 +12 套表盘（v5.10.3 共 19 套：便利贴 / 冷色调 / 喜庆节日 / 复古电子表 / 太空人一 / 太空人二 / 巨型月亮 / 绿色竹林 / 绿色调 / 赛博朋克 / 青黄色调 / 黑白调；v5.10.10 再 +1 套共 20 套：任务时钟 MISSION CLOCK）；倒计时 / 秒表各 +3 套宇航员表盘。
 ③ **编码器双击优化**：第一次松开后 520ms 内第二次按下即生效，不再因第二下按住稍久而漏判。
 ④ **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关统一升到 **v5.10.3**；串口 **protocol 13**、`CONFIG_VERSION 5` 不变，向后兼容 v5.10.2。
 
@@ -161,13 +166,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.10.9-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.10.10-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.10.9** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.10.10** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.9-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.10.9.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.10.10-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.10.10.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -245,7 +250,8 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   天气中心 4 套动态界面（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波，25fps 实时动画）；音乐中心 6 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台 / 频谱舞台 / 复古磁带 / 声波星球，长按切换）+ **真实 16 段音频频谱律动**（WASAPI 回环）+ 平滑滚动歌词 + 歌名 / 歌手 / 进度（`pc-agent.py` SMTC + 酷狗只读内存时间轴 + 网易云歌词，UDP 20780）；时钟中心 7 套表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日，秒表与倒计时为独立全屏动画界面（漏斗 + 环形进度，单击暂停 / 长按退回时钟表盘）；
   倒计时 4 种实时动画（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报），支持分:秒设定（00:01–180:00）、清空倒计时；倒计时滴答在最后 10 秒 / 3 秒自动加密为双连滴 / 三连急滴，结束报警可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键手动关闭、最长 60 秒；农历/节假日信息 5 种样式（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）。
   渐变背景、圆角卡片、图标顶栏、渐变进度条；页面标题（如“音乐中心 7/8”“时钟中心”）不再常驻顶栏，改为切页时短暂弹窗显示后自动消失（模式切换同样弹窗）；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
-- **副屏常驻 + 新增主题（v5.10.3）**：第二块同规格 ST7735S（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`）默认跟随主屏镜像；菜单「副屏常驻」或 `DISP second=...` 可固定显示任意页面，主屏切页 / 菜单 / 弹窗 / 通知 / 秒表倒计时全屏不影响副屏，编码器双击只切主屏；副屏动画页支持电脑推帧与离线 GIF 独立播放。主机监控 / 音乐中心 / 时钟中心分别扩展至 9 / 17 / 19 套样式（音乐中心 v5.10.9 起 23 套），倒计时与秒表各新增 3 套宇航员表盘。
+- **时钟中心表盘 19「任务时钟」（v5.10.10）**：MISSION CLOCK 复古任务面板——深棕机壳 + 四角螺丝 + 橙色 `MISSION CLOCK` 标题条 + 琥珀 LCD 七段大数字 `HH:MM:SS`（16×28 自绘数码管）+ 顶部农历 / 中文星期 + 底部日期 / `HOLD`；左侧黄色锯齿波形 + 两个持续旋转的齿轮（左顺时针 / 右逆时针，约 2.4 秒 / 圈）；中央宇航员随机动作（每 4.2 秒时隙从 7 种动作中选 1 且相邻不重复：待机呼吸 / 时不时转头张望 / 挥右手 / 左手指向齿轮 / 敬礼 / 举双手欢呼 / 双臂伸展）+ 胸口 / 背包 LED 闪烁；右侧 3D 自转星球（球面逐像素光照 + 条带 / 风暴斑随经度移动 + 土星环前后遮挡）+ 星座虚线闪烁 + 小火箭持续喷焰；底部月面穹顶 + 环形山 + 宇航员阴影（`CLOCK style=19`，`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`，共 20 项）。
+- **副屏常驻 + 新增主题（v5.10.3）**：第二块同规格 ST7735S（共用 SPI，新增 `CS→GPIO38`、`BLK→GPIO48`）默认跟随主屏镜像；菜单「副屏常驻」或 `DISP second=...` 可固定显示任意页面，主屏切页 / 菜单 / 弹窗 / 通知 / 秒表倒计时全屏不影响副屏，编码器双击只切主屏；副屏动画页支持电脑推帧与离线 GIF 独立播放。主机监控 / 音乐中心 / 时钟中心分别扩展至 9 / 17 / 19 套样式（音乐中心 v5.10.9 起 23 套，时钟中心 v5.10.10 起 20 套），倒计时与秒表各新增 3 套宇航员表盘。
 - **副屏背光独立缩放（v5.10.4）**：修复不同批次 ST7735S 模块背光效率差异导致的副屏过曝——副屏 PWM 占空比默认按主屏亮度的 **50%** 输出（NVS `dispBright2`，主屏 80% 时副屏约 40%），可用 `DISP bright2=0..100` 或配置工具「副屏背光比例」滑杆微调；`DISP?` 追加 `secondBright`，`INFO?` caps 追加 `second-bright`。
 - **音乐频谱自愈（v5.10.5）**：`pc-agent.py` 的 WASAPI 系统音频回环增加看门狗：播放中连续 **3 秒**无音频信号自动重新打开默认扬声器回环流，每秒核对默认扬声器并在切换设备时立即重连；超过 2.5 秒没有新数据把 `audioActive` 置为 `false`；重连日志「音频频谱回环重新连接: …」。解决电脑休眠恢复 / 切换默认播放设备后歌名歌词正常但频谱全为 0、所有音乐律动停止的问题。
 - **板载 RGB 灯（v5.10.6）**：板载 WS2812（默认 `RGB_LED_PIN 48`，与副屏背光共用；`38` 为 v1.1 板副屏 CS 共用；`-1` 关闭）复位后不再常白；常态 7 种灯效（熄灭 / 常亮 / 呼吸 / 呼吸换色 / 闪烁 / 彩虹 / 彩色闪烁）+ 颜色 + 亮度，音乐播放且 `pc-agent.py` 回环音频有效时自动跟随律动；串口 `RGB?` / `RGB mode=...;color=...;bright=...;music=...`，菜单「RGB 灯效 / RGB 音乐律动 / RGB 亮度 / RGB 颜色」，配置工具「板载 RGB 灯」卡片；NVS `rgbMode / rgbColor / rgbBright / rgbMusic`。
@@ -512,12 +518,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.10.9.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.10.9-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.10.10.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.10.10-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.10.9-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.10.10-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录
@@ -836,7 +842,7 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 设备反复重启 / 进入安全模式 | 连续 3 次异常重启（panic / 看门狗 / 掉电等）后固件会自动进入安全模式 | `STATUS?` 或配置工具查看 `resetReason` / `crashStreak`；安全模式跳过 WiFi 以保持 HID 可用，在菜单打开 WiFi、`WIFI connect` 或配置工具保存 WiFi 即可解除；稳定运行 60 秒后 `crashStreak` 自动清零。持续出现请检查供电与接线（见 `resetReason`） |
 | 电脑状态 / 动画页不更新 | 没运行 `pc-agent.py`，或串口被其他程序占用 | 关闭配置工具/串口监视器后运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`） |
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
-| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.10.9）；`INFO?` 需包含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.10.10）；`INFO?` 需包含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
 | 浏览器视频切到音乐播放时电脑卡顿，或关闭浏览器后设备一直“等待电脑数据” / 切歌不及时 | v5.10.6 及更早的 `pc-agent.py` 每次轮询（15Hz）都重新申请 SMTC 会话管理器（单次 0.2~2.5 秒，无媒体 / 切换媒体时 2.5 秒超时），发送线程被占满、超时线程堆积，切歌时还在发送线程里全量扫描酷狗约 200MB 内存 | 升级到 **v5.10.7** 的 `pc-agent.py`（会话管理器只申请一次并缓存、SMTC 查询放独立线程约 3Hz、多会话优先选正在播放、酷狗扫描移入工作线程并限预算与退避、WASAPI 回环去抖 + 重开限频）；日志不再刷 `TimeoutError`，关闭浏览器 / 开始播放后约 1 秒内切换 |
 | 板载 RGB 灯一直亮白色 / 不灭，或灯效不生效 | v5.10.5 及更早固件没有 RGB 代码，副屏背光在共用引脚 GPIO48 上用 12kHz PWM 调光，会被 WS2812 当成连续的“1”位锁存为全白 | 升级到 **v5.10.6** 固件（`RGB?` 返回 `pin:48,share:"bl"`）。板子 RGB 实际接在 GPIO38（v1.1 板）时把固件头部 `RGB_LED_PIN` 改为 `38` 重新编译；不想用灯可设为 `-1` 或 `RGB_LED_ENABLE 0`。`RGB?` 查询；`RGB mode=...;color=...#RRGGBB;bright=0..100;music=0\|1` 设置 |
