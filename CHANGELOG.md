@@ -1139,3 +1139,34 @@
   - AudioSpectrumCapture 5 项：静音看门狗重开并恢复频谱；暂停时不重开；默认扬声器永久切换经去抖后重开且不风暴；瞬时抖动（设备短暂出现后恢复）不重开；暂停 >3 秒后恢复播放不会立即误重开、连续静音播放 3 秒后才重开。
   - KuGouTimelineReader：vtable 缓存 + 预算 / 重试退避（1/2/4/8/8s）；真实酷狗进程验证首次附着约 0.52 秒，之后每次读取约 0.0002 秒，进度随时间递增。
 - 真机 / 本机验证：v5.10.7 固件 + pc-agent v5.10.7；`INFO?` 返回 `5.10.7` / protocol 13 / caps 含 `rgb-led` 等，`DISP?` 原设置全部保留（页面 6 音乐中心、副屏 7 时钟中心、副屏背光 50、`musicStyle 9`、`clockStyle 11`）。关闭测试浏览器后设备约 1 秒内切到酷狗正在播放的歌曲（`MUSIC?` `active:true, playing:true`，`level/beat/spectrum` 实时变化，歌词随进度滚动，酷狗时间轴进度正确递增）；`RGB?` `musicActive:true`；pc-agent 进程 CPU 约 6~7%（单核占比，原 60% 突发）、线程稳定 25 个、工作集约 73MB；日志无 SMTC `TimeoutError`。
+
+---
+
+## v5.10.8 — 2026-12-26（音乐中心新样式 17「RETRO MIX 复古磁带播放器」）
+
+> 固件新增音乐样式 17；串口 `protocol 13`、`CONFIG_VERSION 5` 不变，无新增 NVS 键（`musicStyle` 取值范围扩展到 `0..17`），全部设备设置保留。
+
+### 新增
+
+- **音乐中心样式 17「RETRO MIX」复古磁带播放器**（`drawMusicStyle17`，`MUSIC style=17`）：
+  - 磁带外壳 + 双卷轴（播放时反向旋转，速度随电平 / 节拍变化，暂停停转）+ 四角螺丝 + 机械底座 + 磁带标签歌名 + `OLD SCHOOL` 底部标签；
+  - 左右音频波形（左侧低频 0..5 + 高频 15..10，右侧中高频 6..12；仅频谱可见时显示，由 16 段真实频谱驱动）；
+  - 右侧控制面板（▶ / ❚❚ 播放暂停图标、`MONO`、`VOL` + 实时音量百分比）；
+  - 底部控制台：歌词滚动条 + 歌手 + 播放进度条（圆角填充 + 滑块）+ 两行时间 + 右下角小齿轮装饰；
+  - 顶部铭牌 `RETRO MIX` + 双音符装饰；歌词 / 歌手 / 进度 / 频谱 / 时间仍分别受「音乐参数显隐」`musicVis` 控制。
+- **样式接线 / 名称**：`MUSIC_STYLE_COUNT` 17 → 18，`musicStyleNameCn(17)` 返回 `"RETRO MIX"`，`INFO?` 的 `musicStyles[]` 追加 `{id:17,name:"RETRO MIX"}`；`MUSIC style=next|prev` 在 0..17 间循环；配置工具兜底列表 `MUSIC_STYLE_FALLBACK` 同步追加。
+
+### 检查与修正（相对初版草稿）
+
+- 原草稿没有接入固件：`MUSIC_STYLE_COUNT` 仍为 17（只到 16），没有样式名称 / 分发 / 配置工具兜底项——已全部接好。
+- ASCII 全部改用 Font0 1x（去掉 `0.75f` / `0.8f` 小数缩放；项目里 `drawPxF` 只用 1x / 2x 整数缩放，小数缩放会让 5×7 点阵字宽高不均、发虚）；控制面板内宽扩到 24px，`MONO` / `VOL` / `67%` 不再溢出，`PLAY` / `PAUSE` 改为 ▶ / ❚❚ 图标（`PAUSE` 在 1x 下宽 30px，24px 放不下）。
+- 右侧波形上移到控制面板上方（`x134..153, y29` 附近），不再被面板整块遮住；歌词区收到 `x8..113`，给右侧时间列（`x116`）让位。
+- 时间列（`y97 / y105`）与齿轮（`(146,117)`，缩小为 r4 像素齿）分离，不再重叠；去掉会穿过时间 / 歌手的底部内框斜线，改为底部控制台面板 + 分隔线。
+- 中文歌名 / 歌手 / 歌词按 12px 高度完整显示（原草稿标题框 8px、歌手框 10px 会裁掉 12px 中文字形下半截）；`OLD SCHOOL` 标签内高 8px 正好容纳 Font0 1x；螺丝上移，不再压到歌词条；去掉未使用的 `white` 变量。
+- 卷轴转速改为 `0.0016 + level×0.0046 + beat×0.0013 rad/ms`（约 1.6~7.5 rad/s，`dt` 限幅 80ms），避免高电平 / 强节拍时 4 根辐条在 30fps 下频闪过重；`level` / `beat` 钳位到 0..1。
+
+### 版本 / 构建 / 验证
+
+- 固件 `FW_VERSION` 5.10.8（build 2026-12-26）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.8-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.8**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+- 固件编译（arduino-cli，`--warnings all`）：无警告；应用 **1,767,275 字节** / 全局变量 **104,548 字节**。
+- 真机验证（COM8 + pc-agent v5.10.8，正在播放 Firework - Anthem Lights）：`INFO?` 返回 `5.10.8 / 2026-12-26 / protocol 13`、`musicStyles` 共 18 项且含 `{id:17,name:"RETRO MIX"}`；`DISP?` 原设置全部保留（页面 6 音乐中心、副屏 7 时钟中心、副屏背光 50、`clockStyle 11`、RGB 原设置等）；`MUSIC style=17` 后 `MUSIC?` 返回 `style:17, styleName:"RETRO MIX", active:true, playing:true`，`level / beat / spectrum` 与歌词实时更新；`PERF?` 平均整帧约 10.9ms、最长约 30ms，播放流畅无卡顿。

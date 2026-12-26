@@ -187,6 +187,14 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.8 新增（音乐中心新样式 17「RETRO MIX 复古磁带播放器」，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 新增 drawMusicStyle17：双卷轴反向旋转（速度随电平 / 节拍变化）+ 左右音频波形（仅频谱可见时显示）
+ *     + 右侧播放 / MONO / 音量控制面板 + 磁带标签歌名 + 歌词滚动 + 歌手 + 进度条 + 时间 + 小齿轮；
+ *   - 音乐样式数量 17 -> 18（MUSIC style=0..17），INFO? musicStyles 追加 {id:17,name:"RETRO MIX"}；
+ *   - ASCII 全部使用 Font0 1x（不再使用 0.75 / 0.8 小数缩放），中文歌名 / 歌手 / 歌词按 12px 高度完整显示；
+ *   - 修正控制面板文字溢出、右侧波形被面板遮挡、时间与齿轮 / 边框重叠、螺丝压到歌词条等问题；
+ *   - 固件功能仅新增样式 17，其余样式 / 协议 / NVS 全部不变。
+ *
  * v5.10.7 修复（电脑端 pc-agent.py 音乐模式卡顿 / 设备一直等待；protocol 13 / CONFIG_VERSION 5 不变，固件仅版本号更新）：
  *   - 根因：pc-agent 的 MusicBridge 每次 poll（15Hz）都重新调用 SMTC request_async()（本机 0.2~2.5 秒/次，
  *     无媒体会话时直接 2.5 秒超时），发送线程被占满、反复 TimeoutError、后台等待线程堆积；切换浏览器视频 /
@@ -253,8 +261,8 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.7"
-#define FW_BUILD   "2026-12-25"
+#define FW_VERSION "5.10.8"
+#define FW_BUILD   "2026-12-26"
 #define FW_PROTOCOL 13
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
@@ -1054,7 +1062,7 @@ float musicLevelSmooth = 0.0f;
 float musicBeatSmooth = 0.0f;
 uint32_t musicVisualLastAt = 0;
 // v5.5/v5.8/v5.10：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台 / 3 频谱舞台 / 4 复古磁带 / 5 声波星球 / 6 极光律动 / 7 黑胶特写 / 8 歌词卡片）
-const uint8_t MUSIC_STYLE_COUNT = 17;   // 0..8 旧样式 + 9 复古卡片 / 10 复古磁带(新) / 11 宇宙星神 / 12 模拟声呐 / 13 绿野仙踪 / 14 调节器 / 15 赛博点整 / 16 赛博频段
+const uint8_t MUSIC_STYLE_COUNT = 18;   // 0..8 旧样式 + 9 复古卡片 / 10 复古磁带(新) / 11 宇宙星神 / 12 模拟声呐 / 13 绿野仙踪 / 14 调节器 / 15 赛博点整 / 16 赛博频段 / 17 RETRO MIX
 uint8_t musicStyle = 0;   // NVS musicStyle
 uint8_t musicVis = 0x3F;  // NVS musicVis：bit0 歌名 / bit1 歌手 / bit2 歌词 / bit3 进度 / bit4 频谱 / bit5 时间
 const char* musicStyleNameCn(int style);
@@ -5718,6 +5726,7 @@ const char* musicStyleNameCn(int style) {
     case 14: return "调节器";
     case 15: return "赛博点整";
     case 16: return "赛博频段";
+    case 17: return "RETRO MIX";
     default: return "流光唱片";
   }
 }
@@ -11060,6 +11069,245 @@ static void drawMusicStyle16(uint32_t now, bool playing, int pct, const char* t1
   musLyric(now, 8, 115, 144, 13, cyan, bg);
 }
 
+// 样式 17：RETRO MIX 复古磁带播放器（双卷轴反向旋转 + 左右音频波形 + 电平表 + 歌词 / 进度）
+static void drawMusicStyle17(uint32_t now, bool playing, int pct, const char* t1, const char* t2, float beat, float level) {
+  const uint16_t bg        = rgb565(15, 13, 11);
+  const uint16_t black     = rgb565(10, 9, 8);
+  const uint16_t frame     = rgb565(112, 87, 65);
+  const uint16_t gold      = rgb565(226, 190, 145);
+  const uint16_t cream     = rgb565(248, 211, 164);
+  const uint16_t orange    = rgb565(239, 145, 67);
+  const uint16_t orange2   = rgb565(175, 87, 37);
+  const uint16_t brown     = rgb565(91, 52, 29);
+  const uint16_t darkBrown = rgb565(47, 30, 21);
+  const uint16_t dim       = rgb565(91, 71, 53);
+  if (level < 0.0f) level = 0.0f; else if (level > 1.0f) level = 1.0f;
+  if (beat  < 0.0f) beat  = 0.0f; else if (beat  > 1.0f) beat  = 1.0f;
+
+  // ----------------------------
+  // 背景 / 外框 / 顶部名牌 / 底部控制台
+  // ----------------------------
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  ui->fillRoundRect(1, 1, 158, 126, 8, black);
+  ui->drawRoundRect(2, 2, 156, 124, 7, gold);
+  ui->drawRoundRect(5, 5, 150, 118, 6, frame);
+  ui->drawRoundRect(8, 8, 144, 112, 5, dim);
+  // 顶部两角装饰（底部两角改为底部控制台面板，避免压到歌词 / 歌手）
+  ui->drawLine(5, 13, 13, 5, cream);
+  ui->drawLine(147, 5, 155, 13, cream);
+  // 底部控制台面板：盖住会穿过时间 / 歌手 / 歌词的内框线，保留最外圈金边
+  ui->fillRect(6, 96, 148, 26, bg);
+  ui->fillRect(5, 95, 150, 1, frame);
+
+  // 顶部铭牌 + 标题
+  ui->fillRoundRect(47, 3, 66, 12, 3, bg);
+  ui->drawRoundRect(47, 3, 66, 12, 3, frame);
+  drawPxF(80, 5, "RETRO MIX", orange, bg, 1.0f, lgfx::textdatum_t::top_center);
+  drawMusicNote(13, 4, orange, bg);
+  drawMusicNote(137, 4, orange, bg);
+
+  // ----------------------------
+  // 左右音频波形（仅频谱可见时显示；跟随真实频谱）
+  // ----------------------------
+  if (musicShow(MV_SPECTRUM)) {
+    // 左侧上组：低频段 0..5
+    for (int i = 0; i < 6; i++) {
+      const float v = musBandUnit(i);
+      const int h = 3 + (int)(v * 12.0f);
+      ui->fillRect(6 + i * 3, 48 - h / 2, 2, h, (v > 0.65f) ? cream : orange);
+    }
+    // 左侧下组：高频段 15..10
+    for (int i = 0; i < 6; i++) {
+      const float v = musBandUnit(15 - i);
+      const int h = 3 + (int)(v * 15.0f);
+      ui->fillRect(6 + i * 3, 78 - h / 2, 2, h, (v > 0.65f) ? cream : orange);
+    }
+    // 右侧上组：中高频段 6..12（移到控制面板上方，不再被面板遮住）
+    for (int i = 0; i < 7; i++) {
+      const float v = musBandUnit(i + 6);
+      const int h = 3 + (int)(v * 10.0f);
+      ui->fillRect(134 + i * 3, 29 - h / 2, 2, h, (v > 0.65f) ? cream : orange);
+    }
+  }
+
+  // ----------------------------
+  // 磁带外壳（整体左移 3px，给右侧 24px 内宽的控制面板留出空间）
+  // ----------------------------
+  const int dx = 24;
+  const int dy = 29;
+  const int dw = 105;
+  const int dh = 63;
+
+  ui->fillRoundRect(dx, dy, dw, dh, 7, darkBrown);
+  ui->drawRoundRect(dx, dy, dw, dh, 7, frame);
+  ui->drawRoundRect(dx + 3, dy + 3, dw - 6, dh - 6, 5, gold);
+  ui->fillRoundRect(29, 34, 96, 53, 5, black);
+
+  // 磁带顶部标签（13px 高：中文歌名 12px 可完整显示，不被裁掉下半截）
+  ui->fillRoundRect(34, 35, 86, 16, 3, orange);
+  ui->fillRect(37, 37, 80, 13, cream);
+  musTitle(now, 38, 37, 78, 13, darkBrown, cream, 1);
+
+  // 磁带内部背景
+  ui->fillRect(30, 52, 94, 25, brown);
+  ui->fillRect(32, 54, 90, 21, rgb565(119, 62, 31));
+
+  // ----------------------------
+  // 双卷轴（播放时旋转速度随电平 / 节拍变化，两个卷轴方向相反）
+  // ----------------------------
+  static float tapeAngle = 0.0f;
+  static uint32_t tapeLast = 0;
+  if (tapeLast == 0) tapeLast = now;
+  uint32_t dt = (uint32_t)(now - tapeLast);
+  tapeLast = now;
+  if (dt > 80UL) dt = 80UL;
+  if (playing) {
+    // 1.6 ~ 7.5 rad/s，避免高电平 / 强节拍时 4 根辐条在 30fps 下频闪过重
+    const float speed = 0.0016f + level * 0.0046f + beat * 0.0013f;
+    tapeAngle += (float)dt * speed;
+    if (tapeAngle > 6.2831853f) tapeAngle -= 6.2831853f;
+  }
+
+  const int reelX[2] = {56, 98};
+  const int reelY = 64;
+  for (int r = 0; r < 2; r++) {
+    const int cx = reelX[r];
+    const int cy = reelY;
+
+    ui->fillCircle(cx, cy, 12, black);                 // 卷轴外阴影
+    ui->fillCircle(cx, cy, 10, cream);                 // 外圈
+    ui->drawCircle(cx, cy, 10, orange2);
+    ui->drawCircle(cx, cy, 8, orange);
+    ui->fillCircle(cx, cy, 6, rgb565(225, 188, 133));  // 内圈
+
+    const float direction = (r == 0) ? 1.0f : -1.0f;
+    const float a0 = tapeAngle * direction;
+    for (int k = 0; k < 4; k++) {
+      const float a = a0 + (float)k * 1.5707963f;
+      const int x1 = cx + (int)(cosf(a) * 2.0f);
+      const int y1 = cy + (int)(sinf(a) * 2.0f);
+      const int x2 = cx + (int)(cosf(a) * 7.0f);
+      const int y2 = cy + (int)(sinf(a) * 7.0f);
+      ui->drawLine(x1, y1, x2, y2, darkBrown);
+      ui->drawLine(x1 + 1, y1, x2 + 1, y2, orange2);
+    }
+
+    ui->fillCircle(cx, cy, 2, black);
+    ui->drawPixel(cx, cy, cream);
+  }
+
+  // ----------------------------
+  // 磁带底部标签（8px 内高正好容纳 Font0 1x 的 "OLD SCHOOL"）
+  // ----------------------------
+  ui->fillRoundRect(38, 77, 78, 10, 2, orange);
+  ui->fillRect(40, 78, 74, 8, cream);
+  drawPxF(77, 78, "OLD SCHOOL", darkBrown, cream, 1.0f, lgfx::textdatum_t::top_center);
+
+  // ----------------------------
+  // 磁带四角螺丝
+  // ----------------------------
+  const int sx[4] = {31, 122, 31, 122};
+  const int sy[4] = {34, 34, 86, 86};
+  for (int i = 0; i < 4; i++) {
+    ui->fillCircle(sx[i], sy[i], 2, darkBrown);
+    ui->drawCircle(sx[i], sy[i], 2, gold);
+    ui->drawPixel(sx[i], sy[i], black);
+  }
+
+  // ----------------------------
+  // 磁带下方机械底座（整体上移 1px，螺丝不再被底部歌词条裁切）
+  // ----------------------------
+  ui->fillRoundRect(44, 89, 66, 7, 2, dim);
+  ui->drawLine(46, 90, 107, 90, gold);
+  ui->fillCircle(77, 92, 3, black);
+  ui->drawCircle(77, 92, 3, frame);
+  ui->drawPixel(77, 92, gold);
+  ui->fillCircle(45, 93, 3, black);
+  ui->drawCircle(45, 93, 3, frame);
+  ui->fillCircle(109, 93, 3, black);
+  ui->drawCircle(109, 93, 3, frame);
+
+  // ----------------------------
+  // 右侧控制面板（内宽 24px，刚好放下 Font0 1x 的 4 个字符）
+  // ----------------------------
+  ui->fillRoundRect(131, 40, 26, 52, 3, black);
+  ui->drawRoundRect(131, 40, 26, 52, 3, frame);
+  // PLAY / PAUSE：Font0 1x 的 "PAUSE" 宽 30px 放不进 24px，改用 ▶ / ❚❚ 图标
+  ui->fillRect(132, 43, 24, 12, playing ? orange2 : darkBrown);
+  if (playing) {
+    ui->fillTriangle(140, 45, 140, 53, 149, 49, cream);
+  } else {
+    ui->fillRect(140, 45, 3, 9, cream);
+    ui->fillRect(146, 45, 3, 9, cream);
+  }
+  ui->fillRect(132, 57, 24, 10, brown);
+  drawPxF(144, 58, "MONO", cream, brown, 1.0f, lgfx::textdatum_t::top_center);
+  drawPxF(144, 69, "VOL", cream, black, 1.0f, lgfx::textdatum_t::top_center);
+  char volText[8];
+  snprintf(volText, sizeof(volText), "%d%%", clampInt((int)(level * 100.0f + 0.5f), 0, 100));
+  drawPxF(144, 79, volText, cream, black, 1.0f, lgfx::textdatum_t::top_center);
+
+  // ----------------------------
+  // 歌词滚动区域（x8..113，给右侧时间列让位）
+  // ----------------------------
+  if (musicShow(MV_LYRICS)) {
+    const uint16_t lyricBg = rgb565(24, 17, 12);
+    ui->fillRoundRect(8, 97, 106, 12, 2, lyricBg);
+    ui->drawRoundRect(8, 97, 106, 12, 2, darkBrown);
+    musLyric(now, 11, 97, 100, 12, cream, lyricBg);
+  }
+
+  // ----------------------------
+  // 底部左侧：歌手（12px 高，中文歌手名不再被裁切）
+  // ----------------------------
+  if (musicShow(MV_ARTIST)) {
+    musArtist(now, 8, 110, 52, 12, orange, bg, 0);
+  } else {
+    drawPxF(8, 112, "OLD TAPE", orange, bg, 1.0f);
+  }
+
+  // ----------------------------
+  // 播放进度条（内宽 46px，滑块在两端也留在轨道内）
+  // ----------------------------
+  const int barX = 65;
+  const int barY = 114;
+  const int barW = 48;
+  ui->fillRect(barX, barY, barW, 4, darkBrown);
+  ui->drawRect(barX, barY, barW, 4, frame);
+  if (musicShow(MV_PROGRESS)) {
+    const int pp = clampInt(pct, 0, 100);
+    const int innerW = barW - 2;
+    const int fw = (innerW * pp + 50) / 100;
+    if (fw > 0) ui->fillRect(barX + 1, barY + 1, fw, 2, orange);
+    int kx = barX + fw;
+    if (kx > barX + barW - 3) kx = barX + barW - 3;
+    ui->fillRect(kx, barY - 1, 2, 6, cream);
+  }
+
+  // ----------------------------
+  // 时间（Font0 1x，两行 30px 宽；放在歌词右侧，不与装饰齿轮重叠）
+  // ----------------------------
+  if (musicShow(MV_TIMES)) {
+    drawPxF(116, 97, t1, cream, bg, 1.0f);
+    drawPxF(116, 105, t2, cream, bg, 1.0f);
+  }
+
+  // ----------------------------
+  // 右下角小齿轮装饰（缩小并移到时间下方，不再压住时间数字）
+  // ----------------------------
+  const int mx = 146;
+  const int my = 117;
+  for (int i = 0; i < 12; i++) {
+    const float a = (float)i * 0.523599f;
+    const int x = mx + (int)(cosf(a) * 4.0f);
+    const int y = my + (int)(sinf(a) * 4.0f);
+    ui->drawPixel(x, y, cream);
+  }
+  ui->fillCircle(mx, my, 3, cream);
+  ui->fillCircle(mx, my, 2, orange2);
+  ui->fillCircle(mx, my, 1, cream);
+}
+
 static void drawMusicPage(uint32_t now) {
   const uint16_t pink = rgb565(255, 96, 170);
   drawBackdrop();
@@ -11565,6 +11813,7 @@ static void drawMusicPage(uint32_t now) {
   if (musicStyle == 14) { drawMusicStyle14(now, playing, pct, t1, t2, beat, level); return; }
   if (musicStyle == 15) { drawMusicStyle15(now, playing, pct, t1, t2, beat, level); return; }
   if (musicStyle == 16) { drawMusicStyle16(now, playing, pct, t1, t2, beat, level); return; }
+  if (musicStyle == 17) { drawMusicStyle17(now, playing, pct, t1, t2, beat, level); return; }
 
   // ===== 样式 0（默认）：流光唱片（旋转黑胶 + 环形真实频谱 + 节拍光晕 + 平滑歌词 + 进度） =====
   const int vx = 29, vy = 34, vr = 15;
