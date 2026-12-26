@@ -1170,3 +1170,53 @@
 - 固件 `FW_VERSION` 5.10.8（build 2026-12-26）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.8-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.8**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
 - 固件编译（arduino-cli，`--warnings all`）：无警告；应用 **1,767,275 字节** / 全局变量 **104,548 字节**。
 - 真机验证（COM8 + pc-agent v5.10.8，正在播放 Firework - Anthem Lights）：`INFO?` 返回 `5.10.8 / 2026-12-26 / protocol 13`、`musicStyles` 共 18 项且含 `{id:17,name:"RETRO MIX"}`；`DISP?` 原设置全部保留（页面 6 音乐中心、副屏 7 时钟中心、副屏背光 50、`clockStyle 11`、RGB 原设置等）；`MUSIC style=17` 后 `MUSIC?` 返回 `style:17, styleName:"RETRO MIX", active:true, playing:true`，`level / beat / spectrum` 与歌词实时更新；`PERF?` 平均整帧约 10.9ms、最长约 30ms，播放流畅无卡顿。
+
+---
+
+## v5.10.9 — 2026-12-26（音乐中心新增 5 套像素风样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX）
+
+> 固件新增音乐样式 18..22；串口 `protocol 13`、`CONFIG_VERSION 5` 不变，无新增 NVS 键（`musicStyle` 取值范围扩展到 `0..22`），全部设备设置保留。
+
+### 新增
+
+- **音乐中心样式 18「STARLIGHT」星光唱片**（`drawMusicStyle18`，`MUSIC style=18`）：
+  - 紫色星域底（RGB 11/6/22）+ 三层唱片光晕 + 56 颗固定分布闪烁星点（自动避开标题 / 时间 / 歌词 / 统计文字区）+ 左侧 3 个小音符；
+  - 中央大黑胶（r42，唱片纹路 + 旋转高光随电平 / 节拍缓慢转动，暂停停转）+ 彩色环形进度（r50，自顶部起顺时针，紫 → 粉 → 青 → 绿 → 黄，末端白色圆点）；
+  - 唱臂（配重 + 转轴 + 连杆 + 唱头 + 唱针）、盘心标签 `NOW` + `PLAY` / `PAUSE`；
+  - 顶部曲名 + 时间；右侧 `VOL` 实时音量 + `BASS` / `TREBLE`（由 0..4 / 11..15 频段真实均值计算，仅频谱可见时显示）；底部歌手 + 歌词。
+- **样式 19「WAVE MODE」电磁脉冲**（`drawMusicStyle19`，`MUSIC style=19`）：
+  - 深蓝底（RGB 6/17/36）4px 点阵 + 顶部居中 `WAVE MODE`、左侧时间、右侧播放状态图标 + `PLAY` / `PAUSE`；
+  - 声波场（x3..132，中心 y52）：3 层蓝色面积填充 + 高亮核心竖线 + 5 层镜像包络带（紫 / 蓝 / 青 / 绿 / 粉），全部由 16 段真实频谱插值（x → 0..15，向右衰减 1−0.66u）；
+  - 中央青色竖线、右侧 6 行刻度与真实频段数值（频段 0 / 3 / 6 / 9 / 12 / 15）；
+  - 虚线渐变进度线（白色游标）、信息行（`VOL xx%` / 进度百分比 / 8 根迷你频谱柱）、歌词、底部栏曲名 + 歌手。
+- **样式 20「MUSIC MODE」青幻点阵**（`drawMusicStyle20`，`MUSIC style=20`）：
+  - 黑底（RGB 2/7/3）绿色 4px 点阵 + 顶部居中 `MUSIC MODE`，左上曲名 / 右上歌手（关闭对应显隐位时恢复参考图样式）；
+  - 16 段真实频谱块（每段 6×4 像素块、15 层、步进 5，青 → 绿 → 黄绿渐变 + 顶部高亮 + 峰值帽）；
+  - 左右白色像素音符、居中时间、左下 ▶ `PLAY` / ❚❚ `PAUSE`、右下 `VOL xx%`、中间歌词（关闭歌词位时显示圆环图标）、最底部 2px 进度线。
+- **样式 21「RADIO MODE」复古收音机**（`drawMusicStyle21`，`MUSIC style=21`）：
+  - 浅灰点阵底（RGB 214/220/225）+ 圆角外框 + 顶部灰蓝标题条（`RADIO MODE` 白字 + 阴影、红音符、右侧歌手滚动）；
+  - 左侧 5 根青色波形条（频段 1 / 4 / 8 / 12 / 15）、天线 / 支撑杆 / 顶部旋钮（含红色大旋钮）、机身后壳 / 前面板 / 深色描边；
+  - 左 LCD（`FM` + 8 根迷你频谱）、右 LCD（`FM 96.8`）、左下深色面板（`CITY` / `FM` 红字）、右下 4×12 扬声器网罩；
+  - 右侧 4 列 EQ 方块（频段 1 / 5 / 9 / 13，下两格青 / 上三格红）、`STEREO` 徽标；
+  - 机身下方曲名（关闭曲名位时显示 `CITY FM`）+ 歌词（关闭歌词位且无歌手时显示 `STEREO`）+ 进度线；
+  - 底部控制条：红音符、时间、喇叭图标、播放 / 暂停图标、`VOL xx%`。
+- **样式 22「DJ MIX」**（`drawMusicStyle22`，`MUSIC style=22`）：
+  - 黑底（RGB 8/5/10）粉色霓虹圆角外框 + 顶部条（有曲名 / 歌手时显示文字 + 分隔线，否则显示装饰图标带）；
+  - `DECK A` / `MIX` / `DECK B` 标签行 + 双打碟盘（`musDjDeck`，r22 黑胶 + 旋转高光，播放时随电平 / 节拍转动，右盘偏转 90°）；
+  - 中央混音台：两列推子（左推子跟随 0..5 频段均值、右推子跟随 10..15 频段均值）+ 黄色 LED；
+  - 时间牌（左 `t1` / 右 `t2`，关闭时间位时左牌显示 ▶ `PLAY` / ❚❚ `PAUSE`，右牌右侧三根电平条）；
+  - 底部：左右迷你频谱盒（各 6 根，频段 0..15 步进 3）、中央 `VOL xx%` 胶囊（带播放 / 暂停图标）、歌词（关闭歌词位时居中显示 `PLAY` / `PAUSE`）、霓虹进度线（白色游标）。
+- **共用辅助（仅新样式使用）**：`musRound` / `musRangeAvg` / `musMiniNote` / `musLineThick` / `musRingColor` / `musDiscSheen` / `musDjDeck`。
+
+### 数据 / 显隐 / 接线
+
+- 新样式全部只使用真实音乐遥测（16 段频谱、`level` / `beat`、`pct`、`t1` / `t2`、歌名 / 歌手 / 歌词），装饰元素不使用假歌曲数据。
+- 歌名 / 歌手 / 歌词 / 进度 / 频谱 / 时间分别受 `musicVis` 6 个显隐位控制，关闭后对应区域隐藏或恢复参考图的默认装饰。
+- ASCII 统一使用 Font0 1x（无小数缩放），中文使用 12px 高度标签框（`musTitle / musArtist / musLyric / musLabel`）。
+- **接线 / 名称**：`MUSIC_STYLE_COUNT` 18 → 23，`musicStyleNameCn(18..22)` 返回 `"STARLIGHT"` / `"WAVE MODE"` / `"MUSIC MODE"` / `"RADIO MODE"` / `"DJ MIX"`，`INFO?` 的 `musicStyles[]` 追加 `{id:18..22}`（共 23 项）；`MUSIC style=next|prev` 在 `0..22` 间循环；配置工具兜底列表 `MUSIC_STYLE_FALLBACK` 同步追加。
+
+### 版本 / 构建 / 验证
+
+- 固件 `FW_VERSION` 5.10.9（build 2026-12-26）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.9-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.9**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
+- 固件编译（arduino-cli，`--warnings all`）：新增代码无警告；应用 **1,781,263 字节**（v5.10.8 为 1,767,275 字节）/ 全局变量 **104,556 字节（31%）**。
+- 真机验证（COM8 + pc-agent v5.10.9，正在播放 B 站视频《凡人修仙传》第 206 集）：`INFO?` 返回 `5.10.9 / 2026-12-26 / protocol 13`、`musicStyles` 共 23 项且含 `{id:18,name:"STARLIGHT"}` … `{id:22,name:"DJ MIX"}`；`DISP?` 原设置全部保留（页面 6 音乐中心、副屏 7 时钟中心、亮度 80 / 副屏背光 50、`clockStyle 11`、`pcStyle 8`、`musicVis 63`、RGB 原设置等）；`MUSIC style=18..22` 均返回 `OK`，`MUSIC?` 的 `styleName` 依次为 `STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX`，`next` 从 22 回到 0、`prev` 从 0 回到 22，`style=23` / `-1` 返回 `ERR:bad style`，`vis=0/63` 生效、`vis=64` 返回 `ERR:bad vis`；有音乐数据时 `active:true, playing:true`，`title / progressSec / durationSec / level / beat / spectrum / 歌词` 实时更新；实时渲染 `PERF?`（每样式 `PERF reset` 后约 3.2 秒、约 21fps）：18 平均 15.5ms / 最长 32.4ms，19 平均 16.5ms / 最长 33.3ms，20 平均 13.5ms / 最长 30.3ms，21 平均 13.7ms / 最长 30.8ms，22 平均 14.1ms / 最长 30.7ms，推屏平均约 8.3ms，空闲堆 92~97KB，播放流畅无卡顿；配置工具演示模式 23 项下拉 / `22 · DJ MIX` / 切换与越界拦截全部通过，页面无报错。

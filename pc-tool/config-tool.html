@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.8 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.9 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -1426,7 +1426,8 @@ const MUSIC_STYLE_FALLBACK = [
   {id:0,name:'流光唱片'},{id:1,name:'沉浸歌词'},{id:2,name:'霓虹电台'},{id:3,name:'频谱舞台'},
   {id:4,name:'复古磁带'},{id:5,name:'声波星球'},{id:6,name:'极光律动'},{id:7,name:'黑胶特写'},{id:8,name:'歌词卡片'},
   {id:9,name:'复古卡片'},{id:10,name:'复古磁带'},{id:11,name:'宇宙星神'},{id:12,name:'模拟声呐'},
-  {id:13,name:'绿野仙踪'},{id:14,name:'调节器'},{id:15,name:'赛博点整'},{id:16,name:'赛博频段'},{id:17,name:'RETRO MIX'}
+  {id:13,name:'绿野仙踪'},{id:14,name:'调节器'},{id:15,name:'赛博点整'},{id:16,name:'赛博频段'},{id:17,name:'RETRO MIX'},
+  {id:18,name:'STARLIGHT'},{id:19,name:'WAVE MODE'},{id:20,name:'MUSIC MODE'},{id:21,name:'RADIO MODE'},{id:22,name:'DJ MIX'}
 ];
 const CLOCK_STYLE_FALLBACK = [
   {id:0,name:'流光极简'},{id:1,name:'霓虹矩阵'},{id:2,name:'经典腕表'},{id:3,name:'巨幕秒数'},
@@ -1465,9 +1466,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.8';
+const TOOL_VERSION = '5.10.9';
 const UI_VERSIONS = [
-  { id: 'v5.10.8', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.10.9', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
@@ -2182,7 +2183,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.8', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.9', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2201,7 +2202,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.8-demo', build: 'demo', protocol: 13,
+      version: '5.10.9-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2248,7 +2249,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.8-demo',
+      version: '5.10.9-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2942,21 +2943,21 @@ async function demoCommand(cmd) {
     return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.8' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.9' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.8'); o.pending = o.tag || 'v5.10.8'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.9'); o.pending = o.tag || 'v5.10.9'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.8', latest: 'v5.10.8', update: false };
+    return { current: '5.10.9', latest: 'v5.10.9', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.8'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.9'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3018,7 +3019,7 @@ async function demoConnect() {
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
                 'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led'];
-  state.version = '5.10.8-demo';
+  state.version = '5.10.9-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;

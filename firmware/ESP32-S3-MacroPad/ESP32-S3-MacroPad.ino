@@ -187,6 +187,16 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.9 新增（音乐中心 5 套新样式 18..22：STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 18 STARLIGHT 星光唱片：紫色星域闪烁星点 + 中央大黑胶（旋转高光）+ 彩色环形进度 + 唱臂 + 真实低 / 高频统计 + 歌词；
+ *   - 19 WAVE MODE 电磁脉冲：深蓝点阵底 + 五层镜像数据声波带 + 中央竖线 + 右侧刻度 + 虚线渐变进度 + 底部栏；
+ *   - 20 MUSIC MODE 青幻点阵：黑底绿色点阵 + 16 段真实频谱块（顶部高亮 + 峰值帽）+ 白色像素音符 + 时间 / 歌词 / 进度；
+ *   - 21 RADIO MODE 复古收音机：浅灰点阵 + 天线 / 旋钮 / 双 LCD / 扬声器网罩 + 左侧波形 + 右侧 EQ + STEREO 徽标 + 控制条；
+ *   - 22 DJ MIX：黑粉霓虹控制台 + 双打碟盘（旋转高光）+ 中央推子（跟真实低 / 高频）+ 时间牌 + VOL 胶囊 + 迷你频谱 + 歌词；
+ *   - 音乐样式数量 18 -> 23（MUSIC style=0..22），INFO? musicStyles 追加 {id:18..22}；
+ *   - ASCII 全部使用 Font0 1x，中文歌名 / 歌手 / 歌词按 12px 高度显示，全部文字受 musicVis 显隐位控制；
+ *   - 固件功能仅新增样式 18..22，其余样式 / 协议 / NVS 全部不变。
+ *
  * v5.10.8 新增（音乐中心新样式 17「RETRO MIX 复古磁带播放器」，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 新增 drawMusicStyle17：双卷轴反向旋转（速度随电平 / 节拍变化）+ 左右音频波形（仅频谱可见时显示）
  *     + 右侧播放 / MONO / 音量控制面板 + 磁带标签歌名 + 歌词滚动 + 歌手 + 进度条 + 时间 + 小齿轮；
@@ -261,7 +271,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.8"
+#define FW_VERSION "5.10.9"
 #define FW_BUILD   "2026-12-26"
 #define FW_PROTOCOL 13
 
@@ -1062,7 +1072,7 @@ float musicLevelSmooth = 0.0f;
 float musicBeatSmooth = 0.0f;
 uint32_t musicVisualLastAt = 0;
 // v5.5/v5.8/v5.10：音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台 / 3 频谱舞台 / 4 复古磁带 / 5 声波星球 / 6 极光律动 / 7 黑胶特写 / 8 歌词卡片）
-const uint8_t MUSIC_STYLE_COUNT = 18;   // 0..8 旧样式 + 9 复古卡片 / 10 复古磁带(新) / 11 宇宙星神 / 12 模拟声呐 / 13 绿野仙踪 / 14 调节器 / 15 赛博点整 / 16 赛博频段 / 17 RETRO MIX
+const uint8_t MUSIC_STYLE_COUNT = 23;   // 0..8 旧样式 + 9 复古卡片 / 10 复古磁带(新) / 11 宇宙星神 / 12 模拟声呐 / 13 绿野仙踪 / 14 调节器 / 15 赛博点整 / 16 赛博频段 / 17 RETRO MIX / 18 STARLIGHT / 19 WAVE MODE / 20 MUSIC MODE / 21 RADIO MODE / 22 DJ MIX
 uint8_t musicStyle = 0;   // NVS musicStyle
 uint8_t musicVis = 0x3F;  // NVS musicVis：bit0 歌名 / bit1 歌手 / bit2 歌词 / bit3 进度 / bit4 频谱 / bit5 时间
 const char* musicStyleNameCn(int style);
@@ -5727,6 +5737,11 @@ const char* musicStyleNameCn(int style) {
     case 15: return "赛博点整";
     case 16: return "赛博频段";
     case 17: return "RETRO MIX";
+    case 18: return "STARLIGHT";
+    case 19: return "WAVE MODE";
+    case 20: return "MUSIC MODE";
+    case 21: return "RADIO MODE";
+    case 22: return "DJ MIX";
     default: return "流光唱片";
   }
 }
@@ -11308,6 +11323,734 @@ static void drawMusicStyle17(uint32_t now, bool playing, int pct, const char* t1
   ui->fillCircle(mx, my, 1, cream);
 }
 
+// ================= v5.10.9 新增：5 套新音乐样式（18..22，STARLIGHT / WAVE MODE / MUSIC MODE / RADIO MODE / DJ MIX） =================
+// 共用辅助（只供新样式使用，不影响旧样式）
+static inline int musRound(float v) { return (int)lroundf(v); }
+// 频段平均值（lo..hi 闭区间，0..1），用于真实低/高频统计与推子位置
+static float musRangeAvg(int lo, int hi) {
+  if (lo < 0) lo = 0;
+  if (hi >= (int)MUSIC_BAND_COUNT) hi = (int)MUSIC_BAND_COUNT - 1;
+  if (hi < lo) return 0.0f;
+  float sum = 0.0f;
+  for (int i = lo; i <= hi; i++) sum += musBandUnit(i);
+  return sum / (float)(hi - lo + 1);
+}
+// 6x8 像素小音符（单符，用于新样式装饰）
+static void musMiniNote(int x, int y, uint16_t col) {
+  ui->fillRect(x + 1, y + 5, 3, 2, col);
+  ui->fillRect(x, y + 6, 1, 1, col);
+  ui->fillRect(x + 3, y, 1, 6, col);
+  ui->fillRect(x + 4, y, 2, 1, col);
+  ui->fillRect(x + 5, y + 1, 1, 2, col);
+}
+// 粗线（Bresenham + 方形笔刷），用于唱臂 / 天线等斜线装饰
+static void musLineThick(int x0, int y0, int x1, int y1, int thick, uint16_t col) {
+  int dx = abs(x1 - x0), sx = (x0 < x1) ? 1 : -1;
+  int dy = -abs(y1 - y0), sy = (y0 < y1) ? 1 : -1;
+  int err = dx + dy;
+  const int half = thick / 2;
+  for (;;) {
+    ui->fillRect(x0 - half, y0 - half, thick, thick, col);
+    if (x0 == x1 && y0 == y1) break;
+    const int e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+// 环形进度色带：紫 → 粉 → 青 → 绿 → 黄 → 紫（f 0..1 循环）
+static uint16_t musRingColor(float f) {
+  static const float stops[6] = { 0.00f, 0.22f, 0.42f, 0.60f, 0.78f, 1.00f };
+  static const uint16_t cols[6] = {
+    rgb565(168, 104, 250), rgb565(250, 96, 196), rgb565(84, 230, 236),
+    rgb565(130, 240, 150), rgb565(248, 232, 110), rgb565(168, 104, 250)
+  };
+  f -= floorf(f);
+  if (f < 0.0f) f += 1.0f;
+  for (int k = 0; k < 5; k++) {
+    if (f <= stops[k + 1]) {
+      const float t = (f - stops[k]) / (stops[k + 1] - stops[k]);
+      return blend565(cols[k], cols[k + 1], (uint8_t)clampInt((int)(t * 255.0f + 0.5f), 0, 255));
+    }
+  }
+  return cols[5];
+}
+// 黑胶唱片斜向高光带：在圆内沿 angle 方向、半宽 hw 绘制三层高光（紫边 + 亮芯 + 白芯）
+static void musDiscSheen(int cx, int cy, int r, float ang, float hw, uint16_t colOuter, uint16_t colMid, uint16_t colCore) {
+  static const float fracs[3] = { 1.0f, 0.55f, 0.2f };
+  const uint16_t cols[3] = { colOuter, colMid, colCore };
+  const float s = sinf(ang), co = cosf(ang);
+  const float rr = (float)(r - 1);
+  if (fabsf(s) >= fabsf(co)) {
+    for (int dy = -(r - 1); dy <= (r - 1); dy++) {
+      const float ch = sqrtf(rr * rr - (float)(dy * dy));
+      const float c0 = (float)dy * co / s;
+      const float sp = hw / fabsf(s);
+      for (int k = 0; k < 3; k++) {
+        float lo = c0 - sp * fracs[k], hi = c0 + sp * fracs[k];
+        if (lo < -ch) lo = -ch;
+        if (hi > ch) hi = ch;
+        if (hi <= lo) continue;
+        const int xa = cx + (int)floorf(lo + 0.5f);
+        const int xb = cx + (int)floorf(hi - 0.5f);
+        if (xb >= xa) ui->fillRect(xa, cy + dy, xb - xa + 1, 1, cols[k]);
+      }
+    }
+  } else {
+    for (int dx = -(r - 1); dx <= (r - 1); dx++) {
+      const float ch = sqrtf(rr * rr - (float)(dx * dx));
+      const float c0 = (float)dx * s / co;
+      const float sp = hw / fabsf(co);
+      for (int k = 0; k < 3; k++) {
+        float lo = c0 - sp * fracs[k], hi = c0 + sp * fracs[k];
+        if (lo < -ch) lo = -ch;
+        if (hi > ch) hi = ch;
+        if (hi <= lo) continue;
+        const int ya = cy + (int)floorf(lo + 0.5f);
+        const int yb = cy + (int)floorf(hi - 0.5f);
+        if (yb >= ya) ui->fillRect(cx + dx, ya, 1, yb - ya + 1, cols[k]);
+      }
+    }
+  }
+}
+
+// 样式 18：STARLIGHT 星光唱片（紫色星域 + 中央大黑胶 + 彩色环形进度 + 唱臂 + 真实低/高频统计 + 歌词）
+static void drawMusicStyle18(uint32_t now, bool playing, int pct, const char* t1, const char* t2, float beat, float level) {
+  const uint16_t bg = rgb565(11, 6, 22);
+  const uint16_t white = rgb565(246, 242, 255);
+  const uint16_t labelBg = rgb565(20, 14, 34);
+  const uint16_t lavender = rgb565(214, 170, 250);
+  const uint16_t dimLabel = rgb565(176, 150, 226);
+  const int cx = 73, cy = 66;
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  // 唱片光晕
+  ui->fillCircle(cx, cy, 59, rgb565(15, 8, 30));
+  ui->fillCircle(cx, cy, 54, rgb565(23, 12, 46));
+  ui->fillCircle(cx, cy, 51, rgb565(33, 18, 64));
+  // 闪烁星点（固定分布 + 缓慢明暗）
+  for (int i = 0; i < 56; i++) {
+    const int sx = 3 + (i * 47 + 13) % 154;
+    const int sy = 3 + (i * 29 + 17) % 120;
+    const int dx = sx - cx, dy = sy - cy;
+    if (dx * dx + dy * dy < 54 * 54) continue;
+    if (sx < 82 && sy < 15) continue;
+    if (sy > 112 && sx < 74) continue;
+    if (sx > 74 && sy > 114) continue;
+    if (sx > 120 && sy > 43) continue;
+    uint16_t sc;
+    switch (i % 5) {
+      case 0: sc = rgb565(236, 232, 252); break;
+      case 1: sc = rgb565(196, 160, 255); break;
+      case 2: sc = rgb565(110, 230, 242); break;
+      case 3: sc = rgb565(250, 234, 128); break;
+      default: sc = rgb565(250, 130, 224); break;
+    }
+    const float tw = sinf((float)now * 0.002f + (float)i * 1.7f) * 0.5f + 0.5f;
+    const uint16_t col = blend565(bg, sc, (uint8_t)(150.0f + tw * 105.0f));
+    if ((i % 7) == 0) {
+      ui->drawPixel(sx, sy, col);
+      const uint16_t c2 = blend565(bg, col, 120);
+      ui->drawPixel(sx - 1, sy, c2); ui->drawPixel(sx + 1, sy, c2);
+      ui->drawPixel(sx, sy - 1, c2); ui->drawPixel(sx, sy + 1, c2);
+    } else {
+      ui->drawPixel(sx, sy, col);
+    }
+  }
+  // 左侧小音符装饰
+  musMiniNote(9, 40, rgb565(186, 150, 246));
+  musMiniNote(5, 68, rgb565(96, 222, 236));
+  musMiniNote(12, 96, rgb565(214, 130, 236));
+  // 外圈（进度环底）
+  ui->drawCircle(cx, cy, 50, rgb565(58, 38, 100));
+  ui->drawCircle(cx, cy, 49, rgb565(86, 60, 142));
+  ui->drawCircle(cx, cy, 46, rgb565(44, 28, 80));
+  if (musicShow(MV_PROGRESS)) {
+    const int steps = (360 * clampInt(pct, 0, 100)) / 100;
+    int lastX = cx, lastY = cy - 50;
+    uint16_t lastC = rgb565(168, 104, 250);
+    for (int deg = 0; deg < steps; deg += 2) {
+      const float a = (float)(deg - 90) * 0.0174533f;
+      const int x = cx + musRound(cosf(a) * 50.0f);
+      const int y = cy + musRound(sinf(a) * 50.0f);
+      const uint16_t col = musRingColor((float)deg / 360.0f);
+      ui->fillCircle(x, y, 1, col);
+      lastX = x; lastY = y; lastC = col;
+    }
+    if (steps > 4) {
+      ui->fillCircle(lastX, lastY, 2, blend565(lastC, white, 150));
+      ui->fillCircle(lastX, lastY, 1, white);
+    }
+  }
+  // 黑胶盘体
+  ui->fillCircle(cx, cy, 42, rgb565(14, 10, 22));
+  for (int rr = 40; rr > 19; rr -= 3) {
+    ui->drawCircle(cx, cy, rr, ((rr / 3) & 1) ? rgb565(34, 24, 52) : rgb565(24, 17, 38));
+  }
+  // 旋转高光（播放时随电平 / 节拍缓慢转动）
+  static float starSheen = 0.7853982f;
+  static uint32_t starSheenAt = 0;
+  if (starSheenAt == 0) starSheenAt = now;
+  uint32_t sdt = (uint32_t)(now - starSheenAt);
+  starSheenAt = now;
+  if (sdt > 80UL) sdt = 80UL;
+  if (playing) {
+    starSheen += (float)sdt * (0.00035f + level * 0.0008f + beat * 0.0003f);
+    if (starSheen > 6.2831853f) starSheen -= 6.2831853f;
+  }
+  musDiscSheen(cx, cy, 42, starSheen, 9.0f, rgb565(64, 42, 110), rgb565(126, 88, 196), rgb565(236, 224, 255));
+  ui->drawCircle(cx, cy, 37, rgb565(40, 28, 62));
+  ui->drawCircle(cx, cy, 31, rgb565(40, 28, 62));
+  ui->drawCircle(cx, cy, 25, rgb565(40, 28, 62));
+  ui->drawCircle(cx, cy, 42, rgb565(58, 38, 96));
+  ui->drawCircle(cx, cy, 41, rgb565(28, 18, 44));
+  // 中心标签
+  ui->fillCircle(cx, cy, 17, labelBg);
+  ui->drawCircle(cx, cy, 17, rgb565(60, 42, 100));
+  ui->drawCircle(cx, cy, 16, rgb565(40, 26, 66));
+  ui->drawCircle(cx, cy, 15, rgb565(30, 20, 50));
+  drawPxF(cx, cy - 9, "NOW", rgb565(236, 226, 255), labelBg, 1.0f, lgfx::textdatum_t::top_center);
+  if (playing) drawPxF(cx, cy + 1, "PLAY", white, labelBg, 1.0f, lgfx::textdatum_t::top_center);
+  else drawPxF(cx, cy + 1, "PAUSE", rgb565(248, 232, 110), labelBg, 1.0f, lgfx::textdatum_t::top_center);
+  // 唱臂：配重 + 转轴 + 连杆 + 唱臂 + 唱头
+  ui->fillCircle(148, 11, 6, rgb565(44, 28, 76));
+  ui->fillCircle(148, 11, 5, rgb565(146, 104, 224));
+  ui->fillCircle(148, 11, 3, rgb565(90, 62, 160));
+  ui->drawPixel(147, 9, rgb565(236, 228, 252));
+  musLineThick(141, 20, 147, 13, 2, rgb565(140, 96, 216));
+  ui->fillCircle(138, 25, 9, rgb565(26, 16, 46));
+  ui->fillCircle(138, 25, 8, rgb565(50, 34, 86));
+  ui->fillCircle(138, 25, 7, rgb565(110, 76, 190));
+  ui->fillCircle(138, 25, 6, rgb565(164, 122, 236));
+  ui->drawCircle(138, 25, 5, rgb565(96, 66, 170));
+  ui->fillCircle(138, 25, 3, rgb565(70, 46, 120));
+  ui->fillCircle(138, 25, 1, rgb565(220, 204, 252));
+  musLineThick(137, 27, 114, 74, 2, rgb565(74, 56, 110));
+  musLineThick(136, 26, 113, 73, 2, rgb565(206, 198, 224));
+  ui->drawLine(136, 27, 113, 73, rgb565(232, 226, 246));
+  musLineThick(113, 74, 107, 86, 7, rgb565(104, 70, 190));
+  musLineThick(113, 74, 108, 85, 3, rgb565(206, 184, 250));
+  ui->fillRect(105, 87, 3, 2, rgb565(238, 232, 252));
+  // 曲名 / 时间
+  musTitle(now, 5, 2, 72, 12, white, bg, 0);
+  musTimeSlash(t1, t2, 157, 4, rgb565(214, 200, 246), bg);
+  // 右侧统计：VOL + BASS / TREBLE（真实频段均值）
+  drawPxF(158, 45, "VOL", dimLabel, bg, 1.0f, lgfx::textdatum_t::top_right);
+  char volText[12];
+  snprintf(volText, sizeof(volText), "%d%%", clampInt((int)(level * 100.0f + 0.5f), 0, 100));
+  drawPxF(158, 54, volText, white, bg, 1.0f, lgfx::textdatum_t::top_right);
+  if (musicShow(MV_SPECTRUM)) {
+    char num[8];
+    ui->fillRect(127, 66, 31, 1, rgb565(48, 30, 82));
+    drawPxF(158, 69, "BASS", dimLabel, bg, 1.0f, lgfx::textdatum_t::top_right);
+    snprintf(num, sizeof(num), "%d", clampInt((int)(musRangeAvg(0, 4) * 99.0f + 0.5f), 0, 99));
+    drawPxF(158, 78, num, white, bg, 1.0f, lgfx::textdatum_t::top_right);
+    ui->fillRect(127, 90, 31, 1, rgb565(48, 30, 82));
+    drawPxF(158, 93, "TREBLE", dimLabel, bg, 1.0f, lgfx::textdatum_t::top_right);
+    snprintf(num, sizeof(num), "%d", clampInt((int)(musRangeAvg(11, 15) * 99.0f + 0.5f), 0, 99));
+    drawPxF(158, 102, num, white, bg, 1.0f, lgfx::textdatum_t::top_right);
+  }
+  // 歌手 / 歌词
+  musArtist(now, 5, 114, 66, 12, lavender, bg, 0);
+  musLyric(now, 75, 116, 82, 12, rgb565(200, 180, 240), bg);
+}
+
+// 19：WAVE MODE 电磁脉冲（点阵深蓝底 + 镜像数据声波带 + 中央竖线 + 右侧刻度 + 虚线渐变进度 + 底部栏）
+static void drawMusicStyle19(uint32_t now, bool playing, int pct, const char* t1, const char* t2, float beat, float level) {
+  (void)beat;
+  const uint16_t bg = rgb565(6, 17, 36);
+  const uint16_t footerBg = rgb565(8, 21, 44);
+  const uint16_t white = rgb565(232, 242, 252);
+  const uint16_t cyan = rgb565(110, 226, 240);
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  for (int y = 2; y < TFT_HEIGHT; y += 4) {
+    for (int x = 2; x < TFT_WIDTH; x += 4) ui->drawPixel(x, y, rgb565(14, 32, 62));
+  }
+  drawPxF(80, 2, "WAVE MODE", white, bg, 1.0f, lgfx::textdatum_t::top_center);
+  if (musicShow(MV_TIMES)) {
+    char tm[24];
+    snprintf(tm, sizeof(tm), "%s / %s", t1, t2);
+    drawPxF(5, 13, tm, rgb565(226, 236, 250), bg, 1.0f);
+  }
+  {
+    const char* st = playing ? "PLAY" : "PAUSE";
+    const int tw = (int)strlen(st) * 6;
+    const int tx = 157 - tw;
+    drawPxF(157, 13, st, cyan, bg, 1.0f, lgfx::textdatum_t::top_right);
+    if (playing) {
+      ui->fillTriangle(tx - 8, 14, tx - 8, 21, tx - 2, 17, cyan);
+    } else {
+      ui->fillRect(tx - 8, 14, 2, 7, rgb565(240, 214, 96));
+      ui->fillRect(tx - 5, 14, 2, 7, rgb565(240, 214, 96));
+    }
+  }
+  // 声波区域：x 3..132，中心线 y=52；数据全部来自真实频谱
+  const int x0 = 3, x1 = 132, yc = 52;
+  const int n = x1 - x0 + 1;
+  float amps[130];
+  for (int i = 0; i < n; i++) {
+    const float u = (float)i / (float)(n - 1);
+    amps[i] = musSample(u * 15.0f) * (1.0f - 0.66f * u);
+  }
+  static const float ribbonFrac[5] = { 1.0f, 0.82f, 0.64f, 0.47f, 0.32f };
+  const uint16_t ribbonCol[5] = {
+    rgb565(118, 92, 240), rgb565(86, 150, 246), rgb565(86, 228, 236),
+    rgb565(104, 236, 170), rgb565(238, 172, 236)
+  };
+  const bool showSpec = musicShow(MV_SPECTRUM);
+  for (int i = 0; i < n; i++) {
+    const int x = x0 + i;
+    const float A = amps[i];
+    const int ho = musRound(A * 27.0f) + ((A > 0.02f) ? 1 : 0);
+    if (ho > 0) {
+      ui->fillRect(x, yc - ho, 1, 2 * ho, rgb565(10, 38, 78));
+      const int hm = musRound(A * 20.0f);
+      if (hm > 0) ui->fillRect(x, yc - hm, 1, 2 * hm, rgb565(15, 62, 116));
+      const int hi = musRound(A * 13.0f);
+      if (hi > 0) ui->fillRect(x, yc - hi, 1, 2 * hi, rgb565(22, 92, 150));
+    }
+    const int he = musRound(A * 15.0f);
+    if (he > 0 && showSpec) {
+      ui->drawLine(x, yc - he, x, yc + he, (x & 1) ? rgb565(70, 206, 232) : rgb565(96, 226, 240));
+      if (he >= 3) {
+        ui->drawLine(x, yc - he / 2, x, yc + he / 2, (x & 1) ? rgb565(150, 240, 248) : rgb565(200, 252, 255));
+      }
+      ui->drawPixel(x, yc - he, rgb565(234, 252, 255));
+    } else if (!showSpec) {
+      ui->fillRect(x, yc - 1, 1, 3, rgb565(30, 90, 130));
+    }
+  }
+  if (showSpec) {
+    // 五层镜像包络带（外紫 / 蓝 / 青 / 绿 / 粉白）
+    for (int k = 0; k < 5; k++) {
+      int px = 0, pt = 0, pb = 0;
+      for (int i = 0; i < n; i++) {
+        const int x = x0 + i;
+        const int off = musRound(amps[i] * 30.0f * ribbonFrac[k]);
+        const int ty = yc - off, by = yc + off;
+        if (i > 0) {
+          ui->drawLine(px, pt, x, ty, ribbonCol[k]);
+          ui->drawLine(px, pb, x, by, ribbonCol[k]);
+        }
+        px = x; pt = ty; pb = by;
+        if ((i % 19) == k * 3 && off > 3) {
+          ui->drawPixel(x, ty, rgb565(244, 248, 255));
+          ui->drawPixel(x, by, rgb565(244, 248, 255));
+        }
+      }
+    }
+  }
+  // 中央竖线
+  ui->fillRect(80, 10, 1, 79, rgb565(110, 228, 244));
+  // 右侧刻度 + 真实频段数值
+  for (int k = 0; k < 6; k++) {
+    const int ty = 26 + k * 11;
+    ui->fillRect(150, ty, 8, 1, rgb565(60, 120, 150));
+    if (showSpec) {
+      char num[8];
+      snprintf(num, sizeof(num), "%02d", clampInt((int)(musBandUnit(k * 3) * 99.0f + 0.5f), 0, 99));
+      drawPxF(157, ty + 2, num, rgb565(220, 246, 252), bg, 1.0f, lgfx::textdatum_t::top_right);
+    }
+  }
+  // 虚线渐变进度线
+  if (musicShow(MV_PROGRESS)) {
+    const int wline = x1 - 2;   // 129
+    const int fw = (wline * clampInt(pct, 0, 100)) / 100;
+    for (int x = 5; x < 5 + wline; x++) {
+      if (((x - 5) % 6) >= 4) continue;
+      const uint16_t col = (x - 5 < fw) ? musRingColor(0.04f + 0.74f * (float)(x - 5) / (float)wline) : rgb565(24, 48, 82);
+      ui->drawPixel(x, 88, col);
+    }
+    const int kx = 5 + fw;
+    ui->fillRect(clampInt(kx - 1, 5, 5 + wline - 2), 86, 2, 5, rgb565(240, 250, 255));
+  }
+  // 信息行：VOL / 进度百分比 / 右下迷你频谱
+  char volText[16];
+  snprintf(volText, sizeof(volText), "VOL %d%%", clampInt((int)(level * 100.0f + 0.5f), 0, 100));
+  drawPxF(5, 91, volText, rgb565(150, 226, 244), bg, 1.0f);
+  if (musicShow(MV_PROGRESS)) {
+    char pctText[8];
+    snprintf(pctText, sizeof(pctText), "%d%%", clampInt(pct, 0, 100));
+    drawPxF(78, 91, pctText, rgb565(226, 246, 252), bg, 1.0f, lgfx::textdatum_t::top_center);
+  }
+  for (int i = 0; i < 8; i++) {
+    const int bx = 101 + i * 4;
+    const int h = showSpec ? (1 + musRound(musBandUnit(i * 2) * 7.0f)) : 1;
+    const uint16_t col = showSpec ? blend565(rgb565(110, 232, 240), rgb565(142, 240, 150), (uint8_t)(i * 255 / 7)) : rgb565(26, 56, 90);
+    ui->fillRect(bx, 99 - h, 2, h, col);
+  }
+  // 歌词 + 底部栏（曲名左 / 歌手右）
+  musLyric(now, 8, 100, 144, 12, rgb565(176, 232, 246), bg);
+  ui->fillRect(0, 113, TFT_WIDTH, 15, footerBg);
+  ui->fillRect(0, 113, TFT_WIDTH, 1, rgb565(36, 82, 124));
+  musTitle(now, 4, 115, 74, 12, rgb565(246, 250, 255), footerBg, 0);
+  musArtist(now, 82, 115, 74, 12, rgb565(220, 232, 250), footerBg, 2);
+}
+
+// 20：MUSIC MODE 青幻点阵（黑底绿色点阵 + 居中标题 + 16 段真实频谱块 + 白色像素音符 + 时间 / 播放 / 歌词 / 进度）
+static void drawMusicStyle20(uint32_t now, bool playing, int pct, const char* t1, const char* t2, float beat, float level) {
+  (void)beat;
+  const uint16_t bg = rgb565(2, 7, 3);
+  const uint16_t white = rgb565(238, 246, 240);
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  for (int y = 1; y < TFT_HEIGHT; y += 4) {
+    for (int x = 1; x < TFT_WIDTH; x += 4) ui->drawPixel(x, y, rgb565(8, 34, 14));
+  }
+  drawPxF(80, 3, "MUSIC MODE", white, bg, 1.0f, lgfx::textdatum_t::top_center);
+  // 左上曲名 / 右上歌手（关闭对应显示位时恢复参考图样式）
+  musTitle(now, 2, 3, 42, 12, rgb565(170, 250, 180), bg, 0);
+  musArtist(now, 116, 3, 42, 12, rgb565(140, 236, 190), bg, 2);
+  // 16 段真实频谱块（青 → 绿 → 黄绿，顶部高亮 + 峰值帽）
+  if (musicShow(MV_SPECTRUM)) {
+    const int x0 = 17, bw = 6, step = 8, baseBottom = 99, maxBlocks = 15;
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = x0 + i * step;
+      const int lit = clampInt(musRound(musBandUnit(i) * (float)maxBlocks), 0, maxBlocks);
+      const float pv = musPeakUnit(i);
+      for (int r = 0; r < maxBlocks; r++) {
+        ui->fillRect(x, baseBottom - (r + 1) * 5 + 1, bw, 4, rgb565(8, 28, 14));
+      }
+      for (int r = 0; r < lit; r++) {
+        const int y = baseBottom - (r + 1) * 5 + 1;
+        uint16_t col;
+        if (r < 5) col = blend565(rgb565(40, 232, 224), rgb565(52, 244, 110), (uint8_t)(r * 255 / 4));
+        else col = blend565(rgb565(52, 244, 110), rgb565(128, 250, 50), (uint8_t)((r - 5) * 255 / 9));
+        if (r == lit - 1) col = blend565(col, white, 110);
+        ui->fillRect(x, y, bw, 4, col);
+        ui->fillRect(x, y, bw, 1, blend565(col, white, 80));
+      }
+      const int pRow = musRound(pv * (float)(maxBlocks - 1));
+      if (pv > 0.05f && pRow >= lit) {
+        const int y = baseBottom - (pRow + 1) * 5 + 1;
+        ui->fillRect(x, y, bw, 4, rgb565(204, 255, 174));
+        ui->fillRect(x, y, bw, 1, rgb565(244, 255, 238));
+      }
+    }
+  }
+  // 左右白色像素音符
+  drawMusicNote(2, 57, rgb565(232, 242, 236), bg);
+  drawMusicNote(146, 57, rgb565(232, 242, 236), bg);
+  // 时间
+  if (musicShow(MV_TIMES)) {
+    char tm[24];
+    snprintf(tm, sizeof(tm), "%s / %s", t1, t2);
+    drawPxF(80, 102, tm, white, bg, 1.0f, lgfx::textdatum_t::top_center);
+  }
+  // 底部：▶ PLAY / ❚❚ PAUSE 左下，VOL 右下，中间歌词
+  if (playing) {
+    ui->fillTriangle(3, 113, 3, 121, 11, 117, white);
+    drawPxF(15, 113, "PLAY", white, bg, 1.0f);
+  } else {
+    ui->fillRect(3, 113, 3, 9, rgb565(250, 224, 120));
+    ui->fillRect(8, 113, 3, 9, rgb565(250, 224, 120));
+    drawPxF(15, 113, "PAUSE", rgb565(250, 224, 120), bg, 1.0f);
+  }
+  char volText[16];
+  snprintf(volText, sizeof(volText), "VOL %d%%", clampInt((int)(level * 100.0f + 0.5f), 0, 100));
+  drawPxF(158, 113, volText, white, bg, 1.0f, lgfx::textdatum_t::top_right);
+  musLyric(now, 46, 110, 68, 12, rgb565(170, 246, 170), bg);
+  if (!musicShow(MV_LYRICS)) {
+    ui->drawCircle(80, 116, 5, rgb565(170, 240, 180));
+    ui->fillCircle(80, 116, 1, rgb565(170, 240, 180));
+  }
+  // 最底部进度线
+  if (musicShow(MV_PROGRESS)) {
+    ui->fillRect(0, 125, TFT_WIDTH, 2, rgb565(8, 32, 16));
+    const int fw = (TFT_WIDTH * clampInt(pct, 0, 100)) / 100;
+    if (fw > 0) {
+      ui->fillRect(0, 125, fw, 2, rgb565(70, 236, 120));
+      ui->fillRect(clampInt(fw - 2, 0, TFT_WIDTH - 2), 125, 2, 2, rgb565(232, 255, 224));
+    }
+  }
+}
+
+// 21：RADIO MODE 复古收音机（浅灰点阵 + 天线 / 旋钮 / 双 LCD / 扬声器网罩 + 左侧波形 + 右侧 EQ + STEREO 徽标 + 底部控制条）
+static void drawMusicStyle21(uint32_t now, bool playing, int pct, const char* t1, const char* t2, float beat, float level) {
+  (void)beat;
+  const uint16_t bg = rgb565(214, 220, 225);
+  const bool showSpec = musicShow(MV_SPECTRUM);
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  for (int y = 2; y < TFT_HEIGHT; y += 4) {
+    for (int x = 2; x < TFT_WIDTH; x += 4) ui->drawPixel(x, y, rgb565(196, 204, 210));
+  }
+  ui->drawRoundRect(1, 1, 158, 126, 6, rgb565(84, 96, 106));
+  ui->drawRoundRect(2, 2, 156, 124, 5, rgb565(238, 242, 244));
+  // 顶部标题条 + 红音符 + 歌手（RDS 滚动）
+  const uint16_t hdr = rgb565(108, 122, 134);
+  ui->fillRoundRect(5, 5, 150, 16, 3, hdr);
+  ui->fillRect(8, 6, 144, 1, rgb565(140, 154, 164));
+  drawPxF(10, 10, "RADIO MODE", rgb565(40, 52, 62), hdr, 1.0f, lgfx::textdatum_t::top_left);
+  drawPxF(9, 9, "RADIO MODE", rgb565(246, 250, 252), hdr, 1.0f, lgfx::textdatum_t::top_left);
+  drawMusicNote(139, 7, rgb565(228, 56, 54), hdr);
+  musArtist(now, 73, 8, 63, 12, rgb565(230, 240, 244), hdr, 2);
+  // 左侧 5 根青色波形条（真实频谱）
+  static const int bands5[5] = { 1, 4, 8, 12, 15 };
+  for (int i = 0; i < 5; i++) {
+    const int bx = 6 + i * 5;
+    const int h = showSpec ? (8 + musRound(musBandUnit(bands5[i]) * 20.0f)) : 8;
+    ui->fillRoundRect(bx + 1, 66 - h / 2 + 1, 4, h, 2, rgb565(150, 162, 170));
+    ui->fillRoundRect(bx, 66 - h / 2, 4, h, 2, rgb565(44, 190, 186));
+    ui->fillRect(bx + 1, 66 - h / 2 + 1, 1, h - 2, rgb565(120, 230, 226));
+  }
+  // 天线
+  ui->fillRect(99, 24, 2, 17, rgb565(124, 136, 144));
+  ui->fillRect(99, 24, 1, 17, rgb565(206, 214, 220));
+  ui->fillCircle(100, 22, 2, rgb565(88, 100, 110));
+  ui->fillCircle(100, 22, 1, rgb565(200, 210, 216));
+  musLineThick(42, 38, 99, 26, 2, rgb565(120, 132, 140));
+  ui->drawLine(42, 37, 99, 25, rgb565(228, 234, 238));
+  ui->fillRect(40, 36, 6, 4, rgb565(120, 132, 140));
+  // 顶部旋钮（含红色大旋钮）
+  ui->fillRoundRect(46, 35, 7, 6, 1, rgb565(120, 132, 140));
+  ui->fillRect(47, 36, 5, 1, rgb565(190, 200, 206));
+  ui->fillRoundRect(60, 36, 5, 5, 1, rgb565(120, 132, 140));
+  ui->fillRoundRect(74, 36, 5, 5, 1, rgb565(120, 132, 140));
+  ui->fillRoundRect(86, 34, 10, 7, 2, rgb565(224, 60, 56));
+  ui->fillRect(87, 35, 8, 1, rgb565(250, 120, 112));
+  // 机身
+  ui->fillRoundRect(34, 41, 86, 53, 5, rgb565(84, 96, 104));
+  ui->fillRoundRect(33, 40, 86, 53, 5, rgb565(230, 236, 240));
+  ui->drawRoundRect(34, 41, 84, 51, 4, rgb565(150, 162, 170));
+  ui->drawRoundRect(36, 43, 80, 47, 3, rgb565(184, 194, 200));
+  ui->fillRoundRect(37, 44, 78, 45, 2, rgb565(204, 212, 218));
+  // 左 LCD：FM + 迷你频谱
+  const uint16_t lcd1 = rgb565(14, 58, 60);
+  ui->fillRoundRect(40, 47, 29, 17, 2, lcd1);
+  ui->drawRoundRect(40, 47, 29, 17, 2, rgb565(70, 86, 94));
+  drawPxF(42, 48, "FM", rgb565(72, 212, 200), lcd1, 1.0f);
+  for (int i = 0; i < 8; i++) {
+    const int h = showSpec ? (1 + musRound(musBandUnit(i * 2) * 7.0f)) : ((i % 3 == 0) ? 3 : 1);
+    ui->fillRect(43 + i * 3, 63 - h, 2, h, rgb565(64, 208, 196));
+  }
+  // 右 LCD：FM 96.8（固定频率显示）
+  const uint16_t lcd2 = rgb565(96, 220, 208);
+  ui->fillRoundRect(72, 47, 42, 17, 2, lcd2);
+  ui->drawRoundRect(72, 47, 42, 17, 2, rgb565(60, 80, 88));
+  drawPxF(93, 52, "96.8", rgb565(12, 58, 58), lcd2, 1.0f, lgfx::textdatum_t::top_center);
+  // 左下深色面板：CITY FM
+  const uint16_t pan = rgb565(30, 42, 48);
+  ui->fillRoundRect(40, 68, 29, 19, 2, pan);
+  ui->drawRoundRect(40, 68, 29, 19, 2, rgb565(74, 88, 96));
+  drawPxF(54, 71, "CITY", rgb565(238, 66, 60), pan, 1.0f, lgfx::textdatum_t::top_center);
+  drawPxF(54, 80, "FM", rgb565(238, 66, 60), pan, 1.0f, lgfx::textdatum_t::top_center);
+  // 右下扬声器网罩
+  ui->fillRoundRect(72, 68, 42, 19, 2, rgb565(184, 194, 200));
+  ui->drawRoundRect(72, 68, 42, 19, 2, rgb565(150, 162, 170));
+  for (int r = 0; r < 4; r++) {
+    for (int cc = 0; cc < 12; cc++) ui->fillRect(75 + cc * 3, 72 + r * 4, 2, 2, rgb565(96, 108, 116));
+  }
+  // 右侧 4 列 EQ 方块（下两格青 / 上三格红）
+  static const int eqBands[4] = { 1, 5, 9, 13 };
+  for (int ci = 0; ci < 4; ci++) {
+    const int x = 123 + ci * 8;
+    const int lit = showSpec ? clampInt(musRound(musBandUnit(eqBands[ci]) * 5.0f), 0, 5) : 0;
+    for (int r = 0; r < 5; r++) {
+      uint16_t col = rgb565(170, 182, 190);
+      if (r < lit) col = (r < 2) ? rgb565(58, 198, 194) : rgb565(238, 72, 68);
+      ui->fillRect(x, 73 - r * 6, 6, 5, col);
+    }
+  }
+  // STEREO 徽标
+  const uint16_t pill = rgb565(92, 204, 198);
+  ui->fillRoundRect(120, 81, 38, 11, 2, pill);
+  ui->drawRoundRect(120, 81, 38, 11, 2, rgb565(44, 130, 128));
+  drawPxF(139, 83, "STEREO", rgb565(12, 54, 56), pill, 1.0f, lgfx::textdatum_t::top_center);
+  // 机身下方：曲名（无则 CITY FM）+ 歌词（无则 STEREO）+ 进度线
+  if (musicShow(MV_TITLE)) musTitle(now, 4, 95, 45, 12, rgb565(48, 64, 74), bg, 0);
+  else drawPxF(5, 99, "CITY FM", rgb565(58, 74, 84), bg, 1.0f);
+  if (musicShow(MV_LYRICS)) {
+    musLyric(now, 52, 95, 104, 12, rgb565(44, 60, 70), bg);
+  } else if (!musicShow(MV_ARTIST)) {
+    drawPxF(155, 99, "STEREO", rgb565(24, 126, 126), bg, 1.0f, lgfx::textdatum_t::top_right);
+  }
+  if (musicShow(MV_PROGRESS)) {
+    ui->fillRect(5, 108, 150, 1, rgb565(168, 180, 188));
+    const int fw = (150 * clampInt(pct, 0, 100)) / 100;
+    if (fw > 0) {
+      ui->fillRect(5, 108, fw, 1, rgb565(40, 158, 158));
+      ui->fillRect(clampInt(5 + fw - 1, 5, 153), 107, 2, 3, rgb565(30, 120, 122));
+    }
+  }
+  // 底部控制条：红音符 + 时间 + 喇叭图标 + 播放状态图标 + VOL
+  const uint16_t bar = rgb565(62, 74, 82);
+  ui->fillRoundRect(4, 110, 152, 15, 3, bar);
+  ui->fillRect(8, 111, 144, 1, rgb565(102, 116, 126));
+  drawMusicNote(6, 112, rgb565(236, 60, 58), bar);
+  if (musicShow(MV_TIMES)) drawPxF(23, 113, t1, rgb565(96, 236, 220), bar, 1.0f);
+  // 喇叭图标
+  ui->fillRect(58, 115, 3, 5, rgb565(240, 246, 250));
+  ui->fillTriangle(61, 115, 65, 112, 65, 122, rgb565(240, 246, 250));
+  ui->fillTriangle(61, 115, 65, 122, 61, 119, rgb565(240, 246, 250));
+  ui->drawPixel(67, 114, rgb565(240, 246, 250));
+  ui->drawPixel(68, 116, rgb565(240, 246, 250));
+  ui->drawPixel(68, 118, rgb565(240, 246, 250));
+  ui->drawPixel(67, 120, rgb565(240, 246, 250));
+  // 播放 / 暂停图标
+  if (playing) {
+    ui->fillTriangle(92, 112, 92, 121, 101, 117, rgb565(240, 246, 250));
+  } else {
+    ui->fillRect(92, 112, 3, 10, rgb565(250, 224, 120));
+    ui->fillRect(97, 112, 3, 10, rgb565(250, 224, 120));
+  }
+  char volText[16];
+  snprintf(volText, sizeof(volText), "VOL %d%%", clampInt((int)(level * 100.0f + 0.5f), 0, 100));
+  drawPxF(153, 113, volText, rgb565(246, 250, 252), bar, 1.0f, lgfx::textdatum_t::top_right);
+}
+
+// 22：DJ MIX（黑粉霓虹控制台 + 双打碟盘 + 中央推子 + 时间牌 + VOL 胶囊 + 迷你频谱 + 歌词 + 进度）
+static void musDjDeck(int px, int py, float ang) {
+  ui->fillRoundRect(px, py, 56, 53, 3, rgb565(150, 36, 88));
+  ui->drawRoundRect(px, py, 56, 53, 3, rgb565(72, 20, 46));
+  ui->drawRoundRect(px + 1, py + 1, 54, 51, 3, rgb565(206, 58, 120));
+  static const int dotPos[4][2] = { {4, 4}, {50, 4}, {4, 47}, {50, 47} };
+  for (int i = 0; i < 4; i++) ui->fillRect(px + dotPos[i][0], py + dotPos[i][1], 2, 2, rgb565(250, 110, 182));
+  const int cx = px + 28, cy = py + 26;
+  ui->fillCircle(cx, cy, 22, rgb565(26, 16, 30));
+  for (int rr = 20; rr > 8; rr -= 3) {
+    ui->drawCircle(cx, cy, rr, ((rr / 3) & 1) ? rgb565(46, 28, 54) : rgb565(36, 22, 44));
+  }
+  musDiscSheen(cx, cy, 22, ang, 6.0f, rgb565(86, 52, 142), rgb565(148, 100, 214), rgb565(246, 232, 255));
+  ui->drawCircle(cx, cy, 18, rgb565(40, 24, 48));
+  ui->drawCircle(cx, cy, 13, rgb565(40, 24, 48));
+  ui->drawCircle(cx, cy, 22, rgb565(58, 34, 70));
+  ui->fillCircle(cx, cy, 8, rgb565(22, 14, 26));
+  ui->drawCircle(cx, cy, 8, rgb565(206, 52, 116));
+  ui->drawCircle(cx, cy, 6, rgb565(112, 30, 68));
+  ui->fillCircle(cx, cy, 2, rgb565(50, 26, 54));
+  ui->drawPixel(cx, cy, rgb565(236, 220, 246));
+}
+
+static void drawMusicStyle22(uint32_t now, bool playing, int pct, const char* t1, const char* t2, float beat, float level) {
+  const uint16_t bg = rgb565(8, 5, 10);
+  const uint16_t pink = rgb565(238, 44, 124);
+  const uint16_t pinkDim = rgb565(120, 28, 70);
+  const uint16_t palePink = rgb565(250, 196, 224);
+  const uint16_t yellow = rgb565(240, 214, 96);
+  const uint16_t white = rgb565(246, 242, 252);
+  const bool showSpec = musicShow(MV_SPECTRUM);
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  ui->drawRoundRect(1, 1, 158, 126, 6, pink);
+  ui->drawRoundRect(2, 2, 156, 124, 5, rgb565(96, 22, 58));
+  // 顶部条：有曲名 / 歌手时显示文字，否则显示装饰图标带（还原参考图）
+  if (musicShow(MV_TITLE) || musicShow(MV_ARTIST)) {
+    musMiniNote(4, 5, pink);
+    musTitle(now, 15, 4, 62, 12, white, bg, 0);
+    ui->fillRect(79, 6, 1, 8, pinkDim);
+    musArtist(now, 83, 4, 72, 12, palePink, bg, 2);
+  } else {
+    static const int sepX[4] = { 30, 58, 90, 122 };
+    for (int i = 0; i < 4; i++) ui->fillRect(sepX[i], 5, 1, 12, pinkDim);
+    musMiniNote(12, 6, pink);
+    drawMusicNote(38, 6, palePink, bg);
+    musMiniNote(60, 6, pink);
+    musMiniNote(68, 4, palePink);
+    musMiniNote(98, 6, pink);
+    drawMusicNote(128, 6, pink, bg);
+    musMiniNote(146, 6, palePink);
+  }
+  ui->fillRect(4, 20, 152, 1, rgb565(150, 34, 84));
+  // DECK A / MIX / DECK B 标签行
+  const uint16_t lblBg = rgb565(22, 8, 24);
+  ui->fillRoundRect(5, 22, 56, 10, 2, lblBg);
+  ui->drawRoundRect(5, 22, 56, 10, 2, pinkDim);
+  drawPxF(8, 23, "DECK A", white, lblBg, 1.0f);
+  ui->fillRoundRect(99, 22, 56, 10, 2, lblBg);
+  ui->drawRoundRect(99, 22, 56, 10, 2, pinkDim);
+  drawPxF(152, 23, "DECK B", white, lblBg, 1.0f, lgfx::textdatum_t::top_right);
+  drawPxF(80, 23, "MIX", yellow, bg, 1.0f, lgfx::textdatum_t::top_center);
+  // 双打碟盘（共享同一旋转角，右盘偏转 90°）
+  static float djAngle = 0.0f;
+  static uint32_t djLastAt = 0;
+  if (djLastAt == 0) djLastAt = now;
+  uint32_t ddt = (uint32_t)(now - djLastAt);
+  djLastAt = now;
+  if (ddt > 80UL) ddt = 80UL;
+  if (playing) {
+    djAngle += (float)ddt * (0.0009f + level * 0.0018f + beat * 0.0006f);
+    if (djAngle > 6.2831853f) djAngle -= 6.2831853f;
+  }
+  musDjDeck(5, 32, 0.7853982f + djAngle);
+  musDjDeck(99, 32, 0.7853982f + djAngle + 1.5707963f);
+  // 中央混音台：两列推子（左推子跟低频、右推子跟高频）
+  ui->fillRoundRect(63, 32, 34, 53, 2, rgb565(16, 8, 18));
+  ui->drawRoundRect(63, 32, 34, 53, 2, rgb565(100, 26, 62));
+  {
+    const float lowAvg = musRangeAvg(0, 5);
+    const float highAvg = musRangeAvg(10, 15);
+    for (int fi = 0; fi < 2; fi++) {
+      const int fx = (fi == 0) ? 73 : 87;
+      for (int yy = 40; yy <= 80; yy += 4) ui->fillRect(fx - 3, yy, 7, 1, rgb565(84, 32, 70));
+      ui->fillRect(fx, 38, 1, 43, rgb565(170, 56, 116));
+      const float avg = (fi == 0) ? lowAvg : highAvg;
+      const int fy = clampInt(38 + musRound((1.0f - avg) * 38.0f), 38, 80);
+      ui->fillRoundRect(fx - 4, fy - 2, 9, 5, 1, rgb565(230, 226, 236));
+      ui->fillRect(fx - 3, fy - 1, 7, 1, rgb565(170, 160, 180));
+      ui->fillRect(fx - 3, fy + 1, 7, 1, rgb565(118, 108, 132));
+    }
+    ui->fillRect(78, 81, 2, 1, yellow);
+    ui->fillRect(82, 81, 2, 1, yellow);
+  }
+  // 时间牌：左 t1 / 右 t2（关闭时间位时左牌显示播放状态）
+  const uint16_t tile = rgb565(22, 10, 24);
+  ui->fillRoundRect(5, 86, 56, 10, 2, tile);
+  ui->drawRoundRect(5, 86, 56, 10, 2, rgb565(226, 58, 124));
+  ui->fillRect(8, 89, 4, 4, rgb565(156, 98, 236));
+  if (musicShow(MV_TIMES)) {
+    drawPxF(15, 87, t1, white, tile, 1.0f);
+  } else if (playing) {
+    ui->fillTriangle(15, 87, 15, 94, 21, 91, white);
+    drawPxF(24, 87, "PLAY", white, tile, 1.0f);
+  } else {
+    ui->fillRect(15, 87, 2, 7, yellow);
+    ui->fillRect(19, 87, 2, 7, yellow);
+    drawPxF(24, 87, "PAUSE", yellow, tile, 1.0f);
+  }
+  ui->fillRoundRect(99, 86, 56, 10, 2, tile);
+  ui->drawRoundRect(99, 86, 56, 10, 2, rgb565(226, 58, 124));
+  ui->fillRect(102, 89, 4, 4, rgb565(156, 98, 236));
+  if (musicShow(MV_TIMES)) drawPxF(109, 87, t2, white, tile, 1.0f);
+  ui->fillRect(144, 89, 1, 4, rgb565(238, 206, 92));
+  ui->fillRect(147, 87, 1, 6, rgb565(238, 206, 92));
+  ui->fillRect(150, 89, 1, 4, rgb565(238, 206, 92));
+  // 底部：左右迷你频谱盒 + 中央 VOL 胶囊（真实电平 + 播放图标）
+  const uint16_t mb = rgb565(18, 8, 20);
+  const uint16_t mbd = rgb565(98, 40, 100);
+  for (int side = 0; side < 2; side++) {
+    const int bx = (side == 0) ? 5 : 121;
+    ui->fillRoundRect(bx, 98, 34, 12, 2, mb);
+    ui->drawRoundRect(bx, 98, 34, 12, 2, mbd);
+    for (int i = 0; i < 6; i++) {
+      const int h = showSpec ? (1 + musRound(musBandUnit(i * 3) * 7.0f)) : 1;
+      const uint16_t col = !showSpec ? rgb565(70, 40, 74) : ((i < 2) ? yellow : ((i < 4) ? pink : palePink));
+      ui->fillRect(bx + 4 + i * 4, 109 - h, 2, h, col);
+    }
+  }
+  const uint16_t pill = rgb565(22, 10, 24);
+  ui->fillRoundRect(43, 98, 74, 12, 2, pill);
+  ui->drawRoundRect(43, 98, 74, 12, 2, pink);
+  if (playing) {
+    ui->fillTriangle(48, 101, 48, 107, 54, 104, yellow);
+  } else {
+    ui->fillRect(48, 101, 2, 6, yellow);
+    ui->fillRect(52, 101, 2, 6, yellow);
+  }
+  char volText[16];
+  snprintf(volText, sizeof(volText), "VOL %d%%", clampInt((int)(level * 100.0f + 0.5f), 0, 100));
+  drawPxF(58, 100, volText, white, pill, 1.0f);
+  // 歌词（关闭歌词位时中间显示播放状态）
+  musLyric(now, 6, 111, 148, 12, palePink, bg);
+  if (!musicShow(MV_LYRICS)) {
+    drawPxF(80, 112, playing ? "PLAY" : "PAUSE", playing ? palePink : yellow, bg, 1.0f, lgfx::textdatum_t::top_center);
+  }
+  // 底部霓虹进度线
+  if (musicShow(MV_PROGRESS)) {
+    ui->fillRect(7, 124, 146, 2, rgb565(58, 20, 44));
+    const int fw = (146 * clampInt(pct, 0, 100)) / 100;
+    if (fw > 0) {
+      ui->fillRect(7, 124, fw, 2, pink);
+      ui->fillRect(clampInt(7 + fw - 1, 7, 7 + 146 - 2), 123, 2, 4, white);
+    }
+  }
+}
+
 static void drawMusicPage(uint32_t now) {
   const uint16_t pink = rgb565(255, 96, 170);
   drawBackdrop();
@@ -11814,6 +12557,11 @@ static void drawMusicPage(uint32_t now) {
   if (musicStyle == 15) { drawMusicStyle15(now, playing, pct, t1, t2, beat, level); return; }
   if (musicStyle == 16) { drawMusicStyle16(now, playing, pct, t1, t2, beat, level); return; }
   if (musicStyle == 17) { drawMusicStyle17(now, playing, pct, t1, t2, beat, level); return; }
+  if (musicStyle == 18) { drawMusicStyle18(now, playing, pct, t1, t2, beat, level); return; }
+  if (musicStyle == 19) { drawMusicStyle19(now, playing, pct, t1, t2, beat, level); return; }
+  if (musicStyle == 20) { drawMusicStyle20(now, playing, pct, t1, t2, beat, level); return; }
+  if (musicStyle == 21) { drawMusicStyle21(now, playing, pct, t1, t2, beat, level); return; }
+  if (musicStyle == 22) { drawMusicStyle22(now, playing, pct, t1, t2, beat, level); return; }
 
   // ===== 样式 0（默认）：流光唱片（旋转黑胶 + 环形真实频谱 + 节拍光晕 + 平滑歌词 + 进度） =====
   const int vx = 29, vy = 34, vr = 15;
