@@ -187,6 +187,26 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.11.0 新增（收音机 FM 模式：新增第 9 页 + 4 套主题界面 + 手动调频 / 后台播放 / 音乐页频谱联动，protocol 14 / CONFIG_VERSION 5）：
+ *   - ESP32-S3 无射频硬件：收音机模式为 WiFi 网络电台——设备端提供 FM 频率刻度（严格限制在合法 FM 广播频段 87.5–108.0MHz，
+ *     步进 0.1MHz）与 14 个北京地区真实 FM 频率映射的公开网络电台表，pc-agent 通过 Windows MediaPlayer 播放到电脑默认音响；
+ *   - 新增第 9 页「收音机 FM」（DPAGE_RADIO=8，DISP page=radio，pages 8 -> 9）：4 套主题界面
+ *     （0 经典调频 VFD 刻度盘 / 1 复古收音机 / 2 霓虹电台 / 3 极简大字），收音机页旋转编码器直接调频（0.1MHz/格）；
+ *   - 后台播放：radioOn / radioFreq / radioStyle / radioVol 保存到 NVS，切页 / 菜单 / 双屏常驻时状态保持，pc-agent 持续播放；
+ *   - 音乐页频谱联动：pc-agent 用 WASAPI 回环采集电台音频的 16 段频谱 / 电平 / 节拍，按原 MUSIC UDP 20780 包发送，
+ *     音乐中心 23 套样式与收音机主题、RGB 音乐律动都跟随真实电台音频律动（标题显示电台名，歌手显示 FM 频率）；
+ *   - 串口：RADIO? 查询、RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100，
+ *     pc-agent 回传 RADIOSTAT st=connecting|playing|error|stopped[;msg=..]；DISP? 追加 radioOn / radioFreq / radioStation /
+ *     radioStyle / radioStyleName / radioVolume / radioPcState；INFO? 追加 radioStations / radioStyles / display.pages=9，caps 追加 radio；
+ *   - 收音机控制按键动作（追加在自定义动作 18..37 之后，既有动作编号 0..37 不变）：38 收音机 播放/暂停（开 ↔ 停）、
+ *     39 收音机 播放、40 收音机 暂停、41 收音机 上一台、42 收音机 下一台；可在配置工具把任意按键 / 编码器按键动作设为
+ *     「收音机：播放/暂停」等（不产生 HID 输出，不受 HID 锁定影响，任意页面 / 模式下按到即生效，radioOn 持久化 +
+ *     pc-agent 自动播放 / 停止）；收音机页上编码器单击（按键动作保持「无动作」时）也切换 播放/暂停；INFO? 追加
+ *     radioKeyActions[{id:38..42,name:..}]；
+ *   - 配置工具新增「收音机 FM」卡片（播放 / 停止、调频滑杆与电台列表、上一台 / 下一台、主题、音量、状态），按键动作下拉新增
+ *     收音机 5 个动作，配置导出 / 导入同步；
+ *   - NVS 新增 radioOn / radioFreq / radioStyle / radioVol（均为追加键）。
+ *
  * v5.10.12 新增（副屏颜色校准：RGB 增益 + 红蓝互换 + 反色，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 两块 ST7735S 来自不同批次时面板色温 / 白平衡 / 红蓝顺序可能不同，同一帧像素观感颜色不一致；
  *   - 副屏（tft2）独立校准：RGB 三通道增益 50..150%（默认 100/100/100，查表作用于推给副屏的整帧像素），
@@ -303,9 +323,9 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.12"
+#define FW_VERSION "5.11.0"
 #define FW_BUILD   "2026-12-27"
-#define FW_PROTOCOL 13
+#define FW_PROTOCOL 14
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
 struct AnimStoreHeader;   // v5.10.1/v5.10.12：离线动画文件头前向声明，确保自动生成的函数原型出现在结构体定义之前也能编译
@@ -330,6 +350,10 @@ void cmdPcStats(const String& args);
 void cmdWeather(const String& args);
 void cmdDisp(const String& args);
 void cmdAnimStream(const String& args);
+void cmdRadioQuery();
+void cmdRadio(const String& args);
+void cmdRadioStat(const String& args);
+static void drawRadioPage(uint32_t now);
 void cmdAnimClear();
 void cmdAnimStoreQuery();
 void cmdFsQuery();
@@ -518,6 +542,11 @@ struct KeyMap {
 const uint8_t BUILTIN_ACTION_COUNT = 18;
 const uint8_t CUSTOM_MACRO_MAX = 20;
 const uint8_t CUSTOM_ACTION_BASE = BUILTIN_ACTION_COUNT;
+// v5.11.0：收音机控制动作（播放/暂停 / 播放 / 暂停 / 上一台 / 下一台）。追加在自定义动作（18..37）之后，
+// 既有动作编号 0..37 完全不变，旧 NVS 配置里保存的动作值无需迁移即可继续使用。
+const uint8_t RADIO_ACTION_BASE = CUSTOM_ACTION_BASE + CUSTOM_MACRO_MAX;   // 38
+const uint8_t RADIO_ACTION_COUNT = 5;                                      // 38..42
+const uint8_t ACTION_TOTAL_COUNT = RADIO_ACTION_BASE + RADIO_ACTION_COUNT; // 43
 
 struct CustomMacro {
   uint8_t mods;
@@ -670,7 +699,8 @@ enum DisplayPage : uint8_t {
   DPAGE_GAME    = 5,   // 游戏中心（仅 MODE_GAMEPAD）：DiRT / 欧卡2 / CS2
   DPAGE_MUSIC   = 6,   // v5.4 音乐模式：歌名 / 歌手 / 歌词 / 进度（pc-agent UDP 20780）
   DPAGE_CLOCK   = 7,   // v5.4 时钟模式：4 种样式 + 日期 / 星期 / 农历 / 节假日 / 秒表 / 倒计时
-  DPAGE_COUNT   = 8
+  DPAGE_RADIO   = 8,   // v5.11.0 收音机 FM：WiFi 网络电台 + FM 频率刻度（87.5–108.0MHz）+ 4 套主题 + 后台播放
+  DPAGE_COUNT   = 9
 };
 
 struct PcStats {
@@ -1732,7 +1762,7 @@ uint32_t encSwSingleAt = 0;          // 最近一次短按松开的时刻
 int8_t encSwSingleMode = -1;         // 第一下按下时所在的模式（执行动作时用）
 uint8_t encSwClickCount = 0;         // v5.10.0：连续短按次数（1/2/3 连击）
 
-const int ACTION_NONE = BUILTIN_ACTION_COUNT - 1;
+const int ACTION_NONE = 17;   // 无动作：固定为 17（不随新增收音机动作改变，旧配置中 17 = 关闭）
 
 void initAdvancedStates() {
   for (int i = 0; i < 10; i++) {
@@ -1755,7 +1785,7 @@ void saveCustomConfigNVS();
 // ================= 串口发送队列 =================
 // 不直接 Serial.print，避免大段 JSON 阻塞按键扫描，
 // 同时保证事件日志和配置响应不会互相插行。
-static const size_t TX_CAP = 6144;
+static const size_t TX_CAP = 10240;   // v5.11.0：INFO? 追加 radioStations / radioStyles 后 JSON 约 5.8KB，从 6144 扩到 10240
 static char txBuf[TX_CAP];
 static size_t txHead = 0;
 static size_t txTail = 0;
@@ -1793,6 +1823,195 @@ static void txEventf(const char* fmt, ...) {
 static void txJson(const String& json) { txLine(String("JSON:") + json); }
 static void txOk() { txLine("OK"); }
 static void txErr(const char* msg) { txLine(String("ERR:") + msg); }
+
+// ================= v5.11.0 收音机 FM（WiFi 网络电台 + FM 频率刻度；仅合法 FM 广播频段 87.5–108.0MHz） =================
+// ESP32-S3 无射频硬件：收音机模式由 pc-agent 拉取合法公开网络电台流并通过电脑默认音响播放（WinRT MediaPlayer）；
+// 设备端提供 FM 调谐刻度（87.5–108.0MHz，步进 0.1MHz，严格限制在合法 FM 广播频段内）、14 个北京地区真实 FM 频率映射的
+// 公开网络电台表、4 套主题界面与后台播放状态；电台音频的 16 段频谱 / 电平 / 节拍由 pc-agent WASAPI 回环采集后经
+// UDP 20780 原音乐遥测包回传，驱动收音机主题、音乐中心 23 套样式与 RGB 音乐律动。
+const uint8_t  RADIO_STYLE_COUNT = 4;      // 0 经典调频 / 1 复古收音机 / 2 霓虹电台 / 3 极简大字
+const uint16_t RADIO_FREQ_MIN_X10 = 875;   // 87.5 MHz（合法 FM 广播频段下限）
+const uint16_t RADIO_FREQ_MAX_X10 = 1080;  // 108.0 MHz（合法 FM 广播频段上限）
+const uint16_t RADIO_FREQ_DEFAULT_X10 = 1061;
+const uint8_t  RADIO_VOL_DEFAULT = 80;
+struct RadioStation {
+  uint16_t freqX10;        // 频率 ×10（876 = 87.6MHz）
+  const char* name;        // 中文台名（UTF-8）
+  const char* url;         // 公开网络电台流地址（pc-agent 用 Windows MediaPlayer 播放）
+};
+static const RadioStation RADIO_STATIONS[] = {
+  {  876, "北京文艺广播", "https://brtv-radiolive.rbc.cn/alive/fm876.m3u8" },
+  {  900, "音乐之声",     "https://ngcdn001.cnr.cn/live/yyzs/index.m3u8" },
+  {  905, "环球资讯广播", "http://sk.cri.cn/905.m3u8" },
+  {  945, "北京新闻广播", "https://brtv-radiolive.rbc.cn/alive/fm945.m3u8" },
+  {  966, "经济之声",     "https://ngcdn001.cnr.cn/live/jjzs/index.m3u8" },
+  {  974, "北京音乐广播", "https://brtv-radiolive.rbc.cn/alive/fm974.m3u8" },
+  {  996, "中国交通广播", "https://ngcdn001.cnr.cn/live/gsgljtgb/index.m3u8" },
+  { 1006, "京津冀之声",   "https://brtv-radiolive.rbc.cn/alive/fm1006.m3u8" },
+  { 1018, "经典音乐广播", "https://ngcdn001.cnr.cn/live/dszs/index.m3u8" },
+  { 1039, "北京交通广播", "https://brtv-radiolive.rbc.cn/alive/fm1039.m3u8" },
+  { 1044, "老年之声",     "https://ngcdn001.cnr.cn/live/lnzs/index.m3u8" },
+  { 1061, "中国之声",     "https://ngcdn001.cnr.cn/live/zgzs/index.m3u8" },
+  { 1066, "文艺之声",     "https://ngcdn001.cnr.cn/live/wyzs/index.m3u8" },
+  { 1073, "北京城市广播", "https://brtv-radiolive.rbc.cn/alive/fm1073.m3u8" },
+};
+const uint8_t RADIO_STATION_COUNT = (uint8_t)(sizeof(RADIO_STATIONS) / sizeof(RADIO_STATIONS[0]));
+
+bool     radioOn = false;                        // NVS radioOn：电台播放总开关（后台保持，切页 / 菜单不停止）
+uint16_t radioFreqX10 = RADIO_FREQ_DEFAULT_X10;  // NVS radioFreq：当前频率 ×10（875..1080）
+uint8_t  radioStyle = 0;                         // NVS radioStyle：主题界面 0..RADIO_STYLE_COUNT-1
+uint8_t  radioVolume = RADIO_VOL_DEFAULT;        // NVS radioVol：电脑端电台音量 0..100
+uint8_t  radioPcState = 0;                       // pc-agent 回传：0 空闲/已停止 1 连接中 2 播放中 3 出错
+uint32_t radioPcStateAt = 0;                     // 最近一次状态变化 / 回传时间（millis）
+char     radioPcMsg[48] = "";                    // pc-agent 回传的错误 / 状态说明
+
+const char* radioStyleNameCn(int style) {
+  switch (style) {
+    case 1: return "复古收音机";
+    case 2: return "霓虹电台";
+    case 3: return "极简大字";
+    default: return "经典调频";
+  }
+}
+// v5.11.0：收音机控制动作名称（动作编号 38..42 = RADIO_ACTION_BASE + 0..4）
+const char* radioKeyActionNameCn(int code) {
+  switch (code) {
+    case 0: return "收音机 播放/暂停";
+    case 1: return "收音机 播放";
+    case 2: return "收音机 暂停";
+    case 3: return "收音机 上一台";
+    case 4: return "收音机 下一台";
+    default: return "";
+  }
+}
+static int radioStationIdx() {
+  for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
+    if (RADIO_STATIONS[i].freqX10 == radioFreqX10) return i;
+  }
+  return -1;
+}
+static bool radioFreqHasStation(uint16_t f) {
+  for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
+    if (RADIO_STATIONS[i].freqX10 == f) return true;
+  }
+  return false;
+}
+static const char* radioStationName() {
+  const int idx = radioStationIdx();
+  return idx >= 0 ? RADIO_STATIONS[idx].name : "无电台";
+}
+static const char* radioPcStateName(uint8_t st) {
+  switch (st) {
+    case 1: return "connecting";
+    case 2: return "playing";
+    case 3: return "error";
+    default: return "stopped";
+  }
+}
+static const char* radioStateShortCn() {
+  if (!radioOn) return "已停止";
+  if (radioStationIdx() < 0) return "无电台";
+  if (radioPcState == 2) return "播放中";
+  if (radioPcState == 3) return "播放失败";
+  if (radioPcState == 1) return ((uint32_t)(millis() - radioPcStateAt) > 8000UL) ? "等待电脑端" : "连接中...";
+  return "等待电脑端";
+}
+static void radioFormatFreq(char* out, size_t n) {
+  snprintf(out, n, "%u.%u", (unsigned)(radioFreqX10 / 10), (unsigned)(radioFreqX10 % 10));
+}
+static void radioMarkDirty() {
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  secondDirty = true;
+}
+void radioApplyFreq(uint16_t f) {
+  if (f < RADIO_FREQ_MIN_X10) f = RADIO_FREQ_MIN_X10;
+  if (f > RADIO_FREQ_MAX_X10) f = RADIO_FREQ_MAX_X10;
+  if (f == radioFreqX10) return;
+  radioFreqX10 = f;
+  prefs.putUShort("radioFreq", radioFreqX10);
+  radioPcState = (radioOn && radioStationIdx() >= 0) ? 1 : 0;
+  radioPcStateAt = millis();
+  radioPcMsg[0] = '\0';
+  radioMarkDirty();
+  char fb[10];
+  radioFormatFreq(fb, sizeof(fb));
+  txEventf("RADIO:FREQ=%s", fb);
+}
+static uint16_t radioSeekTarget(int dir) {
+  const int n = (int)RADIO_STATION_COUNT;
+  if (n <= 0) return radioFreqX10;
+  int target = -1;
+  if (dir >= 0) {
+    for (int i = 0; i < n; i++) { if (RADIO_STATIONS[i].freqX10 > radioFreqX10) { target = i; break; } }
+    if (target < 0) target = 0;
+  } else {
+    for (int i = n - 1; i >= 0; i--) { if (RADIO_STATIONS[i].freqX10 < radioFreqX10) { target = i; break; } }
+    if (target < 0) target = n - 1;
+  }
+  return RADIO_STATIONS[target].freqX10;
+}
+void radioSeekStation(int dir) {
+  radioApplyFreq(radioSeekTarget(dir));
+}
+void radioSetOn(bool on) {
+  if (radioOn == on) return;
+  radioOn = on;
+  prefs.putBool("radioOn", radioOn);
+  radioPcState = (radioOn && radioStationIdx() >= 0) ? 1 : 0;
+  radioPcStateAt = millis();
+  radioPcMsg[0] = '\0';
+  radioMarkDirty();
+  txEvent(radioOn ? "RADIO:ON=1" : "RADIO:ON=0");
+}
+void radioSetStyle(int style) {
+  style %= (int)RADIO_STYLE_COUNT;
+  if (style < 0) style += (int)RADIO_STYLE_COUNT;
+  if (style == (int)radioStyle) return;
+  radioStyle = (uint8_t)style;
+  prefs.putUChar("radioStyle", radioStyle);
+  radioMarkDirty();
+}
+void radioSetVolume(int vol) {
+  if (vol < 0) vol = 0;
+  if (vol > 100) vol = 100;
+  if (vol == (int)radioVolume) return;
+  radioVolume = (uint8_t)vol;
+  prefs.putUChar("radioVol", radioVolume);
+  radioMarkDirty();
+}
+// v5.11.0：收音机控制动作（按键 / 编码器按键动作 38..42；不产生 HID 输出）
+//   code 0 播放/暂停（开 ↔ 停）| 1 播放（恢复）| 2 暂停（停止）| 3 上一电台 | 4 下一电台
+// 电台为直播流：「暂停」= 停止并释放电脑端 MediaPlayer，「播放」= 重新连接当前电台；
+// 当前频率没有电台时自动跳到下一电台再播放（与电台表循环一致）。
+void radioKeyAction(int code) {
+  switch (code) {
+    case 0:
+      if (radioOn) radioSetOn(false);
+      else {
+        if (radioStationIdx() < 0) radioSeekStation(1);
+        radioSetOn(true);
+      }
+      break;
+    case 1:
+      if (radioStationIdx() < 0) radioSeekStation(1);
+      radioSetOn(true);
+      break;
+    case 2:
+      radioSetOn(false);
+      break;
+    case 3:
+      radioSeekStation(-1);
+      break;
+    case 4:
+      radioSeekStation(1);
+      break;
+    default:
+      break;
+  }
+  radioMarkDirty();
+  txEventf("RADIO:KEY=%d;ON=%d", code, radioOn ? 1 : 0);
+}
 
 void serialPump() {
   if (txHead == txTail) return;
@@ -1935,7 +2154,8 @@ String jsonEscape(const char* s) {
 }
 
 bool validAction(int value) {
-  return value >= 0 && value < (BUILTIN_ACTION_COUNT + CUSTOM_MACRO_MAX);
+  // 0..17 内置动作（17 = 无动作）| 18..37 自定义快捷动作 | 38..42 v5.11.0 收音机控制动作
+  return value >= 0 && value < (int)ACTION_TOTAL_COUNT;
 }
 
 bool validEncAction(int value) {
@@ -2026,6 +2246,11 @@ void executeCustomMacro(int index) {
 }
 
 void executeAction(int action) {
+  // v5.11.0：收音机控制动作（38..42）——不产生 HID 输出，不受 HID 锁定影响，任意模式下按到即生效
+  if (action >= RADIO_ACTION_BASE && action < ACTION_TOTAL_COUNT) {
+    radioKeyAction(action - RADIO_ACTION_BASE);
+    return;
+  }
   if (hidLocked) { hidLockedHint(); return; }
   if (action >= CUSTOM_ACTION_BASE && action < CUSTOM_ACTION_BASE + CUSTOM_MACRO_MAX) {
     executeCustomMacro(action - CUSTOM_ACTION_BASE);
@@ -2701,7 +2926,7 @@ bool sceneApplyForExe(const String& exeRaw) {
   if (!target.length()) target = "default";
   if (!target.length() || target == activeProfile || !profileExists(target)) return false;
   bool ok = profileLoad(target);
-  if (ok) Serial.printf("[SCENE] %s -> profile %s\n", exe.c_str(), target.c_str());
+  if (ok) txEventf("[SCENE] %s -> profile %s", exe.c_str(), target.c_str());
   return ok;
 }
 
@@ -3039,7 +3264,7 @@ void assistantStart() {
     j += "\",\"page\":";
     j += String((int)disp.page);
     j += ",\"pageName\":\"";
-    j += (disp.page == DPAGE_PC ? "pc" : disp.page == DPAGE_WEATHER ? "weather" : disp.page == DPAGE_ANIM ? "anim" : disp.page == DPAGE_NET ? "net" : disp.page == DPAGE_GAME ? "game" : disp.page == DPAGE_MUSIC ? "music" : disp.page == DPAGE_CLOCK ? "clock" : "status");
+    j += (disp.page == DPAGE_PC ? "pc" : disp.page == DPAGE_WEATHER ? "weather" : disp.page == DPAGE_ANIM ? "anim" : disp.page == DPAGE_NET ? "net" : disp.page == DPAGE_GAME ? "game" : disp.page == DPAGE_MUSIC ? "music" : disp.page == DPAGE_CLOCK ? "clock" : disp.page == DPAGE_RADIO ? "radio" : "status");
     j += "\",\"bright\":";
     j += String((int)disp.brightness);
     j += ",\"pomodoro\":";
@@ -3055,8 +3280,9 @@ void assistantStart() {
     int page = -1;
     if (v == "next" || v == "prev") {
       int cur = (int)disp.page;
-      for (int k = 1; k <= 8; k++) {
-        int c = (cur + (v == "next" ? k : 8 - k)) % 8;
+      const int pcnt = (int)DPAGE_COUNT;
+      for (int k = 1; k <= pcnt; k++) {
+        int c = (cur + (v == "next" ? k : pcnt - k)) % pcnt;
         if (c == DPAGE_GAME && currentMode != MODE_GAMEPAD) continue;
         page = c; break;
       }
@@ -3068,8 +3294,9 @@ void assistantStart() {
     else if (v == "game") page = DPAGE_GAME;
     else if (v == "music") page = DPAGE_MUSIC;
     else if (v == "clock") page = DPAGE_CLOCK;
+    else if (v == "radio") page = DPAGE_RADIO;
     else page = v.toInt();
-    if (page < 0 || page > 7 || (page == DPAGE_GAME && currentMode != MODE_GAMEPAD)) {
+    if (page < 0 || page >= (int)DPAGE_COUNT || (page == DPAGE_GAME && currentMode != MODE_GAMEPAD)) {
       assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"bad page\"}");
       return;
     }
@@ -3165,7 +3392,7 @@ void assistantStart() {
   }
   assistantWeb.begin();
   assistantStarted = true;
-  Serial.printf("[ASSIST] HTTP server started: http://%s/\n", WiFi.localIP().toString().c_str());
+  txEventf("[ASSIST] HTTP server started: http://%s/", WiFi.localIP().toString().c_str());   // v5.11.0：走发送队列，避免插进正在发送的 JSON 响应
 }
 void assistantStop() {
   if (!assistantStarted) return;
@@ -3429,7 +3656,9 @@ void processEncoderRotation(uint32_t now) {
   // v5.5：时钟工具全屏界面（秒表/倒计时）内旋转不产生 HID、不做菜单导航
   const bool inClockTool = (uiMode == UI_NORMAL && clockToolView != 0);
   const bool menuNav = (uiMode != UI_NORMAL);
-  if (mIdx < 0 && !menuNav && !inClockTool) {
+  // v5.11.0：收音机页旋转编码器 = 手动调频（87.5–108.0MHz，0.1MHz/格），不产生 HID 输出
+  const bool radioPageTune = (uiMode == UI_NORMAL && clockToolView == 0 && disp.page == DPAGE_RADIO);
+  if (mIdx < 0 && !menuNav && !inClockTool && !radioPageTune) {
     noInterrupts();
     encTransitionAccum = 0;
     interrupts();
@@ -3452,6 +3681,18 @@ void processEncoderRotation(uint32_t now) {
 
   // 时钟工具全屏界面：吞掉旋转，不做任何动作
   if (inClockTool) return;
+
+  // v5.11.0：收音机页手动调频（旋转每格 ±0.1MHz，到 87.5 / 108.0 边界钳制；调谐后 pc-agent 自动切台）
+  if (radioPageTune) {
+    int steps = detents;
+    if (steps > 8) steps = 8;
+    if (steps < -8) steps = -8;
+    int nf = (int)radioFreqX10 + steps;
+    if (nf < (int)RADIO_FREQ_MIN_X10) nf = (int)RADIO_FREQ_MIN_X10;
+    if (nf > (int)RADIO_FREQ_MAX_X10) nf = (int)RADIO_FREQ_MAX_X10;
+    radioApplyFreq((uint16_t)nf);
+    return;
+  }
 
   // 屏幕系统菜单打开时：旋转只用于菜单选择 / 调值，不产生任何 HID 输出。
   // 菜单里按“每格一步”处理，不做加速倍率，方便精确选择。
@@ -3899,9 +4140,9 @@ void cmdInfo() {
   j += ",\"bootAnim\":true,\"bootStyle\":"; j += String((int)bootStyle);
   j += ",\"bootStyleName\":\""; j += bootStyleNameCn(bootStyle); j += "\"";
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
-  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8,\"second\":true}";
+  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":9,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -3998,6 +4239,27 @@ void cmdInfo() {
 #endif
     j += ",\"rgbShare\":\""; j += share; j += "\"";
   }
+  // v5.11.0：收音机 FM（主题列表 / 电台表：频率为北京地区真实 FM 频率，严格位于 87.5–108.0MHz 合法广播频段）
+  j += ",\"radioStyles\":[";
+  for (int i = 0; i < (int)RADIO_STYLE_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += radioStyleNameCn(i); j += "\"}";
+  }
+  j += "],\"radioStations\":[";
+  for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
+    if (i) j += ",";
+    const uint16_t f = RADIO_STATIONS[i].freqX10;
+    j += "{\"id\":"; j += String(i); j += ",\"freq\":"; j += String((int)(f / 10)); j += "."; j += String((int)(f % 10));
+    j += ",\"freqX10\":"; j += String((int)f); j += ",\"name\":\""; j += RADIO_STATIONS[i].name; j += "\"}";
+  }
+  j += "],\"radioBand\":[87.5,108.0],\"radioStep\":0.1";
+  // v5.11.0：收音机控制动作（按键动作编号 38..42；保持 builtinActions=18 / 自定义动作 18..37 不变）
+  j += ",\"radioKeyActions\":[";
+  for (int i = 0; i < (int)RADIO_ACTION_COUNT; i++) {
+    if (i) j += ",";
+    j += "{\"id\":"; j += String((int)(RADIO_ACTION_BASE + i)); j += ",\"name\":\""; j += radioKeyActionNameCn(i); j += "\"}";
+  }
+  j += "]";
   j += ",\"encActions\":10}";
   txJson(j);
 }
@@ -4362,6 +4624,7 @@ void handleCommand(const String& raw) {
   if (line == "CLOCK?") { cmdClockQuery(); return; }
   if (line == "MUSIC?") { cmdMusicQuery(); return; }
   if (line == "RGB?") { cmdRgbQuery(); return; }
+  if (line == "RADIO?") { cmdRadioQuery(); return; }
   if (line == "PC?") { cmdPcQuery(); return; }
   if (line == "WEA?") { cmdWeatherQuery(); return; }
   if (line == "WX?") { cmdWeatherQuery(); return; }
@@ -4369,7 +4632,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..8|status|pc|weather|anim|net|game|music|clock|radio|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|-1..8|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -4407,6 +4670,8 @@ void handleCommand(const String& raw) {
   if (line.startsWith("CLOCK ")) { cmdClock(line.substring(6)); return; }
   if (line.startsWith("MUSIC ")) { cmdMusic(line.substring(6)); return; }
   if (line.startsWith("RGB ")) { cmdRgb(line.substring(4)); return; }
+  if (line.startsWith("RADIO ")) { cmdRadio(line.substring(6)); return; }
+  if (line.startsWith("RADIOSTAT ")) { cmdRadioStat(line.substring(10)); return; }
   if (line.startsWith("WX ")) { cmdWeatherStyle(line.substring(3)); return; }
   if (line.startsWith("ANIM ")) { cmdAnim(line.substring(5)); return; }
   if (line == "ANIMSTREAM" || line.startsWith("ANIMSTREAM ")) { cmdAnimStream(line.length() > 11 ? line.substring(11) : ""); return; }
@@ -4772,7 +5037,11 @@ void processEncoderSwitchPending(uint32_t now) {
   }
   const int8_t mIdx = encSwSingleMode;
   encSwSingleMode = -1;
-  if (mIdx >= 0 && mIdx < 3) executeAction(encSwActionMode[mIdx]);
+  if (mIdx >= 0 && mIdx < 3) {
+    // v5.11.0：收音机页编码器单击 = 播放/暂停（仅当编码器按键动作保持默认「无动作」时；已自定义动作仍按配置执行）
+    if (encSwActionMode[mIdx] == ACTION_NONE && disp.page == DPAGE_RADIO && clockToolView == 0) radioKeyAction(0);
+    else executeAction(encSwActionMode[mIdx]);
+  }
 }
 
 // 长按编码器中间按键（≥650ms，且物理按键仍按下）：
@@ -5825,6 +6094,10 @@ static const char* encActionShortName(int action) {
 
 // 内置动作中文简称
 static const char* actionShortName(int action) {
+  if (action >= RADIO_ACTION_BASE && action < ACTION_TOTAL_COUNT) {
+    static const char* radioShort[5] = { "电台播停", "电台播放", "电台暂停", "上一电台", "下一电台" };
+    return radioShort[action - RADIO_ACTION_BASE];
+  }
   if (action >= CUSTOM_ACTION_BASE) return "自定义";
   if (action < 0 || action >= BUILTIN_ACTION_COUNT) return "关闭";
   static const char* names[18] = {
@@ -5845,6 +6118,7 @@ static const char* pageTitleCn(int page) {
     case DPAGE_GAME:    return "游戏中心";
     case DPAGE_MUSIC:   return "音乐中心";
     case DPAGE_CLOCK:   return "时钟中心";
+    case DPAGE_RADIO:   return "收音机 FM";
     default:            return "设备概览";
   }
 }
@@ -5860,6 +6134,7 @@ static const char* pageQuickTitleCn(int page) {
     case DPAGE_GAME:    return "游戏中心";
     case DPAGE_MUSIC:   return "音乐设置";
     case DPAGE_CLOCK:   return "时钟设置";
+    case DPAGE_RADIO:   return "收音机设置";
     default:            return "页面设置";
   }
 }
@@ -5874,6 +6149,7 @@ static uint16_t pageAccentColor(int page) {
     case DPAGE_GAME:    return C_ORANGE;
     case DPAGE_MUSIC:   return rgb565(255, 96, 170);
     case DPAGE_CLOCK:   return C_YELLOW;
+    case DPAGE_RADIO:   return C_ORANGE;
     default:            return C_PURPLE;
   }
 }
@@ -5980,6 +6256,7 @@ static const char* pageSubTitleEn(int page) {
     case DPAGE_GAME:    return "GAME CENTER";
     case DPAGE_MUSIC:   return "MUSIC CENTER";
     case DPAGE_CLOCK:   return "CLOCK CENTER";
+    case DPAGE_RADIO:   return "FM RADIO";
     default:            return "PAGE";
   }
 }
@@ -12212,6 +12489,258 @@ static void drawMusicStyle22(uint32_t now, bool playing, int pct, const char* t1
   }
 }
 
+// ================= v5.11.0 收音机 FM 页面（4 套主题界面；频谱来自 pc-agent UDP 20780 回传的电台音频） =================
+static int radioFreqToX(uint16_t freqX10, int x0, int w) {
+  const int span = (int)RADIO_FREQ_MAX_X10 - (int)RADIO_FREQ_MIN_X10;
+  int v = (int)freqX10 - (int)RADIO_FREQ_MIN_X10;
+  if (v < 0) v = 0;
+  if (v > span) v = span;
+  return x0 + (v * w + span / 2) / span;
+}
+static uint16_t radioStatusColor() {
+  if (!radioOn) return C_DIM;
+  if (radioStationIdx() < 0) return C_ORANGE;
+  if (radioPcState == 2) return C_GREEN;
+  if (radioPcState == 3) return C_RED;
+  return C_YELLOW;
+}
+
+static void drawRadioPage(uint32_t now) {
+  const int idx = radioStationIdx();
+  const char* stName = (idx >= 0) ? RADIO_STATIONS[idx].name : "无电台";
+  const char* stShort = radioStateShortCn();
+  const uint16_t stCol = radioStatusColor();
+  const bool playing = (radioOn && idx >= 0 && radioPcState == 2);
+  const bool audioFresh = playing && musicHasTelemetry && (uint32_t)(now - musicLastPacketAt) <= MUSIC_TIMEOUT_MS
+                          && (musicTelemetry.flags & 0x02) && musicAudioActive;
+  const float beat = audioFresh ? (musicBeatSmooth / 255.0f) : 0.0f;
+  char fb[10];
+  radioFormatFreq(fb, sizeof(fb));
+
+  if (radioStyle == 0) {
+    // ===== 0 经典调频：深蓝 VFD 面板 + 琥珀大数字 + 水平刻度盘 + 16 段频谱 =====
+    const uint16_t bg = rgb565(5, 11, 22);
+    const uint16_t panel = rgb565(10, 20, 38);
+    const uint16_t amber = rgb565(255, 176, 56);
+    const uint16_t amberDim = rgb565(122, 84, 30);
+    const uint16_t cyan = rgb565(72, 214, 255);
+    ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+    ui->fillRect(0, 0, TFT_WIDTH, 15, panel);
+    ui->fillRect(0, 15, TFT_WIDTH, 1, amberDim);
+    drawPxF(5, 4, "FM TUNER", amber, panel);
+    ui->fillCircle(60, 7, 2, stCol);
+    drawCn(TFT_WIDTH - 5, 2, stShort, stCol, panel, lgfx::textdatum_t::top_right);
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    ui->setTextColor(amber, bg);
+    ui->drawString(fb, 8, 20);
+    drawPxF(84, 31, "MHz", amberDim, bg);
+    drawPxF(84, 42, "STEREO", (playing || audioFresh) ? cyan : amberDim, bg);
+    drawCn(8, 51, stName, playing ? C_TEXT : C_DIM, bg);
+    // 音量小柱（右上）
+    for (int i = 0; i < 5; i++) {
+      const bool lit = ((int)radioVolume >= (i + 1) * 20);
+      ui->fillRect(TFT_WIDTH - 10, 58 - i * 5, 4, 3, lit ? cyan : rgb565(26, 44, 66));
+    }
+    // 调谐刻度盘（87.5–108.0MHz）
+    const int sx = 12, sw = TFT_WIDTH - 24;
+    ui->fillRect(sx, 78, sw, 1, rgb565(42, 74, 110));
+    for (uint16_t f = 880; f <= 1080; f += 5) {
+      const int tx = radioFreqToX(f, sx, sw - 1);
+      const bool major = (f % 10 == 0);
+      ui->fillRect(tx, 78 - (major ? 5 : 2), 1, major ? 6 : 3, major ? cyan : rgb565(42, 74, 110));
+    }
+    for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
+      const int mx = radioFreqToX(RADIO_STATIONS[i].freqX10, sx, sw - 1);
+      const bool tuned = (RADIO_STATIONS[i].freqX10 == radioFreqX10);
+      ui->fillRect(mx - 1, 81, 3, tuned ? 4 : 2, tuned ? amber : rgb565(58, 96, 136));
+    }
+    const int px = radioFreqToX(radioFreqX10, sx, sw - 1);
+    ui->fillTriangle(px - 4, 65, px + 4, 65, px, 73, amber);
+    ui->fillRect(px - 1, 72, 2, 12, amber);
+    // 16 段频谱
+    const int baseY = 108;
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = 12 + i * 8 + (i / 4);
+      const int h = audioFresh ? musicSpecHeight(i, 16) : 0;
+      const int ph = audioFresh ? musicPeakHeight(i, 16) : 0;
+      const uint16_t col = blend565(cyan, amber, (uint8_t)(i * 255 / 15));
+      ui->fillRect(x, baseY, 6, 1, rgb565(22, 40, 64));
+      if (h > 0) {
+        ui->fillRoundRect(x, baseY - h, 6, h, h >= 4 ? 2 : 1, col);
+        ui->fillRect(x + 1, baseY - h + 1, 2, h > 3 ? h / 2 : 1, blend565(col, C_TEXT, 110));
+      }
+      if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, 6, 1, blend565(col, C_TEXT, 180));
+    }
+    drawPxF(10, 114, "VOL", amberDim, bg);
+    char vb[8];
+    snprintf(vb, sizeof(vb), "%d%%", (int)radioVolume);
+    drawPxF(28, 114, vb, amber, bg);
+    if (radioPcState == 3 && radioPcMsg[0]) {
+      char mb[40];
+      fitUtf8(mb, sizeof(mb), radioPcMsg, 13, true);
+      drawPxF(TFT_WIDTH - 6, 114, mb, C_RED, bg, 1.0f, lgfx::textdatum_t::top_right);
+    } else {
+      drawPxF(TFT_WIDTH - 6, 114, (idx >= 0) ? "SEEK OK" : "NO STATION", (idx >= 0) ? cyan : amberDim, bg, 1.0f, lgfx::textdatum_t::top_right);
+    }
+    return;
+  }
+
+  if (radioStyle == 1) {
+    // ===== 1 复古收音机：木纹机身 + 奶油色刻度窗 + 红色指针 + 扬声器网罩 + 暖色 VU 频谱 =====
+    const uint16_t wood = rgb565(84, 50, 28);
+    const uint16_t woodD = rgb565(56, 32, 18);
+    const uint16_t woodL = rgb565(116, 72, 40);
+    const uint16_t cream = rgb565(232, 214, 178);
+    const uint16_t ink = rgb565(58, 36, 22);
+    const uint16_t red = rgb565(208, 52, 40);
+    const uint16_t amber = rgb565(212, 132, 44);
+    const uint16_t paper = rgb565(244, 230, 198);
+    ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, wood);
+    for (int y = 4; y < TFT_HEIGHT; y += 9) ui->fillRect(0, y, TFT_WIDTH, 1, woodD);
+    ui->fillRect(0, 0, TFT_WIDTH, 3, woodL);
+    // 奶油色刻度窗
+    ui->fillRoundRect(8, 8, 114, 48, 6, cream);
+    ui->drawRoundRect(8, 8, 114, 48, 6, ink);
+    ui->drawRoundRect(10, 10, 110, 44, 5, rgb565(176, 152, 112));
+    drawPxF(14, 12, "FM", ink, cream);
+    drawPxF(94, 12, "MHz", ink, cream);
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    ui->setTextColor(ink, cream);
+    ui->drawString(fb, 20, 19);
+    const int sx0 = 16, sw = 98;
+    ui->fillRect(sx0, 45, sw, 1, ink);
+    for (uint16_t f = 880; f <= 1080; f += 10) {
+      const int tx = radioFreqToX(f, sx0, sw - 1);
+      ui->fillRect(tx, 41, 1, 4, ink);
+    }
+    const int px = radioFreqToX(radioFreqX10, sx0, sw - 1);
+    ui->fillTriangle(px - 3, 47, px + 3, 47, px, 42, red);
+    ui->fillRect(px, 33, 1, 8, red);
+    // 台名 + 状态
+    drawCn(8, 59, stName, paper, wood);
+    ui->fillCircle(63, 74, 2, stCol);
+    drawCn(69, 68, stShort, paper, wood);
+    // 左侧扬声器网罩
+    const int cx = 28, cy = 98, cr = 20;
+    ui->fillCircle(cx, cy, cr, woodD);
+    ui->drawCircle(cx, cy, cr, woodL);
+    ui->fillCircle(cx, cy, cr - 3, rgb565(38, 22, 12));
+    for (int dy = -15; dy <= 15; dy += 5) {
+      for (int dx = -15; dx <= 15; dx += 5) {
+        if (dx * dx + dy * dy <= 15 * 15) ui->fillCircle(cx + dx, cy + dy, 1, rgb565(92, 58, 34));
+      }
+    }
+    // 右侧 16 段暖色 VU 频谱
+    const int baseY = 104, x0 = 56, bw = 5, gap = 1;
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = x0 + i * (bw + gap);
+      const int h = audioFresh ? musicSpecHeight(i, 18) : 0;
+      const int ph = audioFresh ? musicPeakHeight(i, 18) : 0;
+      const uint16_t col = blend565(amber, red, (uint8_t)(i * 255 / 15));
+      ui->fillRect(x, baseY, bw, 1, woodD);
+      if (h > 0) ui->fillRect(x, baseY - h, bw, h, col);
+      if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, bw, 1, paper);
+    }
+    char vb[16];
+    snprintf(vb, sizeof(vb), "VOL %d%%", (int)radioVolume);
+    drawPxF(56, 114, vb, paper, wood);
+    const char* en = "STOPPED";
+    if (radioOn) {
+      if (idx < 0) en = "NO STATION";
+      else if (radioPcState == 2) en = "PLAYING";
+      else if (radioPcState == 3) en = "NO SIGNAL";
+      else en = "TUNING...";
+    }
+    drawPxF(TFT_WIDTH - 5, 114, en, paper, wood, 1.0f, lgfx::textdatum_t::top_right);
+    return;
+  }
+
+  if (radioStyle == 2) {
+    // ===== 2 霓虹电台：深紫黑霓虹外框 + ON AIR 灯牌 + 青色大频率 + 渐变频谱 =====
+    const uint16_t bg = rgb565(10, 6, 22);
+    const uint16_t pink = rgb565(255, 72, 176);
+    const uint16_t magenta = rgb565(188, 80, 255);
+    const uint16_t cyan = rgb565(64, 232, 255);
+    const uint16_t dim = rgb565(96, 72, 140);
+    ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+    const uint16_t frame = blend565(pink, bg, (uint8_t)(120 + beat * 90));
+    ui->drawRoundRect(2, 2, TFT_WIDTH - 4, TFT_HEIGHT - 4, 8, frame);
+    ui->drawRoundRect(4, 4, TFT_WIDTH - 8, TFT_HEIGHT - 8, 7, blend565(magenta, bg, 150));
+    const bool onAir = playing || audioFresh;
+    const uint16_t signBg = onAir ? rgb565(206, 28, 88) : rgb565(60, 20, 42);
+    ui->fillRoundRect(10, 10, 42, 15, 4, signBg);
+    drawPxF(15, 14, "ON AIR", onAir ? C_TEXT : dim, signBg);
+    if (onAir) ui->fillCircle(46, 17, 2, ((now / 250UL) & 1UL) ? C_TEXT : rgb565(255, 140, 170));
+    drawCn(TFT_WIDTH - 10, 11, stShort, stCol, bg, lgfx::textdatum_t::top_right);
+    ui->setFont(&lgfx::fonts::Font4);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_center);
+    ui->setTextColor(blend565(pink, bg, 170), bg);
+    ui->drawString(fb, TFT_WIDTH / 2 + 1, 30);
+    ui->setTextColor(cyan, bg);
+    ui->drawString(fb, TFT_WIDTH / 2, 29);
+    ui->setFont(&lgfx::fonts::Font0);
+    ui->setTextSize(1.0f);
+    ui->setTextDatum(lgfx::textdatum_t::top_left);
+    ui->setTextColor(dim, bg);
+    ui->drawString("MHz", TFT_WIDTH - 40, 44);
+    drawCn(TFT_WIDTH / 2, 58, stName, playing ? C_TEXT : C_DIM, bg, lgfx::textdatum_t::top_center);
+    const int baseY = 104, bw = 6, gap = 2, x0 = 10;
+    for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+      const int x = x0 + i * (bw + gap);
+      const int h = audioFresh ? musicSpecHeight(i, 22) : 0;
+      const int ph = audioFresh ? musicPeakHeight(i, 22) : 0;
+      const uint16_t col = blend565(pink, cyan, (uint8_t)(i * 255 / 15));
+      ui->fillRect(x, baseY, bw, 1, rgb565(40, 26, 66));
+      if (h > 0) {
+        const uint16_t bright = blend565(col, C_TEXT, (uint8_t)(beat * 70.0f));
+        ui->fillRoundRect(x, baseY - h, bw, h, h >= 4 ? 2 : 1, bright);
+      }
+      if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, bw, 1, blend565(col, C_TEXT, 200));
+    }
+    drawBar(12, 111, 86, 6, (int)radioVolume, blend565(pink, cyan, 128), rgb565(36, 24, 58));
+    char vb[16];
+    snprintf(vb, sizeof(vb), "VOL %d%%", (int)radioVolume);
+    drawPxF(106, 111, vb, cyan, bg);
+    return;
+  }
+
+  // ===== 3 极简大字：浅灰纸面 + 黑色超大频率 + 细橙线 + 极简频谱 =====
+  const uint16_t paper = rgb565(238, 240, 244);
+  const uint16_t ink = rgb565(18, 22, 30);
+  const uint16_t sub = rgb565(108, 116, 130);
+  const uint16_t accent = rgb565(240, 132, 32);
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, paper);
+  ui->fillRect(0, 0, 3, TFT_HEIGHT, accent);
+  drawPxF(12, 8, "FM", accent, paper);
+  drawPxF(30, 8, "87.5 - 108.0 MHz", sub, paper);
+  drawPxF(TFT_WIDTH - 8, 8, "STYLE 3/4", sub, paper, 1.0f, lgfx::textdatum_t::top_right);
+  ui->setFont(&lgfx::fonts::Font4);
+  ui->setTextSize(1.0f);
+  ui->setTextDatum(lgfx::textdatum_t::top_center);
+  ui->setTextColor(ink, paper);
+  ui->drawString(fb, TFT_WIDTH / 2, 28);
+  const int uw = 64;
+  const int ux = radioFreqToX(radioFreqX10, 48, uw);
+  ui->fillRect(48, 61, uw, 1, rgb565(198, 202, 210));
+  ui->fillRect(ux - 4, 60, 8, 3, accent);
+  drawCn(TFT_WIDTH / 2, 68, stName, ink, paper, lgfx::textdatum_t::top_center);
+  ui->fillCircle(TFT_WIDTH / 2 - 26, 93, 2, stCol);
+  drawCn(TFT_WIDTH / 2 - 20, 87, stShort, sub, paper);
+  const int baseY = 110;
+  for (int i = 0; i < (int)MUSIC_BAND_COUNT; i++) {
+    const int x = 14 + i * 8;
+    const int h = audioFresh ? musicSpecHeight(i, 12) : 0;
+    ui->fillRect(x, baseY - (h > 0 ? h : 1), 5, (h > 0 ? h : 1), (h > 0) ? blend565(sub, ink, 120) : rgb565(206, 210, 218));
+  }
+  ui->fillRect(14, 116, 132, 2, rgb565(214, 218, 226));
+  ui->fillRect(14, 116, 132 * (int)radioVolume / 100, 2, accent);
+}
+
 static void drawMusicPage(uint32_t now) {
   const uint16_t pink = rgb565(255, 96, 170);
   drawBackdrop();
@@ -15718,6 +16247,7 @@ void drawCurrentPage(uint32_t now) {
     case DPAGE_NET:     drawNetPage(now); break;
     case DPAGE_GAME:    drawGamePage(now); break;
     case DPAGE_MUSIC:   drawMusicPage(now); break;
+    case DPAGE_RADIO:   drawRadioPage(now); break;
     case DPAGE_CLOCK:
       if (clockToolView == 1) drawClockStopwatchScreen(now);
       else if (clockToolView == 2) drawClockCountdownScreen(now);
@@ -15764,6 +16294,11 @@ enum MenuItem : uint8_t {
   MI_MUSICSTYLE,  // v5.5：音乐播放器样式（短按循环切换）
   MI_PCSTYLE,     // v5.10.0：电脑状态页面样式（短按循环切换 4 种）
   MI_NETSTYLE,    // v5.10.0：网络信息页面样式（短按循环切换 4 种）
+  MI_RADIOTOGGLE, // v5.11.0：电台开关（播放 / 停止）
+  MI_RADIOPREV,   // v5.11.0：上一电台（按电台表循环）
+  MI_RADIONEXT,   // v5.11.0：下一电台（按电台表循环）
+  MI_RADIOSTYLE,  // v5.11.0：电台主题界面（短按循环 4 种）
+  MI_RADIOVOL,    // v5.11.0：电台音量 0..100（编辑模式）
   MI_CLEARANIM,   // 清除自定义动画
   MI_FACTORY,     // 恢复出厂设置（确认框）
   MI_EXIT,        // 退出菜单
@@ -15779,7 +16314,8 @@ static const int MENU_ROW_H = 15;
 static const uint8_t FULL_MENU_ITEMS[] = {
   MI_PAGE, MI_SECOND, MI_AUTO, MI_BRIGHT, MI_WIFI, MI_WEATHER, MI_WXSTYLE, MI_REFRESH, MI_BOOTANIM,
   MI_SOUND, MI_LED, MI_RGBMODE, MI_RGBMUSIC, MI_RGBBRIGHT, MI_RGBCOLOR, MI_ANIM, MI_CLOCKSTYLE, MI_CLOCKBEEP, MI_CDSET, MI_CDSTYLE, MI_SWSTYLE, MI_ALARMSTYLE,
-  MI_ALARM, MI_CLOCKINFO, MI_MUSICSTYLE, MI_PCSTYLE, MI_NETSTYLE, MI_CLEARANIM, MI_FACTORY, MI_EXIT
+  MI_ALARM, MI_CLOCKINFO, MI_MUSICSTYLE, MI_PCSTYLE, MI_NETSTYLE, MI_RADIOTOGGLE, MI_RADIOPREV, MI_RADIONEXT, MI_RADIOSTYLE, MI_RADIOVOL,
+  MI_CLEARANIM, MI_FACTORY, MI_EXIT
 };
 static const int FULL_MENU_COUNT = (int)(sizeof(FULL_MENU_ITEMS) / sizeof(FULL_MENU_ITEMS[0]));
 static int menuFindItem(int itemId) {
@@ -15827,6 +16363,11 @@ static const char* menuLabel(int i) {
     case MI_MUSICSTYLE: return "播放器样式";
     case MI_PCSTYLE:    return "电脑页面样式";
     case MI_NETSTYLE:   return "网络页面样式";
+    case MI_RADIOTOGGLE: return "电台开关";
+    case MI_RADIOPREV:   return "上一电台";
+    case MI_RADIONEXT:   return "下一电台";
+    case MI_RADIOSTYLE:  return "电台主题";
+    case MI_RADIOVOL:    return "电台音量";
     case MI_CLEARANIM: return "清除自定义动画";
     case MI_FACTORY:   return "恢复出厂设置";
     case MI_MORE:      return "全部设置";
@@ -15908,6 +16449,23 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
     case MI_ALARMSTYLE: strlcpy(out, alarmSoundNameCn(alarmSound), n); col = C_YELLOW; break;
     case MI_ALARM:      strlcpy(out, cdAlarmEnabled ? "开" : "关", n); col = cdAlarmEnabled ? C_GREEN : C_DIM; break;
     case MI_CLOCKINFO:  strlcpy(out, clockInfoStyleNameCn(clockInfoStyle), n); col = C_CYAN; break;
+    case MI_RADIOTOGGLE:
+      if (radioOn) {
+        strlcpy(out, radioStateShortCn(), n);
+        col = (radioPcState == 2) ? C_GREEN : ((radioPcState == 3) ? C_RED : C_YELLOW);
+      } else { strlcpy(out, "已停止", n); col = C_DIM; }
+      break;
+    case MI_RADIONEXT:  // 右侧显示当前电台频率 / 台名（上下台动作见左侧标题）
+    case MI_RADIOPREV: {
+      char fb[10], sb[40];
+      radioFormatFreq(fb, sizeof(fb));
+      snprintf(sb, sizeof(sb), "%s %s", fb, radioStationName());
+      strlcpy(out, sb, n);
+      col = C_ORANGE;
+      break;
+    }
+    case MI_RADIOSTYLE: strlcpy(out, radioStyleNameCn(radioStyle), n); col = C_ORANGE; break;
+    case MI_RADIOVOL:   snprintf(out, n, "%d%%", (int)radioVolume); col = C_CYAN; break;
     case MI_MUSICSTYLE: strlcpy(out, musicStyleNameCn(musicStyle), n); col = rgb565(255, 130, 190); break;
     case MI_PCSTYLE:    strlcpy(out, pcStyleNameCn(pcStyle), n); col = C_CYAN; break;
     case MI_NETSTYLE:   strlcpy(out, netStyleNameCn(netStyle), n); col = C_TEAL; break;
@@ -16037,7 +16595,7 @@ static void menuSetToast(const char* msg) {
   menuNeedsRedraw = true;
 }
 
-// 子页面：显示页面选择（v5.4 共 8 页，2 列 × 4 行卡片，手柄模式含游戏页）
+// 子页面：显示页面选择（v5.11.0 共 9 页，2 列 × 5 行卡片，手柄模式含游戏页）
 static void drawMenuPageSelect() {
   drawBackdrop();
   int pages[(int)DPAGE_COUNT];
@@ -16053,28 +16611,27 @@ static void drawMenuPageSelect() {
   snprintf(rb, sizeof(rb), "%d/%d", selPos + 1, cnt);
   drawMenuHeader("显示页面", rb, C_PURPLE);
 
-  // 每个页面一个主题色（8 页）
-  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW};
-  const int rowH = 22;
+  // 每个页面一个主题色（9 页：新增收音机 FM 橙色）
+  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW, C_ORANGE};
   const int colW = 74;
   for (int r = 0; r < cnt; r++) {
     const int pg = pages[r];
-    const int col = r / 4;
-    const int row = r % 4;
+    const int col = r / 5;
+    const int row = r % 5;
     const int x = 4 + col * 78;
-    const int y = 22 + row * rowH;
+    const int y = 19 + row * 18;
     const bool sel = (pg == (int)menuPageIdx);
     const uint16_t accent = pageAccent[pg];
     const uint16_t rowBg = sel ? C_MENUSEL : C_CARD;
-    ui->fillRoundRect(x, y, colW, 20, 5, rowBg);
-    ui->drawRoundRect(x, y, colW, 20, 5, sel ? blend565(accent, C_TEXT, 90) : C_LINE);
-    if (sel) ui->fillRoundRect(x + 1, y + 2, 2, 16, 1, accent);
-    ui->fillCircle(x + 10, y + 10, 3, accent);
+    ui->fillRoundRect(x, y, colW, 17, 5, rowBg);
+    ui->drawRoundRect(x, y, colW, 17, 5, sel ? blend565(accent, C_TEXT, 90) : C_LINE);
+    if (sel) ui->fillRoundRect(x + 1, y + 2, 2, 13, 1, accent);
+    ui->fillCircle(x + 10, y + 8, 3, accent);
     char lbl[32];
     fitUtf8(lbl, sizeof(lbl), pageTitleCn(pg), 9, false);
-    drawCn(x + 17, y, lbl, sel ? C_TEXT : C_DIM, rowBg);
+    drawCn(x + 17, y + 1, lbl, sel ? C_TEXT : C_DIM, rowBg);
     if (pg == (int)disp.page) {
-      ui->fillCircle(x + colW - 6, y + 5, 2, C_GREEN);
+      ui->fillCircle(x + colW - 6, y + 4, 2, C_GREEN);
     }
   }
   drawHintCenter("短按切换 · 长按返回", C_DIM, C_HEADER);
@@ -16101,14 +16658,14 @@ static void drawMenuSecondSelect() {
     drawCn(x + 17, y + 1, lbl, s ? C_TEXT : C_DIM, bg);
     drawCn(x + w - 6, y + 1, "镜像", s ? C_TEAL : C_HINT, bg, lgfx::textdatum_t::top_right);
   }
-  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW};
+  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW, C_ORANGE};
   for (int pg = 0; pg < (int)DPAGE_COUNT; pg++) {
     const int opt = pg + 1;
     const int col = pg % 2;
     const int row = pg / 2;
     const int x = 4 + col * 78;
-    const int y = 39 + row * 17;
-    const int w = 74, h = 15;
+    const int y = 38 + row * 15;
+    const int w = 74, h = 14;
     const bool s = (opt == sel);
     const uint16_t accent = pageAccent[pg];
     const uint16_t bg = s ? C_MENUSEL : C_CARD;
@@ -16119,7 +16676,7 @@ static void drawMenuSecondSelect() {
     char lbl[32];
     fitUtf8(lbl, sizeof(lbl), pageTitleCn(pg), 8, false);
     drawCn(x + 17, y + 1, lbl, s ? C_TEXT : C_DIM, bg);
-    if (pg == (int)secondPage) ui->fillCircle(x + w - 6, y + 4, 2, C_GREEN);
+    if (pg == (int)secondPage) ui->fillCircle(x + w - 6, y + 3, 2, C_GREEN);
   }
   drawHintCenter("短按选择 · 长按返回", C_DIM, C_HEADER);
 }
@@ -16169,9 +16726,10 @@ static void drawMenuEdit() {
     drawHintCenter("长按取消", C_DIM, C_HEADER);
     return;
   }
-  // v5.10.6：editTarget 0 = 背光亮度，2 = RGB 亮度（共用同一亮度编辑界面）
+  // v5.10.6：editTarget 0 = 背光亮度，2 = RGB 亮度；v5.11.0：3 = 电台音量（共用同一亮度编辑界面）
   const bool rgbEdit = (editTarget == 2);
-  drawMenuHeader(rgbEdit ? "RGB 亮度" : "背光亮度", "", C_PURPLE);
+  const bool radioEdit = (editTarget == 3);
+  drawMenuHeader(radioEdit ? "电台音量" : (rgbEdit ? "RGB 亮度" : "背光亮度"), "", C_PURPLE);
   drawCard(24, 26, 112, 44, C_CARD, C_LINE, 6);
   char vb[16];
   snprintf(vb, sizeof(vb), "%d%%", editValue);
@@ -16191,7 +16749,7 @@ static void drawMenuEdit() {
   drawBar(18, 78, 124, 9, editValue, editValue < 30 ? C_ORANGE : C_CYAN);
   drawCn(20, 91, "0", C_HINT, editBg);
   drawCn(140, 91, "100", C_HINT, editBg, lgfx::textdatum_t::top_right);
-  drawCn(TFT_WIDTH / 2, 101, rgbEdit ? "旋转调节 RGB 亮度" : "旋转调节亮度", C_DIM, editBg, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 101, radioEdit ? "旋转调节电台音量" : (rgbEdit ? "旋转调节 RGB 亮度" : "旋转调节亮度"), C_DIM, editBg, lgfx::textdatum_t::middle_center);
   drawHintCenter("短按保存 · 长按取消", C_DIM, C_HEADER);
 }
 
@@ -16457,6 +17015,11 @@ void quickOpen(int page) {
       add(MI_CDSTYLE); add(MI_SWSTYLE); add(MI_ALARMSTYLE); add(MI_ALARM);
       add(MI_CLOCKBEEP); add(MI_CLOCKINFO); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
       break;
+    case DPAGE_RADIO:
+      // v5.11.0：收音机页快捷设置（长按编码器打开）：电台开关 / 上下台 / 主题 / 音量 / 页面 / 副屏常驻 / 全部设置
+      add(MI_RADIOTOGGLE); add(MI_RADIOPREV); add(MI_RADIONEXT); add(MI_RADIOSTYLE); add(MI_RADIOVOL);
+      add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
+      break;
     default:
       add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
       break;
@@ -16576,6 +17139,10 @@ void menuRotate(int dir) {
         rgbBright = (uint8_t)editValue;
         rgbLastOutValid = false;
         rgbNextSendAt = 0;
+      } else if (editTarget == 3) {
+        // v5.11.0：电台音量实时预览（立即保存到 NVS，pc-agent 下一次轮询自动应用；长按恢复原值）
+        editValue = clampInt(editValue + dir * 5, 0, 100);
+        radioSetVolume(editValue);
       } else {
         editValue = clampInt(editValue + dir * 5, 0, 100);
         disp.brightness = (uint8_t)editValue;   // 实时预览
@@ -16640,7 +17207,7 @@ static void menuActivate() {
       if (wifiOn) {
         if (safeModeBoot) {
           safeModeBoot = false;
-          Serial.println("[WIFI] safe mode cleared by user");
+          txEvent("[WIFI] safe mode cleared by user");
         }
         wifiRetryAt = 0;
         wifiReconnectReq = (wifiSsid.length() > 0);
@@ -16848,6 +17415,37 @@ static void menuActivate() {
       menuSetToast(tb);
       break;
     }
+    case MI_RADIOTOGGLE:
+      // v5.11.0：电台开关（后台播放，不影响页面切换）
+      if (!radioOn && radioStationIdx() < 0) menuSetToast("当前频率无电台");
+      else {
+        radioSetOn(!radioOn);
+        menuSetToast(radioOn ? "电台已开启" : "电台已停止");
+      }
+      break;
+    case MI_RADIOPREV:
+    case MI_RADIONEXT: {
+      radioSeekStation((itemId == MI_RADIONEXT) ? 1 : -1);
+      char fb[10], tb[48];
+      radioFormatFreq(fb, sizeof(fb));
+      snprintf(tb, sizeof(tb), "电台: %s %s", fb, radioStationName());
+      menuSetToast(tb);
+      break;
+    }
+    case MI_RADIOSTYLE: {
+      radioSetStyle((int)radioStyle + 1);
+      char tb[48];
+      snprintf(tb, sizeof(tb), "电台主题: %s", radioStyleNameCn(radioStyle));
+      menuSetToast(tb);
+      break;
+    }
+    case MI_RADIOVOL:
+      editTarget = 3;
+      editReturnItem = menuIndex;
+      editOldValue = (int)radioVolume;
+      editValue = (int)radioVolume;
+      uiMode = UI_EDIT;
+      break;
     case MI_CLEARANIM:
       if (!animHasFrame) menuSetToast("没有自定义动画");
       else {
@@ -16943,6 +17541,9 @@ void menuShortPress() {
         rgbBright = (uint8_t)clampInt(editValue, 0, 100);
         rgbApplySettings(false);
         menuSetToast("RGB 亮度已保存");
+      } else if (editTarget == 3) {
+        radioSetVolume(clampInt(editValue, 0, 100));
+        menuSetToast("电台音量已保存");
       } else {
         disp.brightness = (uint8_t)clampInt(editValue, 0, 100);
         displayApplyBrightness();
@@ -17074,6 +17675,9 @@ void menuLongPress() {
         rgbBright = (uint8_t)editOldValue;
         rgbLastOutValid = false;
         rgbNextSendAt = 0;
+      } else if (editTarget == 3) {
+        editValue = (int)editOldValue;
+        radioSetVolume(editOldValue);
       } else {
         editValue = (int)editOldValue;
         disp.brightness = (uint8_t)editOldValue;
@@ -17289,6 +17893,11 @@ void displaySaveSettings() {
   prefs.putUInt("dispTone", (uint32_t)secondToneR | ((uint32_t)secondToneG << 8) | ((uint32_t)secondToneB << 16));
   prefs.putBool("dispRgb2", secondSwap);
   prefs.putBool("dispInv2", secondInvert);
+  // v5.11.0：收音机 FM（后台播放状态 / 频率 / 主题 / 音量）
+  prefs.putBool("radioOn", radioOn);
+  prefs.putUShort("radioFreq", radioFreqX10);
+  prefs.putUChar("radioStyle", radioStyle);
+  prefs.putUChar("radioVol", radioVolume);
 }
 
 void displayLoadSettings() {
@@ -17317,6 +17926,22 @@ void displayLoadSettings() {
     secondToneB = tb;
     secondSwap = prefs.getBool("dispRgb2", false);
     secondInvert = prefs.getBool("dispInv2", false);
+  }
+  // v5.11.0：收音机 FM（旧版本无键时默认关闭 / 106.1MHz 中国之声 / 主题 0 / 音量 80）
+  radioOn = prefs.getBool("radioOn", false);
+  {
+    uint16_t rf = prefs.getUShort("radioFreq", RADIO_FREQ_DEFAULT_X10);
+    if (rf < RADIO_FREQ_MIN_X10 || rf > RADIO_FREQ_MAX_X10) rf = RADIO_FREQ_DEFAULT_X10;
+    radioFreqX10 = rf;
+    uint8_t rs = prefs.getUChar("radioStyle", 0);
+    if (rs >= RADIO_STYLE_COUNT) rs = 0;
+    radioStyle = rs;
+    uint8_t rv = prefs.getUChar("radioVol", RADIO_VOL_DEFAULT);
+    if (rv > 100) rv = RADIO_VOL_DEFAULT;
+    radioVolume = rv;
+    radioPcState = (radioOn && radioStationIdx() >= 0) ? 1 : 0;
+    radioPcStateAt = millis();
+    radioPcMsg[0] = '\0';
   }
   // v5.10.3：副屏常驻页面（-1 = 跟随主屏镜像；旧版本无此键时默认跟随）
   int sp = prefs.getInt("dispPage2", -1);
@@ -17708,6 +18333,7 @@ static void drawFixedPageContent(int page, uint32_t now) {
     case DPAGE_NET:     drawNetPage(now); break;
     case DPAGE_GAME:    drawGamePage(now); break;
     case DPAGE_MUSIC:   drawMusicPage(now); break;
+    case DPAGE_RADIO:   drawRadioPage(now); break;
     case DPAGE_CLOCK:   drawClockPage(now); break;   // 副屏始终显示表盘，不跟随秒表 / 倒计时全屏界面
     case DPAGE_STATUS:
     default:            drawStatusPage(now); break;
@@ -17759,6 +18385,7 @@ static void secondScreenTick(uint32_t now) {
     case DPAGE_NET:     interval = 1000; break;
     case DPAGE_GAME:    interval = 33; break;
     case DPAGE_MUSIC:   interval = 40; break;
+    case DPAGE_RADIO:   interval = 50; break;
     case DPAGE_CLOCK:   interval = 50; break;
     case DPAGE_ANIM:    interval = 1000UL / 15UL; break;
     case DPAGE_STATUS:
@@ -17909,6 +18536,7 @@ void displayTick(uint32_t now) {
   else if (disp.page == DPAGE_NET) interval = 1000;                       // 网络页：时钟秒级刷新，原 500ms 会同一秒内重复重绘
   else if (disp.page == DPAGE_GAME) interval = 33;  // v5.2：游戏仪表 / 等待动画约 30 fps
   else if (disp.page == DPAGE_MUSIC) interval = 40;   // v5.6：频谱 / 歌词 / 黑胶动画约 25fps
+  else if (disp.page == DPAGE_RADIO) interval = 50;   // v5.11.0：收音机主题 20fps（刻度指针 / 频谱 / 节拍光环）
   else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 50;   // v5.8 表盘 20fps（翻页扫光 / 辉光闪烁 / 秒胶囊）；秒表 / 倒计时 30fps
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
@@ -18885,6 +19513,7 @@ void cmdDispQuery() {
     case DPAGE_GAME:    pn = "game"; break;
     case DPAGE_MUSIC:   pn = "music"; break;
     case DPAGE_CLOCK:   pn = "clock"; break;
+    case DPAGE_RADIO:   pn = "radio"; break;
     default: break;
   }
   const char* p2n = "follow";
@@ -18897,6 +19526,7 @@ void cmdDispQuery() {
       case DPAGE_GAME:    p2n = "game"; break;
       case DPAGE_MUSIC:   p2n = "music"; break;
       case DPAGE_CLOCK:   p2n = "clock"; break;
+      case DPAGE_RADIO:   p2n = "radio"; break;
       case DPAGE_STATUS:
       default:            p2n = "status"; break;
     }
@@ -18923,7 +19553,15 @@ void cmdDispQuery() {
   j += ",\"secondToneB\":"; j += String((int)secondToneB);
   j += ",\"secondSwap\":"; j += secondSwap ? "true" : "false";
   j += ",\"secondInvert\":"; j += secondInvert ? "true" : "false";
-  j += ",\"width\":160,\"height\":128,\"pages\":8";
+  // v5.11.0：收音机 FM 状态（后台播放，与当前页面无关）
+  j += ",\"radioOn\":"; j += radioOn ? "true" : "false";
+  j += ",\"radioFreq\":"; { char rb[10]; radioFormatFreq(rb, sizeof(rb)); j += rb; }
+  j += ",\"radioStation\":\""; j += jsonEscape(radioStationName()); j += "\"";
+  j += ",\"radioStyle\":"; j += String((int)radioStyle);
+  j += ",\"radioStyleName\":\""; j += radioStyleNameCn(radioStyle); j += "\"";
+  j += ",\"radioVolume\":"; j += String((int)radioVolume);
+  j += ",\"radioPcState\":\""; j += radioPcStateName(radioPcState); j += "\"";
+  j += ",\"width\":160,\"height\":128,\"pages\":9";
   j += ",\"sprite\":"; j += disp.canvasReady ? "true" : "false";
   j += ",\"psram\":";  j += psramFound() ? "true" : "false";
   j += ",\"pc\":";     j += pcStats.valid ? "true" : "false";
@@ -19177,6 +19815,7 @@ void cmdDisp(const String& args) {
       else if (lv == "game") newPage = (int)DPAGE_GAME;
       else if (lv == "music") newPage = (int)DPAGE_MUSIC;
       else if (lv == "clock") newPage = (int)DPAGE_CLOCK;
+      else if (lv == "radio") newPage = (int)DPAGE_RADIO;
       else {
         int pv = 0;
         if (!parseIntStrict(v, pv) || pv < 0 || pv >= (int)DPAGE_COUNT) { txErr("bad page"); return; }
@@ -19196,6 +19835,7 @@ void cmdDisp(const String& args) {
       else if (lv == "game") newSecond = (int)DPAGE_GAME;
       else if (lv == "music") newSecond = (int)DPAGE_MUSIC;
       else if (lv == "clock") newSecond = (int)DPAGE_CLOCK;
+      else if (lv == "radio") newSecond = (int)DPAGE_RADIO;
       else {
         int sv = 0;
         if (!parseIntStrict(v, sv) || sv < -1 || sv >= (int)DPAGE_COUNT) { txErr("bad second"); return; }
@@ -19351,6 +19991,154 @@ void cmdDisp(const String& args) {
   }
   disp.dirty = true;
   displaySaveSettings();
+  txOk();
+}
+
+// ================= v5.11.0 收音机 FM 串口命令：RADIO? / RADIO ... / RADIOSTAT ... =================
+void cmdRadioQuery() {
+  const int idx = radioStationIdx();
+  String j;
+  j.reserve(1200);
+  j = "{\"on\":"; j += radioOn ? "true" : "false";
+  j += ",\"bandMin\":87.5,\"bandMax\":108.0,\"step\":0.1";
+  char fb[10];
+  radioFormatFreq(fb, sizeof(fb));
+  j += ",\"freq\":"; j += fb;
+  j += ",\"freqX10\":"; j += String((int)radioFreqX10);
+  j += ",\"station\":\""; j += (idx >= 0) ? jsonEscape(RADIO_STATIONS[idx].name) : ""; j += "\"";
+  j += ",\"stationIdx\":"; j += String(idx);
+  j += ",\"stationCount\":"; j += String((int)RADIO_STATION_COUNT);
+  j += ",\"url\":\""; j += (idx >= 0) ? jsonEscape(RADIO_STATIONS[idx].url) : ""; j += "\"";
+  j += ",\"style\":"; j += String((int)radioStyle);
+  j += ",\"styleName\":\""; j += radioStyleNameCn(radioStyle); j += "\"";
+  j += ",\"styleCount\":"; j += String((int)RADIO_STYLE_COUNT);
+  j += ",\"volume\":"; j += String((int)radioVolume);
+  j += ",\"pcState\":\"";
+  j += (radioOn && idx >= 0) ? radioPcStateName(radioPcState) : "stopped";
+  j += "\",\"pcMsg\":\""; j += jsonEscape(radioPcMsg); j += "\"";
+  j += ",\"pcStateAge\":"; j += String((unsigned long)((millis() - radioPcStateAt) / 1000UL));
+  j += ",\"wifi\":\""; j += wifiStateKey(); j += "\"";
+  j += "}";
+  txJson(j);
+}
+
+// RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100
+// 频率严格限制在合法 FM 广播频段 87.5–108.0MHz（步进 0.1MHz），越界返回 ERR:bad freq；任一字段非法时整条命令不生效
+void cmdRadio(const String& args) {
+  KvPair kv[6];
+  const int n = parsePairs(args, kv, 6);
+  if (!n) { txErr("empty"); return; }
+  bool newOn = radioOn;
+  bool onGiven = false;
+  int styleSel = (int)radioStyle;
+  bool styleGiven = false;
+  bool styleNext = false, stylePrev = false;
+  int newVol = (int)radioVolume;
+  bool volGiven = false;
+  enum RadioFreqAct { RF_NONE, RF_SET, RF_UP, RF_DOWN, RF_NEXT, RF_PREV };
+  RadioFreqAct fAct = RF_NONE;
+  uint16_t fSet = radioFreqX10;
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    String v = kv[i].value;
+    v.trim();
+    if (k == "on" || k == "play" || k == "power") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "1" || lv == "true" || lv == "on" || lv == "play") newOn = true;
+      else if (lv == "0" || lv == "false" || lv == "off" || lv == "stop") newOn = false;
+      else { txErr("bad on"); return; }
+      onGiven = true;
+    } else if (k == "freq" || k == "frequency" || k == "fm") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") { fAct = RF_NEXT; }
+      else if (lv == "prev") { fAct = RF_PREV; }
+      else if (lv == "up") { fAct = RF_UP; }
+      else if (lv == "down") { fAct = RF_DOWN; }
+      else {
+        float fv = 0.0f;
+        if (!parseFloatStrict(v, fv)) { txErr("bad freq"); return; }
+        long fx10 = lroundf(fv * 10.0f);
+        if (fx10 < (long)RADIO_FREQ_MIN_X10 || fx10 > (long)RADIO_FREQ_MAX_X10) { txErr("bad freq"); return; }
+        fAct = RF_SET;
+        fSet = (uint16_t)fx10;
+      }
+    } else if (k == "style") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") { styleNext = true; styleGiven = true; }
+      else if (lv == "prev") { stylePrev = true; styleGiven = true; }
+      else {
+        int sv = 0;
+        if (!parseIntStrict(v, sv) || sv < 0 || sv >= (int)RADIO_STYLE_COUNT) { txErr("bad style"); return; }
+        styleSel = sv;
+        styleGiven = true;
+      }
+    } else if (k == "vol" || k == "volume") {
+      int vv = 0;
+      if (!parseIntStrict(v, vv) || vv < 0 || vv > 100) { txErr("bad vol"); return; }
+      newVol = vv;
+      volGiven = true;
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+  // 预判最终频率：on=1 且该频率没有电台时拒绝整条命令（避免“播放中”却无台可播）
+  uint16_t eff = radioFreqX10;
+  if (fAct == RF_SET) eff = fSet;
+  else if (fAct == RF_UP) eff = (uint16_t)clampInt((int)radioFreqX10 + 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10);
+  else if (fAct == RF_DOWN) eff = (uint16_t)clampInt((int)radioFreqX10 - 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10);
+  else if (fAct == RF_NEXT || fAct == RF_PREV) eff = radioSeekTarget(fAct == RF_NEXT ? 1 : -1);
+  if (onGiven && newOn && !radioOn && !radioFreqHasStation(eff)) { txErr("no station"); return; }
+  // 全部字段校验通过后统一应用
+  if (fAct == RF_UP) radioApplyFreq((uint16_t)clampInt((int)radioFreqX10 + 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10));
+  else if (fAct == RF_DOWN) radioApplyFreq((uint16_t)clampInt((int)radioFreqX10 - 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10));
+  else if (fAct == RF_NEXT) radioSeekStation(1);
+  else if (fAct == RF_PREV) radioSeekStation(-1);
+  else if (fAct == RF_SET) radioApplyFreq(fSet);
+  if (styleGiven) {
+    int st = styleSel;
+    if (styleNext) st = ((int)radioStyle + 1) % (int)RADIO_STYLE_COUNT;
+    else if (stylePrev) st = ((int)radioStyle + (int)RADIO_STYLE_COUNT - 1) % (int)RADIO_STYLE_COUNT;
+    radioSetStyle(st);
+  }
+  if (volGiven) radioSetVolume(newVol);
+  if (onGiven) radioSetOn(newOn);
+  txOk();
+}
+
+// RADIOSTAT st=connecting|playing|error|stopped[;msg=...]：pc-agent 回传实际播放状态（不持久化）
+void cmdRadioStat(const String& args) {
+  KvPair kv[4];
+  const int n = parsePairs(args, kv, 4);
+  if (!n) { txErr("empty"); return; }
+  int newSt = -1;
+  bool haveMsg = false;
+  char newMsg[48] = "";
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    String v = kv[i].value;
+    v.trim();
+    if (k == "st" || k == "state") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "stopped" || lv == "idle" || lv == "stop") newSt = 0;
+      else if (lv == "connecting" || lv == "buffering" || lv == "opening") newSt = 1;
+      else if (lv == "playing" || lv == "play") newSt = 2;
+      else if (lv == "error" || lv == "failed") newSt = 3;
+      else { txErr("bad st"); return; }
+    } else if (k == "msg" || k == "message") {
+      strlcpy(newMsg, v.c_str(), sizeof(newMsg));
+      haveMsg = true;
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+  if (newSt < 0) { txErr("missing st"); return; }
+  if (radioOn) radioPcState = (uint8_t)newSt;   // 电台关闭时忽略残留状态回传，保持 stopped
+  radioPcStateAt = millis();
+  if (haveMsg) strlcpy(radioPcMsg, newMsg, sizeof(radioPcMsg));
+  else if (newSt != 3) radioPcMsg[0] = '\0';
+  radioMarkDirty();
   txOk();
 }
 
@@ -20125,7 +20913,7 @@ void cmdWifi(const String& args) {
   if (safeModeBoot && newWifiOn && (newSsid.length() > 0 || onChanged || ssidChanged || passChanged)) {
     safeModeBoot = false;
     wifiRetryAt = 0;
-    Serial.println("[WIFI] safe mode cleared by user");
+    txEvent("[WIFI] safe mode cleared by user");
   }
 
   if (anyConfig) saveNetSettings();
@@ -20223,7 +21011,7 @@ void cmdWifiConnect() {
   prefs.putBool("wifiOn", true);
   if (safeModeBoot) {
     safeModeBoot = false;
-    Serial.println("[WIFI] safe mode cleared by user");
+    txEvent("[WIFI] safe mode cleared by user");
   }
   wifiRetryAt = millis();
   wifiReconnectReq = true;
@@ -20712,7 +21500,7 @@ void handleAnimStream(uint32_t now) {
                 animFrameDirty = false;
                 disp.dirty = true;
                 committed = true;
-                Serial.printf("[ANIM] stored %u frames @ %u fps\n", (unsigned)animStoredFrames, (unsigned)animStoredFps);
+                txEventf("[ANIM] stored %u frames @ %u fps", (unsigned)animStoredFrames, (unsigned)animStoredFps);
               }
             }
             heap_caps_free(animSaveBuf);
@@ -20749,7 +21537,7 @@ void handleAnimStream(uint32_t now) {
                   animFrameDirty = false;
                   disp.dirty = true;
                   committed = true;
-                  Serial.printf("[ANIM] stored %u frames @ %u fps\n", (unsigned)animStoredFrames, (unsigned)animStoredFps);
+                  txEventf("[ANIM] stored %u frames @ %u fps", (unsigned)animStoredFrames, (unsigned)animStoredFps);
                 }
               }
             } else {
@@ -21285,7 +22073,7 @@ void setup() {
                 resetReasonStr, (unsigned long)bootCount, (unsigned long)crashStreak, safeModeBoot ? 1 : 0);
   Serial.printf("Boot animation: style %u (%s)\n", (unsigned)bootStyle, bootStyleNameCn(bootStyle));
   Serial.printf("WiFi: %s, state=%s\n", safeModeBoot ? "safe-mode" : (wifiOn ? "enabled" : "disabled"), wifiStateKey());
-  Serial.println("Display: ST7735S 160x128, pages=8, Chinese UI, hold knob for menu / game hub");
+  Serial.println("Display: ST7735S 160x128, pages=9, Chinese UI, hold knob for menu / game hub");
   Serial.println("Config: USB serial, type HELP? for commands");
   Serial.println("====================================");
 }
@@ -21308,12 +22096,13 @@ void loop() {
       if (op.length()) {
         prefs.remove("otaPending");
         esp_ota_mark_app_valid_cancel_rollback();
-        Serial.printf("[OTA] firmware %s confirmed after 60s stable\n", op.c_str());
+        txEventf("[OTA] firmware %s confirmed after 60s stable", op.c_str());
       }
     }
   }
   if (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) >= 1800) {
-    Serial.println("[OTA] rebooting into new firmware...");
+    txEvent("[OTA] rebooting into new firmware...");
+    serialDrain(120);
     delay(60);
     ESP.restart();
   }

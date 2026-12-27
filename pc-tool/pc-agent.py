@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.10.12 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.11.0 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import atexit
 import ctypes
 import http.server
 import json
@@ -89,7 +90,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.10.12"
+AGENT_VERSION = "5.11.0"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -117,7 +118,7 @@ FPS_MAX = 8    # v5.9.2：USB 串口实时推流每帧 40KB（约 90ms）上限�
 GIF_MAX_FRAMES = 10
 
 # 设备主动上报的事件行（等待命令回复时要跳过）
-EVENT_PREFIXES = ("BTN_ACTION", "SOUND:", "BRIGHTNESS:", "WHEEL:", "DISP:", "GAME:")
+EVENT_PREFIXES = ("BTN_ACTION", "SOUND:", "BRIGHTNESS:", "WHEEL:", "DISP:", "GAME:", "RADIO:")
 
 
 # ---------------------------------------------------------------------------
@@ -2668,6 +2669,251 @@ class MusicBridge:
         return info
 
 
+# ---------------------------------------------------------------------------
+# v5.11.0 收音机 FM：pc-agent 侧播放器（Windows MediaPlayer WinRT → 电脑默认音响）
+# ---------------------------------------------------------------------------
+class RadioPlayer:
+    """后台线程：按设备 RADIO? 状态用 Windows MediaPlayer 播放合法公开网络电台流。
+
+    - 设备端保存电台开关 / 频率（87.5–108.0MHz 合法 FM 广播频段）/ 主题 / 音量；Agent 轮询 RADIO? 后调用
+      update_from_device() 同步：on=True 且该频率有电台 URL → 播放，on=False 或无电台 → 停止；URL 变化自动切台；
+      volume 实时映射到 MediaPlayer.volume；播放状态（connecting / playing / error / stopped）由 Agent 回传
+      RADIOSTAT 给设备显示；
+    - 线程内自建 asyncio 事件循环（WinRT 异步调用需要）；MediaPlayer 输出到 Windows 默认音频设备，
+      AudioSpectrumCapture 的 WASAPI 回环会采集到电台音频，GameBridge 据此发送 16 段频谱（音乐页 / 收音机页律动）；
+    - 未安装 winsdk 或线程异常时 available=False、状态 error，不退出主程序。
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._desired = {"on": False, "url": "", "station": "", "freq_x10": 0, "volume": 80}
+        self._state = "stopped"
+        self._msg = ""
+        self._state_at = time.monotonic()
+        self._thread = None
+        self._stop_event = threading.Event()
+        self._wake = threading.Event()
+        self.available = True
+        self.import_error = ""
+        self._started = False
+
+    def start(self):
+        if self._started:
+            return
+        self._started = True
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run_thread, name="radio-player", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop_event.set()
+        self._wake.set()
+
+    def update_from_device(self, info):
+        """由 Agent 轮询 RADIO? 后调用；info 为设备返回的 JSON dict。"""
+        try:
+            on = bool(info.get("on"))
+            url = str(info.get("url") or "").strip()
+            station = str(info.get("station") or "").strip()
+            try:
+                freq_x10 = int(info.get("freqX10") or 0)
+            except Exception:
+                freq_x10 = 0
+            try:
+                volume = max(0, min(100, int(info.get("volume", 80))))
+            except Exception:
+                volume = 80
+        except Exception:
+            return
+        changed = False
+        with self._lock:
+            old = self._desired
+            new = {"on": on, "url": url, "station": station, "freq_x10": freq_x10, "volume": volume}
+            if new != old:
+                self._desired = new
+                changed = True
+        if changed:
+            self._wake.set()
+
+    def snapshot_desired(self):
+        with self._lock:
+            return dict(self._desired)
+
+    def status(self):
+        with self._lock:
+            return self._state, self._msg
+
+    def _set_state(self, st, msg=""):
+        with self._lock:
+            if st != self._state or msg != self._msg:
+                self._state = st
+                self._msg = msg
+                self._state_at = time.monotonic()
+
+    def music_info(self, audio):
+        """给 GameBridge 合成 MUSIC UDP 遥测：标题 = 电台名，歌手 = FM 频率，频谱取 WASAPI 回环（真实电台音频）。"""
+        with self._lock:
+            d = dict(self._desired)
+            st = self._state
+        if not (d["on"] and d["url"] and d["station"] and st in ("connecting", "playing")):
+            return None
+        bands, lvl, beat, ok = [0] * MUSIC_BANDS, 0, 0, False
+        if audio is not None:
+            try:
+                bands, lvl, beat, ok = audio.snapshot()
+            except Exception:
+                pass
+        fx = int(d.get("freq_x10") or 0)
+        freq_txt = ("FM %d.%d MHz" % (fx // 10, fx % 10)) if fx > 0 else "FM RADIO"
+        return {
+            "active": True, "playing": True, "source": "radio",
+            "title": d["station"], "artist": freq_txt,
+            "progress": 0.0, "duration": 0.0,
+            "lyric_prev": "", "lyric_cur": "", "lyric_next": "",
+            "audio_active": bool(ok),
+            "spectrum": bands if ok else [0] * MUSIC_BANDS,
+            "level": lvl if ok else 0,
+            "beat": beat if ok else 0,
+        }
+
+    def _run_thread(self):
+        loop = None
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(self._main_loop())
+        except Exception as exc:
+            self.available = False
+            self.import_error = f"{type(exc).__name__}: {exc}"
+            warn(f"收音机播放线程异常: {self.import_error}")
+            self._set_state("error", "radio player crashed")
+        finally:
+            try:
+                if loop is not None and not loop.is_closed():
+                    loop.close()
+            except Exception:
+                pass
+
+    async def _main_loop(self):
+        try:
+            from winsdk.windows.media.playback import MediaPlayer
+            from winsdk.windows.media.core import MediaSource
+            from winsdk.windows.foundation import Uri
+        except Exception as exc:
+            self.available = False
+            self.import_error = str(exc)
+            warn(f"收音机播放不可用（未安装 winsdk，pip install winsdk）: {exc}")
+            self._set_state("error", "no winsdk")
+            return
+        player = None
+        cur_url = ""
+        cur_vol = None
+        err_flag = [0.0]  # 最近一次 media_failed 时间（monotonic，0=无）
+        last_log = 0.0
+        self._set_state("stopped", "")
+
+        def _close():
+            nonlocal player, cur_url, cur_vol
+            if player is not None:
+                try:
+                    player.pause()
+                except Exception:
+                    pass
+                try:
+                    player.close()
+                except Exception:
+                    pass
+                player = None
+            cur_url = ""
+            cur_vol = None
+
+        def _on_failed(sender, args):
+            err_flag[0] = time.monotonic()
+
+        while not self._stop_event.is_set():
+            d = self.snapshot_desired()
+            want = bool(d["on"] and d["url"] and d["station"])
+            if not want:
+                if player is not None:
+                    _close()
+                    log("电台已停止")
+                self._set_state("stopped", "")
+                self._wake.wait(0.25)
+                self._wake.clear()
+                continue
+            now = time.monotonic()
+            # 切台：URL 变化 → 关闭旧播放器并重建
+            if player is not None and d["url"] != cur_url:
+                _close()
+            if player is None:
+                try:
+                    player = MediaPlayer()
+                    player.volume = max(0.0, min(1.0, d["volume"] / 100.0))
+                    cur_vol = d["volume"]
+                    try:
+                        player.add_media_failed(_on_failed)
+                    except Exception:
+                        pass
+                    err_flag[0] = 0.0
+                    player.source = MediaSource.create_from_uri(Uri(d["url"]))
+                    player.play()
+                    cur_url = d["url"]
+                    self._set_state("connecting", "")
+                    log("电台连接中：%s（%s）" % (d["station"], d["url"]))
+                except Exception as exc:
+                    _close()
+                    self._set_state("error", (f"{type(exc).__name__}: {exc}")[:46])
+                    if now - last_log >= 10.0:
+                        last_log = now
+                        warn(f"电台播放失败: {type(exc).__name__}: {exc}")
+                    await asyncio.sleep(1.5)
+                    continue
+            # 音量同步
+            if player is not None and d["volume"] != cur_vol:
+                try:
+                    player.volume = max(0.0, min(1.0, d["volume"] / 100.0))
+                    cur_vol = d["volume"]
+                except Exception:
+                    pass
+            # 状态轮询（MediaPlaybackState: 0 none / 1 opening / 2 buffering / 3 playing / 4 paused / 5 stopped）
+            if player is not None:
+                state = None
+                try:
+                    state = int(player.current_state)
+                except Exception:
+                    state = None
+                cur_state = self.status()[0]
+                if err_flag[0] and now - err_flag[0] <= 2.0:
+                    err_flag[0] = 0.0
+                    _close()
+                    self._set_state("error", "stream failed")
+                    if now - last_log >= 5.0:
+                        last_log = now
+                        warn("电台播放失败：网络流无法播放（可能是网络 / 版权限制）")
+                elif state == 3:
+                    if cur_state != "playing":
+                        self._set_state("playing", "")
+                        fx = int(d.get("freq_x10") or 0)
+                        log("电台播放中：%s（FM %d.%d MHz）" % (d["station"], fx // 10, fx % 10))
+                elif state in (0, 5) and cur_state == "connecting":
+                    if now - self._state_at > 6.0:
+                        _close()
+                        self._set_state("error", "open timeout")
+                        if now - last_log >= 5.0:
+                            last_log = now
+                            warn("电台连接超时：无法打开网络流")
+                elif state == 4:
+                    try:
+                        player.play()
+                    except Exception:
+                        pass
+            await asyncio.sleep(0.15)
+        _close()
+
+
+RADIO = RadioPlayer()
+
+
 class GameBridge:
     """后台线程：ETS2 共享内存 + CS2 GSI + SMTC 音乐 → UDP 20779 / 20780。"""
 
@@ -2677,6 +2923,7 @@ class GameBridge:
         self.ets2 = Ets2Reader()
         self.music = MusicBridge()
         self.music_reported = False
+        self.radio_music_logged = False
         self.cs2_lock = threading.Lock()
         self.cs2_packet = cs2_inactive_packet()
         self.cs2_last_gsi = 0.0
@@ -2836,21 +3083,40 @@ class GameBridge:
                 self._send(pkt)
             if now >= next_music:
                 next_music = now + 1.0 / MUSIC_RATE
+                # v5.11.0：收音机 FM 播放中优先发送电台音频遥测（标题 = 电台名，歌手 = FM 频率，频谱取 WASAPI 回环）
+                rinfo = None
                 try:
-                    minfo = self.music.poll()
-                except Exception as exc:
-                    minfo = None
-                    self._warn_every("musicpoll", f"音乐轮询异常: {type(exc).__name__}: {exc}", 30.0)
-                if minfo:
-                    self._send(pack_music(minfo), MUSIC_UDP_PORT)
-                    if not self.music_reported:
-                        self.music_reported = True
-                        log(f"音乐模式已连接：{minfo.get('title', '')} - {minfo.get('artist', '')}")
+                    rinfo = RADIO.music_info(self.music.audio)
+                except Exception:
+                    rinfo = None
+                if rinfo:
+                    try:
+                        if self.music.audio is not None:
+                            self.music.audio.set_playing(True)
+                    except Exception:
+                        pass
+                    self._send(pack_music(rinfo), MUSIC_UDP_PORT)
+                    self.music_reported = False
+                    if not self.radio_music_logged:
+                        self.radio_music_logged = True
+                        log(f"音乐模式已连接：{rinfo.get('title', '')}（{rinfo.get('artist', '')}）— 电台音频频谱已同步")
                 else:
-                    self._send(pack_music(None), MUSIC_UDP_PORT)
-                    if self.music_reported:
-                        self.music_reported = False
-                        log("音乐模式等待中（未检测到正在播放的媒体）")
+                    self.radio_music_logged = False
+                    try:
+                        minfo = self.music.poll()
+                    except Exception as exc:
+                        minfo = None
+                        self._warn_every("musicpoll", f"音乐轮询异常: {type(exc).__name__}: {exc}", 30.0)
+                    if minfo:
+                        self._send(pack_music(minfo), MUSIC_UDP_PORT)
+                        if not self.music_reported:
+                            self.music_reported = True
+                            log(f"音乐模式已连接：{minfo.get('title', '')} - {minfo.get('artist', '')}")
+                    else:
+                        self._send(pack_music(None), MUSIC_UDP_PORT)
+                        if self.music_reported:
+                            self.music_reported = False
+                            log("音乐模式等待中（未检测到正在播放的媒体）")
             wake = min(next_ets2, next_cs2, next_music) - time.monotonic()
             self.stop_event.wait(max(0.005, min(0.05, wake)))
 
@@ -2932,6 +3198,11 @@ class Agent:
         self.logged_stream = False
         self.last_scene = ""
         self.last_scene_poll = 0.0
+        # v5.11.0：收音机 FM 轮询 / 状态回传节流
+        self.last_radio_poll = 0.0
+        self.last_radio_stat = ""
+        self.last_radio_msg = ""
+        self.last_radio_stat_at = 0.0
 
     # ---- v5.9.0 情景感知：前台程序 → SCENE <exe> ----
     def poll_scene(self):
@@ -2962,6 +3233,52 @@ class Agent:
         except Exception as exc:
             warn(f"发送情景程序失败: {exc}")
             return False
+
+    # ---- v5.11.0 收音机 FM：轮询设备 RADIO? → 同步 RadioPlayer → 回传 RADIOSTAT ----
+    def _send_radio_stat(self, link, st, msg=""):
+        cmd = "RADIOSTAT st=" + st
+        if msg:
+            clean = re.sub(r"[;\r\n]+", " ", str(msg)).strip()[:40]
+            if clean:
+                cmd += ";msg=" + clean
+        try:
+            link.command(cmd, timeout=1.0)
+        except Exception:
+            pass
+        self.last_radio_stat = st
+        self.last_radio_msg = msg
+
+    def radio_tick(self, link, now=None, force=False):
+        info = getattr(link, "info", None) or {}
+        caps = info.get("caps") if isinstance(info.get("caps"), list) else []
+        if "radio" not in caps:
+            return
+        now = time.monotonic() if now is None else now
+        if not force and (now - self.last_radio_poll) < 0.4:
+            return
+        self.last_radio_poll = now
+        try:
+            resp = link.command("RADIO?", timeout=1.0)
+        except Exception:
+            return
+        if not resp or not resp.startswith("JSON:"):
+            return
+        try:
+            dev = json.loads(resp[5:])
+        except Exception:
+            return
+        RADIO.update_from_device(dev)
+        st, msg = RADIO.status()
+        if (not dev.get("on")) or (not dev.get("url")):
+            if st != "stopped":
+                self._send_radio_stat(link, "stopped", "")
+            return
+        if st == "stopped":
+            # 设备已开启但播放线程尚未被唤醒：先回 connecting，避免把 “stopped” 写回设备造成闪跳
+            st, msg = "connecting", ""
+        if st != self.last_radio_stat or msg != self.last_radio_msg or (now - self.last_radio_stat_at) >= 2.5:
+            self.last_radio_stat_at = now
+            self._send_radio_stat(link, st, msg)
 
     # ---- 文本命令 ----
     def send_stats(self, link):
@@ -3123,6 +3440,10 @@ class Agent:
         while True:
             now = time.monotonic()
             did = False
+            try:
+                self.radio_tick(link, now)   # v5.11.0：收音机状态轮询（内部 0.4s 节流）
+            except Exception:
+                pass
             if (not args.no_stats) and now >= next_stats:
                 self.send_stats(link)
                 next_stats = time.monotonic() + self.stats_interval
@@ -3152,6 +3473,10 @@ class Agent:
         while True:
             # 1) 先在文本模式下把已经到点的数据发完，避免刚进流就退出
             due = False
+            try:
+                self.radio_tick(link)   # v5.11.0：推流间隙在文本模式下同步收音机状态
+            except Exception:
+                pass
             if (not args.no_stats) and time.monotonic() >= next_stats:
                 self.send_stats(link)
                 next_stats = time.monotonic() + self.stats_interval
@@ -3193,6 +3518,10 @@ class Agent:
 
             # 3) 结束推流 -> 回文本模式刷新状态 / 天气 -> 下一轮继续推流
             self.leave_stream(link)
+            try:
+                self.radio_tick(link, force=True)
+            except Exception:
+                pass
             if (not args.no_stats) and time.monotonic() >= next_stats:
                 self.send_stats(link)
                 next_stats = time.monotonic() + self.stats_interval
@@ -3357,6 +3686,7 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
     """
     next_stats = time.monotonic() if not args.no_stats else None
     next_weather = time.monotonic() if agent.weather is not None else None
+    next_radio = time.monotonic() if not args.once else None   # v5.11.0：收音机状态轮询
     first_logged = False
     last_port = None
     wait_logged_at = 0.0
@@ -3372,7 +3702,7 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
                     pending_scene = sc
             except Exception:
                 pass
-            dues = [t for t in (next_stats, next_weather) if t is not None]
+            dues = [t for t in (next_stats, next_weather, next_radio) if t is not None]
             if pending_scene:
                 dues.append(now)
             if not dues:
@@ -3434,6 +3764,12 @@ def run_yield_loop(agent, args, explicit_port, retry_delay):
             if pending_scene:
                 agent.send_scene(link, pending_scene)
                 pending_scene = None
+            if next_radio is not None and now >= next_radio:
+                try:
+                    agent.radio_tick(link, now, force=True)
+                except Exception:
+                    pass
+                next_radio = time.monotonic() + 0.8
         except Exception as exc:
             warn(f"通信中断: {exc}（{retry_delay:.0f}s 后重试）")
             time.sleep(retry_delay)
@@ -3475,6 +3811,13 @@ def main(argv=None):
         die("--no-stats 时至少还需要 --gif 或天气（--city / --lat --lon）之一")
 
     agent = Agent(args, frames)
+    # v5.11.0：收音机 FM 播放线程（与串口 / 游戏遥测桥独立；--once 单次推送模式不启动）
+    if not args.once:
+        try:
+            RADIO.start()
+            atexit.register(RADIO.stop)
+        except Exception as exc:
+            warn(f"启动收音机播放器失败: {exc}")
     env_port = (os.environ.get("MACROPAD_PORT") or "").strip()
     explicit_port = args.port or env_port or None
     retry_delay = 2.0

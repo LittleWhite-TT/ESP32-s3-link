@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.12 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.0 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -818,6 +818,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="5">5 · 游戏中心</option>
             <option value="6">6 · 音乐中心</option>
             <option value="7">7 · 时钟中心</option>
+            <option value="8">8 · 收音机 FM</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -838,6 +839,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="5">5 · 游戏中心</option>
             <option value="6">6 · 音乐中心</option>
             <option value="7">7 · 时钟中心</option>
+            <option value="8">8 · 收音机 FM</option>
           </select>
         </div>
         <div class="grow" id="dispBright2Wrap" style="min-width:200px">
@@ -1061,6 +1063,49 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         <button class="btn-ghost" id="btnAnimStoreClear" disabled>清除离线动画</button>
       </div>
 
+    </div>
+
+    <!-- v5.11.0：收音机 FM（WiFi 网络电台 + 合法 FM 广播频段 87.5–108.0MHz 调谐刻度） -->
+    <div class="card" id="radioCard">
+      <div class="card-head">
+        <h2>收音机 FM（WiFi 网络电台）</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshRadio">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="radioFreq">频率 <span id="radioFreqVal">106.1 MHz</span>（合法频段 87.5–108.0 MHz）</label>
+          <input type="range" id="radioFreq" min="875" max="1080" step="1" value="1061" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:150px;max-width:220px;display:flex;align-items:flex-end;gap:8px">
+          <button class="btn-ghost" id="btnRadioPrev" style="flex:1">上一台</button>
+          <button class="btn-ghost" id="btnRadioNext" style="flex:1">下一台</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="radioStationSel">电台列表（北京地区真实 FM 频率）</label>
+          <select id="radioStationSel"></select>
+        </div>
+        <div class="grow" style="min-width:150px;max-width:200px">
+          <label class="field" for="radioStyleSel">主题界面</label>
+          <select id="radioStyleSel"></select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <div class="grow" style="min-width:200px">
+          <label class="field" for="radioVol">电台音量 <span id="radioVolVal">80%</span>（电脑端 MediaPlayer）</label>
+          <input type="range" id="radioVol" min="0" max="100" step="1" value="80" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:150px;max-width:220px;display:flex;align-items:flex-end">
+          <button class="btn-primary" id="btnRadioToggle" style="width:100%">播放电台</button>
+        </div>
+      </div>
+      <div class="note" id="radioStatus">未读取。</div>
+      <div class="note">WiFi 网络电台：频率为合法 FM 广播频段 87.5–108.0MHz 的调谐刻度（0.1MHz 步进），实际音频由 pc-agent 拉取公开网络电台流并通过电脑默认音响播放；设备 WiFi 负责把电台音频的 16 段频谱回传给音乐中心与收音机主题。需要设备与 pc-agent 同时运行。</div>
+      <div class="note">控制按键：在「宏按键 / 键盘映射」页把任意按键（或编码器按键动作）设为「收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台」即可用实体键控制电台（收音机页上编码器单击也可播放/暂停）。</div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnApplyRadio">应用频率 / 主题 / 音量</button>
+      </div>
     </div>
 
   </section>
@@ -1335,6 +1380,39 @@ const BOOT_STYLE_FALLBACK = [
   { id: 2, name: '终端启动' },
   { id: 3, name: '像素方块' }
 ];
+// v5.11.0：收音机 FM（WiFi 网络电台 + 合法 FM 广播频段 87.5–108.0MHz 调谐刻度；北京地区真实 FM 频率映射公开网络流）
+const RADIO_STYLE_FALLBACK = [
+  { id: 0, name: '经典调频' },
+  { id: 1, name: '复古收音机' },
+  { id: 2, name: '霓虹电台' },
+  { id: 3, name: '极简大字' }
+];
+const RADIO_STATION_FALLBACK = [
+  { id: 0, freq: 87.6, freqX10: 876, name: '北京文艺广播' },
+  { id: 1, freq: 90.0, freqX10: 900, name: '音乐之声' },
+  { id: 2, freq: 90.5, freqX10: 905, name: '环球资讯广播' },
+  { id: 3, freq: 94.5, freqX10: 945, name: '北京新闻广播' },
+  { id: 4, freq: 96.6, freqX10: 966, name: '经济之声' },
+  { id: 5, freq: 97.4, freqX10: 974, name: '北京音乐广播' },
+  { id: 6, freq: 99.6, freqX10: 996, name: '中国交通广播' },
+  { id: 7, freq: 100.6, freqX10: 1006, name: '京津冀之声' },
+  { id: 8, freq: 101.8, freqX10: 1018, name: '经典音乐广播' },
+  { id: 9, freq: 103.9, freqX10: 1039, name: '北京交通广播' },
+  { id: 10, freq: 104.4, freqX10: 1044, name: '老年之声' },
+  { id: 11, freq: 106.1, freqX10: 1061, name: '中国之声' },
+  { id: 12, freq: 106.6, freqX10: 1066, name: '文艺之声' },
+  { id: 13, freq: 107.3, freqX10: 1073, name: '北京城市广播' }
+];
+const RADIO_FREQ_MIN_X10 = 875;
+const RADIO_FREQ_MAX_X10 = 1080;
+// v5.11.0：收音机控制按键动作（固件动作编号 38..42，追加在自定义动作 18..37 之后；旧固件无此动作时不下发）
+const RADIO_KEY_ACTION_FALLBACK = [
+  { id: 38, name: '收音机 播放/暂停' },
+  { id: 39, name: '收音机 播放' },
+  { id: 40, name: '收音机 暂停' },
+  { id: 41, name: '收音机 上一台' },
+  { id: 42, name: '收音机 下一台' }
+];
 const state = {
   connected: false,
   mode: 'none',
@@ -1368,7 +1446,7 @@ const state = {
     present: false, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
     secondToneR: 100, secondToneG: 100, secondToneB: 100, secondSwap: false, secondInvert: false,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
-    width: 160, height: 128, pages: 8, sprite: false, psram: false,
+    width: 160, height: 128, pages: 9, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
     game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
     animPreset: 0, animName: '代码雨 01', animStored: false, animStoredFrames: 0, animStoredFps: 0,
@@ -1388,6 +1466,12 @@ const state = {
   animPresets: [],
   rgbModes: [],
   games: [],
+  // v5.11.0：收音机 FM（设备端 RADIO? 状态 + INFO? 电台表 / 主题列表）
+  radio: { on: false, freqX10: 1061, station: '', style: 0, styleName: '经典调频', volume: 80, pcState: 'stopped', pcMsg: '', wifi: '' },
+  radioStyles: [],
+  radioStations: [],
+  radioKeyActions: [],
+  radioBand: [87.5, 108.0],
   pcStyles: [], netStyles: [], musicStyles: [], clockStyles: [], countdownStyles: [], stopwatchStyles: [], gameGaugeStyles: [], gameSettings: [],
   // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
   wifi: {
@@ -1531,8 +1615,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.12';
+const TOOL_VERSION = '5.11.0';
 const UI_VERSIONS = [
+  { id: 'v5.11.0', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.10.12', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.10.11', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
@@ -2043,9 +2128,9 @@ function handleLine(line) {
   // v5.0.0+：系统菜单确认切页 / v5.1.0 编码器双击切页时固件主动上报 DISP:PAGE=n（0..4；手柄模式含游戏页 5）
   if (line.startsWith('DISP:PAGE=')) {
     const n = Number(line.slice(10));
-    if (Number.isFinite(n) && n >= 0 && n <= 7) {
+    if (Number.isFinite(n) && n >= 0 && n <= 8) {
       state.display.page = n;
-      state.display.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock'][n] || 'status';
+      state.display.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'][n] || 'status';
       renderDisplay();
     }
     return;
@@ -2157,6 +2242,32 @@ function kvParse(text) {
   return out;
 }
 
+// v5.11.0：演示模式收音机 FM 状态机（与固件 RADIO / RADIOSTAT / RADIO? 规则一致）
+function demoRadioStation(freqX10) {
+  return RADIO_STATION_FALLBACK.find(s => s.freqX10 === Number(freqX10)) || null;
+}
+function demoRadioSeekTarget(freqX10, dir) {
+  const list = RADIO_STATION_FALLBACK;
+  if (dir >= 0) {
+    const s = list.find(x => x.freqX10 > freqX10);
+    return s ? s.freqX10 : list[0].freqX10;
+  }
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].freqX10 < freqX10) return list[i].freqX10;
+  return list[list.length - 1].freqX10;
+}
+function demoRadioSync() {
+  const r = state.radio;
+  r.freqX10 = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10) || 1061)));
+  const st = demoRadioStation(r.freqX10);
+  r.station = st ? st.name : '';
+  r.style = Math.max(0, Math.min(RADIO_STYLE_FALLBACK.length - 1, r.style | 0));
+  r.styleName = RADIO_STYLE_FALLBACK[r.style].name;
+  r.volume = Math.max(0, Math.min(100, Math.round(Number(r.volume == null ? 80 : r.volume))));
+  if (!r.on || !st) { r.pcState = 'stopped'; r.pcMsg = ''; }
+  else if (r.pcState !== 'playing') { r.pcState = 'playing'; r.pcMsg = ''; }
+  else if (r.pcState !== 'error') r.pcMsg = '';
+}
+
 function demoSeed() {
   demo.startedAt = Date.now();
   demo.changes = 0;
@@ -2203,7 +2314,7 @@ function demoSeed() {
     present: true, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
     secondToneR: 100, secondToneG: 100, secondToneB: 100, secondSwap: false, secondInvert: false,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
-    width: 160, height: 128, pages: 8, sprite: true, psram: true,
+    width: 160, height: 128, pages: 9, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
     game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
     animPreset: 0, animName: '代码雨 01', animStored: true, animStoredFrames: 6, animStoredFps: 10,
@@ -2238,6 +2349,11 @@ function demoSeed() {
     { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
     { id: 2, key: 'cs2', name: 'CS2' }
   ];
+  state.radio = { on: false, freqX10: 1061, station: '中国之声', style: 0, styleName: '经典调频', volume: 80, pcState: 'stopped', pcMsg: '', wifi: 'connected' };
+  state.radioStyles = RADIO_STYLE_FALLBACK.map(x => Object.assign({}, x));
+  state.radioStations = RADIO_STATION_FALLBACK.map(x => Object.assign({}, x));
+  state.radioKeyActions = RADIO_KEY_ACTION_FALLBACK.map(x => Object.assign({}, x));
+  state.radioBand = [87.5, 108.0];
   state.wifi = {
     enabled: true, configured: true, state: 'connected', ssid: 'MacroPad-Demo', pass: 'demo1234',
     ip: '192.168.1.23', rssi: -52, city: '北京', lat: '', lon: '', wx: true, wxInterval: 15,
@@ -2262,7 +2378,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.12', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.0', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2282,7 +2398,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.12-demo', build: 'demo', protocol: 13,
+      version: '5.11.0-demo', build: 'demo', protocol: 14,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2290,7 +2406,7 @@ async function demoCommand(cmd) {
       safeMode: !!state.safeMode, bootAnim: true, bootStyle: state.bootStyle | 0,
       bootStyleName: state.bootStyleName || '经典霓虹',
       fs: true, fsTotal: demo.fs.total, fsUsed: demo.fs.used, assistantPort: 80,
-      display: { driver: 'ST7735S', width: 160, height: 128, pages: 8, second: true },
+      display: { driver: 'ST7735S', width: 160, height: 128, pages: 9, second: true },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
              'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
@@ -2298,7 +2414,7 @@ async function demoCommand(cmd) {
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'rgb-led',
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'rgb-led',
              'anim-source', 'anim-ack'],
       rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       rgbPin: 48,
@@ -2323,6 +2439,11 @@ async function demoCommand(cmd) {
       musicVis: state.display.musicVis | 0,
       pcStyle: state.display.pcStyle | 0,
       netStyle: state.display.netStyle | 0,
+      // v5.11.0：收音机 FM（主题列表 / 电台表 / 合法频段）
+      radioStyles: RADIO_STYLE_FALLBACK.map(x => Object.assign({}, x)),
+      radioStations: RADIO_STATION_FALLBACK.map(x => Object.assign({}, x)),
+      radioKeyActions: RADIO_KEY_ACTION_FALLBACK.map(x => Object.assign({}, x)),
+      radioBand: [87.5, 108.0], radioStep: 0.1,
       encActions: 10
     };
   }
@@ -2330,7 +2451,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.12-demo',
+      version: '5.11.0-demo', protocol: 14,
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2369,11 +2490,99 @@ async function demoCommand(cmd) {
   }
   if (cmd === 'SOUND?') return { enabled: !!state.sound };
   if (cmd === 'LOCK?') return { lock: demo.lock };
+  if (cmd === 'RADIO?') {
+    const r = state.radio;
+    const st = demoRadioStation(r.freqX10);
+    return {
+      on: !!r.on, bandMin: 87.5, bandMax: 108.0, step: 0.1,
+      freq: r.freqX10 / 10, freqX10: r.freqX10,
+      station: st ? st.name : '', stationIdx: st ? st.id : -1,
+      stationCount: RADIO_STATION_FALLBACK.length,
+      url: (r.on && st) ? ('https://example.invalid/fm' + st.freqX10 + '.m3u8') : '',
+      style: r.style | 0, styleName: RADIO_STYLE_FALLBACK[r.style | 0].name, styleCount: RADIO_STYLE_FALLBACK.length,
+      volume: r.volume == null ? 80 : (r.volume | 0),
+      pcState: (r.on && st) ? (r.pcState || 'playing') : 'stopped',
+      pcMsg: r.pcMsg || '', pcStateAge: 1, wifi: 'connected'
+    };
+  }
+  if (cmd === 'RADIOSTAT') throw new Error('empty');
+  if (cmd.startsWith('RADIOSTAT ')) {
+    const k = kvParse(cmd.slice(10));
+    const sv = String(k.st !== undefined ? k.st : (k.state !== undefined ? k.state : '')).trim().toLowerCase();
+    const map = { stopped: 'stopped', idle: 'stopped', stop: 'stopped', connecting: 'connecting', buffering: 'connecting', opening: 'connecting', playing: 'playing', play: 'playing', error: 'error', failed: 'error' };
+    if (!map[sv]) throw new Error('bad st');
+    state.radio.pcState = map[sv];
+    state.radio.pcMsg = k.msg !== undefined ? String(k.msg) : (map[sv] === 'error' ? state.radio.pcMsg : '');
+    return 'OK';
+  }
+  if (cmd.startsWith('RADIO ')) {
+    // v5.11.0：与固件 cmdRadio 一致——合法 FM 广播频段 87.5–108.0MHz（0.1MHz 步进），越界 ERR:bad freq
+    const k = kvParse(cmd.slice(6));
+    const r = state.radio;
+    let newOn = !!r.on, onGiven = false;
+    let fAct = '', fSet = r.freqX10;
+    let newStyle = r.style | 0, styleGiven = false, styleNext = false, stylePrev = false;
+    let newVol = r.volume == null ? 80 : (r.volume | 0), volGiven = false;
+    for (const key of Object.keys(k)) {
+      const v = String(k[key]).trim();
+      const lv = v.toLowerCase();
+      if (key === 'on' || key === 'play' || key === 'power') {
+        if (['1', 'true', 'on', 'play'].includes(lv)) newOn = true;
+        else if (['0', 'false', 'off', 'stop'].includes(lv)) newOn = false;
+        else throw new Error('bad on');
+        onGiven = true;
+      } else if (key === 'freq' || key === 'frequency' || key === 'fm') {
+        if (['next', 'prev', 'up', 'down'].includes(lv)) fAct = lv;
+        else {
+          const fv = Number(v);
+          if (!v.length || !Number.isFinite(fv)) throw new Error('bad freq');
+          const fx = Math.round(fv * 10);
+          if (fx < RADIO_FREQ_MIN_X10 || fx > RADIO_FREQ_MAX_X10) throw new Error('bad freq');
+          fAct = 'set'; fSet = fx;
+        }
+      } else if (key === 'style') {
+        if (lv === 'next') { styleNext = true; styleGiven = true; }
+        else if (lv === 'prev') { stylePrev = true; styleGiven = true; }
+        else {
+          const sv = Number(v);
+          if (!Number.isInteger(sv) || sv < 0 || sv >= RADIO_STYLE_FALLBACK.length) throw new Error('bad style');
+          newStyle = sv; styleGiven = true;
+        }
+      } else if (key === 'vol' || key === 'volume') {
+        const vv = Number(v);
+        if (!Number.isInteger(vv) || vv < 0 || vv > 100) throw new Error('bad vol');
+        newVol = vv; volGiven = true;
+      } else throw new Error('unknown field');
+    }
+    let eff = r.freqX10;
+    if (fAct === 'set') eff = fSet;
+    else if (fAct === 'up') eff = Math.min(RADIO_FREQ_MAX_X10, r.freqX10 + 1);
+    else if (fAct === 'down') eff = Math.max(RADIO_FREQ_MIN_X10, r.freqX10 - 1);
+    else if (fAct === 'next' || fAct === 'prev') eff = demoRadioSeekTarget(r.freqX10, fAct === 'next' ? 1 : -1);
+    if (onGiven && newOn && !r.on && !demoRadioStation(eff)) throw new Error('no station');
+    if (fAct === 'next') r.freqX10 = demoRadioSeekTarget(r.freqX10, 1);
+    else if (fAct === 'prev') r.freqX10 = demoRadioSeekTarget(r.freqX10, -1);
+    else if (fAct === 'up') r.freqX10 = Math.min(RADIO_FREQ_MAX_X10, r.freqX10 + 1);
+    else if (fAct === 'down') r.freqX10 = Math.max(RADIO_FREQ_MIN_X10, r.freqX10 - 1);
+    else if (fAct === 'set') r.freqX10 = fSet;
+    if (styleGiven) {
+      let st = newStyle;
+      if (styleNext) st = ((r.style | 0) + 1) % RADIO_STYLE_FALLBACK.length;
+      else if (stylePrev) st = ((r.style | 0) + RADIO_STYLE_FALLBACK.length - 1) % RADIO_STYLE_FALLBACK.length;
+      r.style = st;
+    }
+    if (volGiven) r.volume = newVol;
+    if (onGiven) r.on = newOn;
+    r.pcState = 'stopped';
+    r.pcMsg = '';
+    demoRadioSync();
+    return 'OK';
+  }
   if (cmd === 'DISP?') {
     const d = state.display;
-    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock'];
+    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'];
     const sp = (d.secondPage == null || !Number.isFinite(Number(d.secondPage))) ? -1 : Number(d.secondPage);
-    const spOk = Number.isInteger(sp) && sp >= -1 && sp <= 7 ? sp : -1;
+    const spOk = Number.isInteger(sp) && sp >= -1 && sp <= 8 ? sp : -1;
     return {
       present: !!d.present, page: d.page, pageName: names[d.page] || 'status',
       secondPage: spOk, secondPageName: spOk < 0 ? 'follow' : (names[spOk] || 'status'), secondMirror: spOk < 0,
@@ -2383,7 +2592,12 @@ async function demoCommand(cmd) {
       secondToneG: Number.isFinite(Number(d.secondToneG)) ? Number(d.secondToneG) : 100,
       secondToneB: Number.isFinite(Number(d.secondToneB)) ? Number(d.secondToneB) : 100,
       secondSwap: !!d.secondSwap, secondInvert: !!d.secondInvert,
-      width: 160, height: 128, pages: 8,
+      // v5.11.0：收音机 FM 状态（与当前页面无关的后台状态）
+      radioOn: !!(state.radio && state.radio.on), radioFreq: (state.radio ? state.radio.freqX10 : 1061) / 10,
+      radioStation: (state.radio && state.radio.station) || '', radioStyle: (state.radio && state.radio.style) | 0,
+      radioStyleName: (state.radio && state.radio.styleName) || '经典调频', radioVolume: (state.radio && state.radio.volume != null) ? state.radio.volume : 80,
+      radioPcState: (state.radio && state.radio.pcState) || 'stopped',
+      width: 160, height: 128, pages: 9,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
       stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0,
@@ -2614,14 +2828,14 @@ async function demoCommand(cmd) {
       const gameOk = demoModeKey() === 'gamepad';
       const stepPage = (dir) => {
         for (let i = 1; i <= 8; i++) {
-          const q = (cur + dir * i + 16) % 8;
+          const q = (cur + dir * i + 18) % 9;
           if (q !== 5 || gameOk) return q;
         }
         return cur;
       };
-      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, next: stepPage(1), prev: stepPage(-1) };
+      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, radio: 8, next: stepPage(1), prev: stepPage(-1) };
       const n = Object.prototype.hasOwnProperty.call(named, p) ? named[p] : Number(p);
-      if (!Number.isInteger(n) || n < 0 || n > 7) throw new Error('bad page');
+      if (!Number.isInteger(n) || n < 0 || n > 8) throw new Error('bad page');
       if (n === 5 && !gameOk) {
         // 演示模式：选择游戏页时模拟把模式开关拨到手柄档位（真实固件只允许手柄模式下显示游戏页，其他模式返回 ERR:game only in gamepad）
         state.mode = 'gamepad';
@@ -2630,14 +2844,14 @@ async function demoCommand(cmd) {
       }
       if (n === 5) d.game = true;
       d.page = n;
-      d.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock'][n] || 'status';
+      d.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'][n] || 'status';
     }
     if (k.second !== undefined || k.page2 !== undefined) {
       const sv = String(k.second !== undefined ? k.second : k.page2).trim().toLowerCase();
-      const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock'];
-      const named = { follow: -1, mirror: -1, main: -1, status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7 };
+      const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'];
+      const named = { follow: -1, mirror: -1, main: -1, status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, radio: 8 };
       const n = Object.prototype.hasOwnProperty.call(named, sv) ? named[sv] : Number(sv);
-      if (!Number.isInteger(n) || n < -1 || n > 7) throw new Error('bad second');
+      if (!Number.isInteger(n) || n < -1 || n > 8) throw new Error('bad second');
       d.secondPage = n;
       d.secondPageName = n < 0 ? 'follow' : names[n];
       d.secondMirror = n < 0;
@@ -3089,21 +3303,21 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.12' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.0' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.12'); o.pending = o.tag || 'v5.10.12'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.0'); o.pending = o.tag || 'v5.11.0'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.12', latest: 'v5.10.12', update: false };
+    return { current: '5.11.0', latest: 'v5.11.0', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.12'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.0'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3164,9 +3378,9 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'rgb-led',
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'rgb-led',
                 'anim-source', 'anim-ack'];
-  state.version = '5.10.12-demo';
+  state.version = '5.11.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3345,6 +3559,11 @@ function actionItems() {
   state.customs.forEach(m => {
     items.push({ value: m.action, label: customActionLabel(m) });
   });
+  // v5.11.0：收音机控制动作（固件 caps 含 radio 时可用；演示模式同样可用）
+  if (state.caps.length === 0 || state.caps.includes('radio')) {
+    const list = (Array.isArray(state.radioKeyActions) && state.radioKeyActions.length) ? state.radioKeyActions : RADIO_KEY_ACTION_FALLBACK;
+    list.forEach(a => items.push({ value: Number(a.id), label: '🎛 ' + a.name }));
+  }
   return items;
 }
 
@@ -3701,7 +3920,7 @@ function formatUptime(sec) {
 }
 
 // ===================== v4.0.0 屏幕显示（ST7735S 160x128；v5.0.0 起 5 页中文界面；v5.1.0 新增第 6 页游戏模式） =====================
-const DISP_PAGE_NAMES = ['设备概览', '主机监控', '天气信息', '动态屏保', '网络信息', '游戏中心', '音乐中心', '时钟中心'];
+const DISP_PAGE_NAMES = ['设备概览', '主机监控', '天气信息', '动态屏保', '网络信息', '游戏中心', '音乐中心', '时钟中心', '收音机 FM'];
 
 function renderDisplay() {
   const card = $('displayCard');
@@ -3819,8 +4038,8 @@ function renderDisplay() {
 }
 
 async function refreshDisplay() {
-  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); renderSecondCal(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); renderSecondCal(); return; }
+  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); return; }
   try {
     const r = await send('DISP?');
     if (r && typeof r === 'object') {
@@ -3900,6 +4119,20 @@ async function refreshDisplay() {
         tz: r.tz || state.display.tz || 'CST-8',
         time: r.time || ''
       });
+      // v5.11.0：收音机 FM 状态（DISP? 同步；旧固件不返回时保持原值）
+      if (r.radioOn !== undefined || r.radioStation !== undefined || r.radioPcState !== undefined) {
+        const rfRaw = Number(r.radioFreq);
+        const rfx = Number.isFinite(rfRaw) ? Math.round(rfRaw * 10) : state.radio.freqX10;
+        state.radio = Object.assign({}, state.radio, {
+          on: r.radioOn !== undefined ? !!r.radioOn : !!state.radio.on,
+          freqX10: Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Number.isFinite(rfx) ? rfx : 1061)),
+          station: r.radioStation !== undefined ? (r.radioStation || '') : state.radio.station,
+          style: Number.isFinite(Number(r.radioStyle)) ? (Number(r.radioStyle) | 0) : state.radio.style,
+          styleName: r.radioStyleName || state.radio.styleName,
+          volume: Number.isFinite(Number(r.radioVolume)) ? Math.max(0, Math.min(100, Number(r.radioVolume) | 0)) : state.radio.volume,
+          pcState: r.radioPcState || state.radio.pcState
+        });
+      }
     }
     renderDisplay();
     renderGifCard();
@@ -3910,6 +4143,7 @@ async function refreshDisplay() {
       renderRgb();
     }
     renderSecondCal();
+    renderRadio();
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
 }
 
@@ -4113,7 +4347,7 @@ async function applyDisplay() {
   if (secondSupported && secondEl) cmd += ';second=' + (second < 0 ? 'follow' : second);
   if (bright2Supported && bright2El) cmd += ';bright2=' + bright2;
   if (await runCmd(cmd, '屏幕设置已应用')) {
-    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock'];
+    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'];
     state.display.page = page;
     state.display.pageName = names[page] || 'status';
     state.display.bright = bright;
@@ -4214,6 +4448,141 @@ async function resetSecondCal() {
   if ($('calSwap')) $('calSwap').checked = false;
   if ($('calInv')) $('calInv').checked = false;
   await applySecondCal(false, { r: 100, g: 100, b: 100, swap: 0, inv: 0 });
+}
+
+// ===================== v5.11.0 收音机 FM（WiFi 网络电台 + 合法 FM 广播频段 87.5–108.0MHz） =====================
+function radioStylesList() {
+  return (Array.isArray(state.radioStyles) && state.radioStyles.length) ? state.radioStyles : RADIO_STYLE_FALLBACK;
+}
+function radioStationsList() {
+  return (Array.isArray(state.radioStations) && state.radioStations.length) ? state.radioStations : RADIO_STATION_FALLBACK;
+}
+function radioFreqText(freqX10) {
+  return (Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Number(freqX10) || 1061)) / 10).toFixed(1) + ' MHz';
+}
+function radioPcStateText(st) {
+  return { stopped: '已停止', connecting: '连接中…', playing: '播放中', error: '播放失败' }[st] || '已停止';
+}
+function renderRadio() {
+  const card = $('radioCard');
+  if (!card) return;
+  const connected = !!(serial.port || demo.active);
+  const supported = state.caps.length === 0 || state.caps.includes('radio');
+  card.hidden = connected && state.caps.length > 0 && !supported;
+  const r = state.radio || {};
+  const fx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10) || 1061)));
+  const stList = radioStationsList();
+  const stationSel = $('radioStationSel');
+  if (stationSel) {
+    const sig = stList.map(x => x.freqX10 + ':' + x.name).join('|');
+    if (stationSel.dataset.sig !== sig) {
+      stationSel.innerHTML = stList.map(x => '<option value="' + (Number(x.freqX10) | 0) + '">' + (Number(x.freqX10) / 10).toFixed(1) + ' MHz · ' + escHtml(x.name || '') + '</option>').join('');
+      stationSel.dataset.sig = sig;
+    }
+    stationSel.disabled = connected && !supported;
+    const hit = stList.find(x => Number(x.freqX10) === fx);
+    stationSel.value = hit ? String(hit.freqX10) : '';
+  }
+  const fr = $('radioFreq');
+  if (fr) {
+    fr.disabled = connected && !supported;
+    if (document.activeElement !== fr) fr.value = String(fx);
+    const fv = $('radioFreqVal');
+    if (fv) fv.textContent = radioFreqText(fr.value) + '（' + ((stList.find(x => Number(x.freqX10) === Number(fr.value)) || {}).name || '无电台') + '）';
+  }
+  const styleSel = $('radioStyleSel');
+  if (styleSel) {
+    const styles = radioStylesList();
+    const sig2 = styles.map(x => x.id + ':' + x.name).join('|');
+    if (styleSel.dataset.sig !== sig2) {
+      styleSel.innerHTML = styles.map(x => '<option value="' + (Number(x.id) | 0) + '">' + (Number(x.id) | 0) + ' · ' + escHtml(x.name || '') + '</option>').join('');
+      styleSel.dataset.sig = sig2;
+    }
+    styleSel.disabled = connected && !supported;
+    styleSel.value = String(Math.max(0, Math.min(styles.length - 1, r.style | 0)));
+  }
+  const vol = $('radioVol');
+  if (vol) {
+    vol.disabled = connected && !supported;
+    if (document.activeElement !== vol) vol.value = String(Math.max(0, Math.min(100, r.volume == null ? 80 : (r.volume | 0))));
+    const vv = $('radioVolVal');
+    if (vv) vv.textContent = vol.value + '%';
+  }
+  const tog = $('btnRadioToggle');
+  if (tog) {
+    tog.disabled = connected && !supported;
+    tog.textContent = r.on ? '停止电台' : '播放电台';
+    tog.classList.toggle('btn-primary', !r.on);
+    tog.classList.toggle('btn-ghost', !!r.on);
+  }
+  if ($('btnRadioPrev')) $('btnRadioPrev').disabled = connected && !supported;
+  if ($('btnRadioNext')) $('btnRadioNext').disabled = connected && !supported;
+  if ($('btnApplyRadio')) $('btnApplyRadio').disabled = connected && !supported;
+  const st = $('radioStatus');
+  if (st) {
+    if (!connected) st.textContent = '未连接设备。';
+    else if (state.caps.length > 0 && !supported) st.textContent = '当前固件不支持收音机 FM（需要 v5.11.0+ 固件）。';
+    else {
+      const hit = stList.find(x => Number(x.freqX10) === fx);
+      const styles = radioStylesList();
+      const styleName = (styles[r.style | 0] || styles[0]).name;
+      const stateTxt = !r.on ? '已关闭' : (r.pcState === 'playing' ? '播放中' : (r.pcState === 'error' ? '播放失败' : (r.pcState === 'connecting' ? '连接中…' : '等待电脑端')));
+      st.textContent = '当前：FM ' + (fx / 10).toFixed(1) + ' MHz · ' + (hit ? hit.name : '无电台') +
+        ' · ' + stateTxt + (r.pcMsg ? '（' + r.pcMsg + '）' : '') +
+        ' · 主题「' + styleName + '」 · 音量 ' + (r.volume == null ? 80 : (r.volume | 0)) + '%' +
+        ' · 后台状态：' + (r.on ? '已开启（切页 / 菜单不断播）' : '已关闭');
+    }
+  }
+}
+async function refreshRadio() {
+  if (!serial.port && !demo.active) { renderRadio(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('radio')) { renderRadio(); return; }
+  try {
+    const r = await send('RADIO?');
+    if (r && typeof r === 'object') {
+      state.radio = {
+        on: !!r.on,
+        freqX10: Number.isFinite(Number(r.freqX10)) ? Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10)))) : 1061,
+        station: r.station || '', style: Number.isFinite(Number(r.style)) ? (Number(r.style) | 0) : 0,
+        styleName: r.styleName || '', volume: Number.isFinite(Number(r.volume)) ? Math.max(0, Math.min(100, Number(r.volume) | 0)) : 80,
+        pcState: r.pcState || 'stopped', pcMsg: r.pcMsg || '', wifi: r.wifi || ''
+      };
+    }
+  } catch (e) { /* 静默：不打断当前页 */ }
+  renderRadio();
+}
+async function applyRadio(extra) {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
+  const o = extra || {};
+  const fxRaw = o.freqX10 !== undefined ? Number(o.freqX10) : Number($('radioFreq').value);
+  const fx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(fxRaw) || 1061)));
+  const styles = radioStylesList();
+  const styleRaw = o.style !== undefined ? Number(o.style) : Number($('radioStyleSel').value);
+  const style = Math.max(0, Math.min(styles.length - 1, Number.isInteger(styleRaw) ? styleRaw : 0));
+  const volRaw = o.volume !== undefined ? Number(o.volume) : Number($('radioVol').value);
+  const vol = Math.max(0, Math.min(100, Math.round(Number.isFinite(volRaw) ? volRaw : 80)));
+  let cmd = 'RADIO freq=' + (fx / 10).toFixed(1) + ';style=' + style + ';vol=' + vol;
+  if (o.on !== undefined) cmd += ';on=' + (o.on ? 1 : 0);
+  try {
+    await send(cmd);
+    if (o.okMsg) toast(o.okMsg);
+    await refreshRadio();
+  } catch (e) {
+    toast('收音机操作失败：' + e.message, true);
+    await refreshRadio();
+  }
+}
+async function radioQuickCmd(cmd, okMsg) {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
+  try {
+    await send(cmd);
+    if (okMsg) toast(okMsg);
+  } catch (e) {
+    toast(e.message, true);
+  }
+  await refreshRadio();
 }
 
 // ===================== v5.10.6 板载 WS2812 RGB 灯 =====================
@@ -5247,6 +5616,8 @@ function renderAll() {
   renderSound();
   renderDisplay();
   renderRgb();
+  renderSecondCal();
+  renderRadio();
   renderStyleCard();
   renderGifCard();
   renderWifi();
@@ -5345,6 +5716,11 @@ async function refreshAll() {
     state.netStyles = Array.isArray(info.netStyles) && info.netStyles.length ? info.netStyles : [];
     state.musicStyles = Array.isArray(info.musicStyles) && info.musicStyles.length ? info.musicStyles : [];
     state.rgbModes = Array.isArray(info.rgbModes) && info.rgbModes.length ? info.rgbModes : [];
+    // v5.11.0：收音机 FM 主题 / 电台表（INFO? 返回，旧固件没有时用兜底列表）
+    if (Array.isArray(info.radioStyles) && info.radioStyles.length) state.radioStyles = info.radioStyles;
+    if (Array.isArray(info.radioStations) && info.radioStations.length) state.radioStations = info.radioStations;
+    if (Array.isArray(info.radioKeyActions) && info.radioKeyActions.length) state.radioKeyActions = info.radioKeyActions;
+    if (Array.isArray(info.radioBand) && info.radioBand.length === 2) state.radioBand = info.radioBand;
     if (info.rgbPin !== undefined) state.display.rgbPin = Number(info.rgbPin);
     if (info.rgbShare !== undefined) state.display.rgbShare = String(info.rgbShare);
     state.clockStyles = Array.isArray(info.clockStyles) && info.clockStyles.length ? info.clockStyles : [];
@@ -6217,6 +6593,13 @@ async function exportConfig() {
           gameStyles: (state.display.gameStyles || [0, 0, 0]).slice(),
           gameVisAll: (state.display.gameVisAll || [15, 127, 127]).slice()
         },
+        // v5.11.0：收音机 FM 设置（频率 / 主题 / 音量 / 开关）
+        radio: {
+          on: !!(state.radio && state.radio.on),
+          freqX10: (state.radio && state.radio.freqX10) ? (state.radio.freqX10 | 0) : 1061,
+          style: (state.radio && state.radio.style) ? (state.radio.style | 0) : 0,
+          volume: (state.radio && state.radio.volume != null) ? (state.radio.volume | 0) : 80
+        },
         wifi: state.wifi ? {
           ssid: state.wifi.ssid || '', enabled: state.wifi.enabled !== false, wx: state.wifi.wx !== false,
           city: state.wifi.city || '', lat: state.wifi.lat || '', lon: state.wifi.lon || '',
@@ -6334,6 +6717,16 @@ async function applyConfigData(data) {
       if (d.rgbBright !== undefined) parts.push('bright=' + Math.max(0, Math.min(100, Math.round(Number(d.rgbBright) || 0))));
       if (d.rgbMusic !== undefined) parts.push('music=' + (d.rgbMusic ? 1 : 0));
       if (parts.length) await tryCmd('RGB ' + parts.join(';'));
+    }
+    // v5.11.0：收音机 FM（旧固件没有 radio 能力位时跳过）
+    if (st.radio && state.caps.includes('radio')) {
+      const rr = st.radio;
+      const rfx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(rr.freqX10) || 1061)));
+      const rstyle = Math.max(0, Math.min(RADIO_STYLE_FALLBACK.length - 1, Number(rr.style) | 0));
+      const rvol = Math.max(0, Math.min(100, Math.round(Number(rr.volume) || 0)));
+      let rc = 'RADIO freq=' + (rfx / 10).toFixed(1) + ';style=' + rstyle + ';vol=' + rvol;
+      if (rr.on && RADIO_STATION_FALLBACK.some(x => x.freqX10 === rfx)) rc += ';on=1';
+      await tryCmd(rc);
     }
     if (d.wxStyle !== undefined) await tryCmd('WX style=' + (Number(d.wxStyle) | 0));
     if (d.musicStyle !== undefined) await tryCmd('MUSIC style=' + (Number(d.musicStyle) | 0) + (d.musicVis !== undefined ? ';vis=' + (Number(d.musicVis) & 63) : ''));
@@ -6592,7 +6985,7 @@ function switchTab(name) {
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
   if (name === 'device') { renderLayout(); refreshStatus(); }
-  if (name === 'display') { renderDisplay(); renderRgb(); renderSecondCal(); renderGifCard(); renderStyleCard(); }
+  if (name === 'display') { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderGifCard(); renderStyleCard(); }
   if (name === 'network') renderWifi();
   if (name === 'tools') { if (serial.port || demo.active) { if (state.caps.includes('profiles')) refreshProfiles().catch(() => {}); } }
 }
@@ -6774,6 +7167,48 @@ function init() {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshDisplay();
     if (!state.caps.length || state.caps.includes('second-tone')) toast('已刷新副屏校准状态');
+  };
+  // v5.11.0：收音机 FM（频率滑杆 / 电台列表 / 上下台 / 主题 / 音量 / 播放开关）
+  if ($('radioFreq')) {
+    $('radioFreq').oninput = () => {
+      const fx = Number($('radioFreq').value) || 1061;
+      const hit = radioStationsList().find(x => Number(x.freqX10) === fx);
+      if ($('radioFreqVal')) $('radioFreqVal').textContent = radioFreqText(fx) + '（' + (hit ? hit.name : '无电台') + '）';
+    };
+    $('radioFreq').onchange = () => {
+      if ($('radioStationSel')) {
+        const hit = radioStationsList().find(x => Number(x.freqX10) === Number($('radioFreq').value));
+        $('radioStationSel').value = hit ? String(hit.freqX10) : '';
+      }
+      applyRadio();
+    };
+  }
+  if ($('radioStationSel')) $('radioStationSel').onchange = () => {
+    const fx = Number($('radioStationSel').value);
+    if (!fx) return;
+    if ($('radioFreq')) $('radioFreq').value = String(fx);
+    applyRadio({ freqX10: fx });
+  };
+  if ($('radioStyleSel')) $('radioStyleSel').onchange = () => applyRadio();
+  if ($('radioVol')) {
+    $('radioVol').oninput = () => { if ($('radioVolVal')) $('radioVolVal').textContent = $('radioVol').value + '%'; };
+    $('radioVol').onchange = () => applyRadio();
+  }
+  if ($('btnRadioPrev')) $('btnRadioPrev').onclick = () => radioQuickCmd('RADIO freq=prev', '已切换到上一电台');
+  if ($('btnRadioNext')) $('btnRadioNext').onclick = () => radioQuickCmd('RADIO freq=next', '已切换到下一电台');
+  if ($('btnApplyRadio')) $('btnApplyRadio').onclick = () => applyRadio({ okMsg: '收音机设置已应用' });
+  if ($('btnRadioToggle')) $('btnRadioToggle').onclick = () => {
+    const r = state.radio || {};
+    if (r.on) { radioQuickCmd('RADIO on=0', '电台已停止'); return; }
+    const fx = Number($('radioFreq') ? $('radioFreq').value : (r.freqX10 || 1061));
+    const has = radioStationsList().some(x => Number(x.freqX10) === fx);
+    if (has) radioQuickCmd('RADIO on=1', '电台已开启（后台播放）');
+    else radioQuickCmd('RADIO freq=next;on=1', '当前频率无电台，已跳到下一电台并开启');
+  };
+  if ($('btnRefreshRadio')) $('btnRefreshRadio').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshRadio();
+    if (!state.caps.length || state.caps.includes('radio')) toast('已刷新收音机状态');
   };
   // v5.10.6：板载 RGB 灯
   if ($('btnApplyRgb')) $('btnApplyRgb').onclick = applyRgb;
