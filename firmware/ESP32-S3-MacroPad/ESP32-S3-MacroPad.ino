@@ -187,6 +187,18 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.11 修复（动态屏保：离线动图与 15 个内置动画并存切换 + GIF 彩色斑点，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 离线动图与内置动画来源互相独立：切换内置动画（选择器 / ANIM preset=0..14|next|prev / ANIM source=builtin）只清除实时帧，
+ *     不再停止离线播放，也不再删除 /anim/custom.anim 或要求先执行 ANIMCLEAR；随时可切回离线动图（选择器第 16 张卡片
+ *     「离线动图」/ ANIM preset=offline / ANIM source=offline）；
+ *   - 新增 NVS animSrc（1=优先使用离线动图 / 0=使用内置动画；旧版本无此键时默认 1，保持原有「有离线动画就自动播放」的行为）；
+ *     保存离线动画（ANIMSTREAM save=1 的 END 提交）成功后自动切到离线动图；ANIMCLEAR 仍是唯一的离线文件删除入口；
+ *   - 选择器 / 主菜单「动态屏保」按实际来源显示；DISP? 追加 animSource / animSourcePref；ANIMSTORE? 追加 selected / source；
+ *     FS? 追加 animSelected / animSource；INFO? caps 追加 anim-source / anim-ack；
+ *   - 修复 GIF 播放彩色斑点 / 帧内容错位：USB CDC 接收队列在 40KB 突发写入时溢出丢字节（实测第 2 帧 0x3FFF 后丢失 323 字节，
+ *     下一帧帧头被当作本帧尾部），存到设备的帧与源 GIF 不一致；ANIMSTREAM 新增 ack=1 应用层流控（每 4096 字节负载设备回
+ *     ANIMACK，主机收到后再发下一块），配置工具 / pc-agent.py 检测到 anim-ack 能力位时自动启用，旧固件回退 4096B 分块 + 间隔。
+ *
  * v5.10.10 新增（时钟中心新表盘 19「任务时钟 MISSION CLOCK」，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 橙色标题条 MISSION CLOCK + 琥珀 LCD 7 段大数字 HH:MM:SS（16x28 自绘 7 段数码管）+ 顶部农历 / 中文星期 + 底部日期 / HOLD 状态；
  *   - 左侧黄色波形（随 millis 推进的锯齿波）+ 金属齿轮面板（两个齿轮持续旋转：左顺时针 / 右逆时针，约 2.4 秒一圈）；
@@ -282,8 +294,8 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.10"
-#define FW_BUILD   "2026-12-26"
+#define FW_VERSION "5.10.11"
+#define FW_BUILD   "2026-12-27"
 #define FW_PROTOCOL 13
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
@@ -901,6 +913,7 @@ const uint8_t  ANIM_OP_FRAME = 0x01;
 const uint8_t  ANIM_OP_END   = 0x00;
 const size_t   ANIM_FRAME_BYTES = (size_t)TFT_WIDTH * TFT_HEIGHT * 2;   // 40960
 const uint32_t ANIM_STREAM_TIMEOUT_MS = 3000;   // 超过 3 秒没有新字节就退出推流模式
+const uint32_t ANIM_STREAM_ACK_CHUNK  = 4096;   // v5.10.11：ack=1 流控下每收到 4096 字节负载回一行 ANIMACK
 const uint32_t DISPLAY_AUTO_ROTATE_MS = 8000;   // 自动轮播间隔
 const uint8_t  DISPLAY_ANIM_FPS = 30;           // 内置动画帧率（30 fps，每帧由程序实时计算重绘）
 const uint32_t MODE_TOAST_MS = 1600;            // v5.7：模式切换弹窗显示时长
@@ -1490,6 +1503,7 @@ uint8_t* animFrameBuf = nullptr;
 uint8_t* animRxBuf = nullptr;       // v5.10.0：独立接收缓冲，收满整帧后再切换为显示帧
 bool animHasFrame = false;          // 缓冲里有完整的自定义帧（ANIMCLEAR 清除）
 bool animFrameDirty = false;        // 刚收到新帧，等待推到屏幕
+bool animStreamAck = false;         // v5.10.11：ANIMSTREAM ack=1 应用层流控（每 4096B 负载回 ANIMACK）
 bool animStreamActive = false;      // 当前处于二进制推帧模式
 AnimParseState animParseState = ANIM_WAIT_SYNC0;
 uint32_t animPayloadRead = 0;
@@ -1519,6 +1533,8 @@ uint16_t animStoredFrames = 0;
 uint16_t animStoredFps = 10;
 uint16_t animStorePlayIdx = 0;
 uint32_t animStoreNextAt = 0;
+// v5.10.11：动画来源偏好（NVS animSrc：1=优先使用离线动图，0=使用内置动画；旧版本无此键时默认 1）
+bool animUseStored = true;
 bool animSaveMode = false;
 File animSaveFile;
 uint16_t animSaveFrames = 0;
@@ -2353,6 +2369,15 @@ bool animStoreReadHeader(AnimStoreHeader& hdr) {
          hdr.frames > 0 && hdr.frames <= ANIM_STORE_MAX_FRAMES && hdr.fps >= 1 && hdr.fps <= 30;
 }
 
+// v5.10.11：离线动画与内置动画并存——离线文件是否存在 / 当前是否选中离线动图
+bool animOfflineAvailable() {
+  return animStoredActive && animStoredFrames > 0;
+}
+
+bool animOfflineSelected() {
+  return animUseStored && animStoredActive && animStoredFrames > 0;
+}
+
 void animStoreCacheFree() {
   if (animStoreCache) { heap_caps_free(animStoreCache); animStoreCache = nullptr; }
   animStoreCacheFrames = 0;
@@ -2410,6 +2435,7 @@ void animStoreDelete() {
   animStoredFrames = 0;
   animStoredMetaValid = false;
   animStorePlayIdx = 0;
+  animStoreNextAt = 0;
   secondAnimIdx = 0;
   secondAnimNextAt = 0;
   animStoreCacheFree();
@@ -3756,7 +3782,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"rgb-led\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -4224,7 +4250,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -15721,7 +15747,10 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
     case MI_RGBMUSIC:  strlcpy(out, rgbMusic ? "开" : "关", n); col = rgbMusic ? C_GREEN : C_DIM; break;
     case MI_RGBBRIGHT: snprintf(out, n, "%d%%", (int)rgbBright); col = C_CYAN; break;
     case MI_RGBCOLOR:  snprintf(out, n, "#%06lX", (unsigned long)(rgbColor & 0xFFFFFFUL)); col = C_CYAN; break;
-    case MI_ANIM:      strlcpy(out, animPresetShortCn(animPreset), n); col = animPresetAccent(animPreset); break;
+    case MI_ANIM:
+      if (animOfflineSelected()) { strlcpy(out, "离线动图", n); col = C_CYAN; }
+      else { strlcpy(out, animPresetShortCn(animPreset), n); col = animPresetAccent(animPreset); }
+      break;
     case MI_CLOCKSTYLE: strlcpy(out, clockStyleShortCn(clockStyle), n); col = C_CYAN; break;
     case MI_CLOCKBEEP:  strlcpy(out, clockBeep ? "开" : "关", n); col = clockBeep ? C_GREEN : C_DIM; break;
     case MI_STOPWATCH: {
@@ -15826,39 +15855,54 @@ static void drawMenuList(uint32_t now) {
 }
 
 // v5.5：动态屏保选择器（2 列 × 3 行卡片；短按播放并退出 / 长按返回）
+// v5.10.11：离线文件存在时追加第 16 张卡片「离线动图」（索引 15），与 15 个内置动画并存切换
 static void drawAnimPicker() {
   drawBackdrop();
   const int perPage = 6;   // 2 列 × 3 行
-  const int pages = ((int)ANIM_BUILTIN_COUNT + perPage - 1) / perPage;
-  const int page = (int)animPickIdx / perPage;
+  const int total = (int)ANIM_BUILTIN_COUNT + (animOfflineAvailable() ? 1 : 0);
+  const int pages = (total + perPage - 1) / perPage;
+  int cur = (int)animPickIdx;
+  if (cur < 0) cur = 0;
+  if (cur >= total) cur = total - 1;
+  const int page = cur / perPage;
   char rb[12];
   snprintf(rb, sizeof(rb), "%d/%d", page + 1, pages);
   drawMenuHeader(pageTitleCn(DPAGE_ANIM), rb, C_GREEN);
   const int first = page * perPage;
+  const bool offlineSel = animOfflineSelected();
   for (int slot = 0; slot < perPage; slot++) {
     const int r = first + slot;
-    if (r >= (int)ANIM_BUILTIN_COUNT) break;
+    if (r >= total) break;
+    const bool isOffline = (r >= (int)ANIM_BUILTIN_COUNT);
     const int col = slot % 2;
     const int row = slot / 2;
     const int x = 4 + col * 78;
     const int y = 22 + row * 30;
-    const bool sel = (r == animPickIdx);
-    const uint16_t acc = animPresetAccent(r);
+    const bool sel = (r == cur);
+    const uint16_t acc = isOffline ? C_CYAN : animPresetAccent(r);
     const uint16_t bg = sel ? C_MENUSEL : C_CARD;
     ui->fillRoundRect(x, y, 74, 27, 6, bg);
     ui->drawRoundRect(x, y, 74, 27, 6, sel ? blend565(acc, C_TEXT, 110) : C_LINE);
     if (sel) ui->fillRoundRect(x + 1, y + 2, 2, 23, 1, acc);
-    char num[4];
-    snprintf(num, sizeof(num), "%02d", r + 1);
     ui->setFont(&lgfx::fonts::Font0);
     ui->setTextSize(1.0f);
     ui->setTextDatum(lgfx::textdatum_t::middle_left);
     ui->setTextColor(acc, bg);
-    ui->drawString(num, x + 5, y + 14);
-    char nm[24];
-    fitUtf8(nm, sizeof(nm), animPresetShortCn(r), 8, false);
-    drawCn(x + 20, y + 7, nm, sel ? C_TEXT : C_DIM, bg);
-    if (r == animPreset && !animHasFrame) ui->fillCircle(x + 68, y + 21, 2, C_GREEN);
+    if (isOffline) {
+      ui->drawString("GIF", x + 2, y + 14);
+      char nm[24];
+      fitUtf8(nm, sizeof(nm), "离线动图", 4, false);
+      drawCn(x + 21, y + 7, nm, sel ? C_TEXT : C_DIM, bg);
+      if (offlineSel && !animHasFrame) ui->fillCircle(x + 68, y + 21, 2, C_GREEN);
+    } else {
+      char num[4];
+      snprintf(num, sizeof(num), "%02d", r + 1);
+      ui->drawString(num, x + 5, y + 14);
+      char nm[24];
+      fitUtf8(nm, sizeof(nm), animPresetShortCn(r), 8, false);
+      drawCn(x + 20, y + 7, nm, sel ? C_TEXT : C_DIM, bg);
+      if (r == animPreset && !offlineSel && !animHasFrame) ui->fillCircle(x + 68, y + 21, 2, C_GREEN);
+    }
   }
   drawHintCenter("旋转翻页 · 短按播放", C_DIM, C_HEADER);
 }
@@ -16328,7 +16372,8 @@ void gameSettingsOpen() {
 
 // v5.5：打开动态屏保选择器（fromMenu=true 时返回完整菜单，否则返回屏保页面）
 void animPickerOpen(bool fromMenu) {
-  animPickIdx = (int8_t)animPreset;
+  // v5.10.11：当前使用离线动图时预选第 16 项（索引 15），否则预选当前内置预设
+  animPickIdx = animOfflineSelected() ? (int8_t)ANIM_BUILTIN_COUNT : (int8_t)animPreset;
   animPickReturnMenu = fromMenu;
   if (fromMenu) animPickReturnIdx = menuIndex;
   uiMode = UI_ANIM_PICK;
@@ -16365,7 +16410,7 @@ void menuRotate(int dir) {
       break;
     case UI_ANIM_PICK: {
       int p = (int)animPickIdx + dir;
-      const int n = (int)ANIM_BUILTIN_COUNT;
+      const int n = (int)ANIM_BUILTIN_COUNT + (animOfflineAvailable() ? 1 : 0);
       p %= n;
       if (p < 0) p += n;
       animPickIdx = (int8_t)p;
@@ -16797,17 +16842,33 @@ void menuShortPress() {
       }
       return;
     case UI_ANIM_PICK: {
-      const int p = clampInt((int)animPickIdx, 0, (int)ANIM_BUILTIN_COUNT - 1);
-      animPreset = (uint8_t)p;
-      prefs.putUChar("animPreset", animPreset);
-      animHasFrame = false;       // 选择内置动画后清除自定义帧，立刻显示所选屏保
+      // v5.10.11：离线动图（索引 15）与内置动画（0..14）并存——只切换来源偏好，不删除离线文件
+      const int total = (int)ANIM_BUILTIN_COUNT + (animOfflineAvailable() ? 1 : 0);
+      const int p = clampInt((int)animPickIdx, 0, total - 1);
+      const bool pickOffline = (p >= (int)ANIM_BUILTIN_COUNT);
+      if (pickOffline) {
+        animUseStored = true;
+        prefs.putUChar("animSrc", 1);
+      } else {
+        animPreset = (uint8_t)p;
+        prefs.putUChar("animPreset", animPreset);
+        animUseStored = false;
+        prefs.putUChar("animSrc", 0);
+      }
+      // 清除实时自定义帧，立刻显示所选屏保（离线文件保留）
+      animHasFrame = false;
       animFrameDirty = false;
+      animStorePlayIdx = 0;
+      animStoreNextAt = 0;
+      secondAnimIdx = 0;
+      secondAnimNextAt = 0;
+      secondDirty = true;
       if (animPickReturnMenu) {
         uiMode = UI_MENU;
         menuIndex = animPickReturnIdx;
         menuScrollFix();
         char tb[48];
-        snprintf(tb, sizeof(tb), "已选择: %s", animPresetShortCn(p));
+        snprintf(tb, sizeof(tb), "已选择: %s", pickOffline ? "离线动图" : animPresetShortCn(p));
         menuSetToast(tb);
         menuRedrawNow();
       } else {
@@ -17109,6 +17170,8 @@ void displayLoadSettings() {
   // v5.3：内置动画预设 / 游戏中心当前游戏
   animPreset = prefs.getUChar("animPreset", 0);
   if (animPreset >= ANIM_BUILTIN_COUNT) animPreset = 0;
+  // v5.10.11：动画来源偏好（1=离线动图优先，0=内置动画；旧版本无此键时默认 1，保持“有离线动画就自动播放”的旧行为）
+  animUseStored = prefs.getUChar("animSrc", 1) != 0;
   gameSel = prefs.getUChar("gameSel", (uint8_t)GAME_SEL_DIRT);
   if (gameSel >= GAME_SEL_COUNT) gameSel = GAME_SEL_DIRT;
   // v5.4/v5.8.1：时钟样式 / 计时蜂鸣 / 倒计时分秒设定 / 倒计时动画 / 报警音效 / 日历样式
@@ -17487,7 +17550,7 @@ static void secondScreenTick(uint32_t now) {
   const int page = (int)secondPage;
 
   // 动画页：有电脑推来的自定义帧时保持显示最新帧（displayPushAnimFrameFrom 会同步推送）；
-  // 否则若有离线保存的 GIF（PSRAM 整段缓存可用）由副屏独立循环播放；都没有则播放内置动画。
+  // 否则若选中离线动图（PSRAM 整段缓存可用）由副屏独立循环播放；未选中离线动图 / 文件缺失时播放内置动画。
   if (page == (int)DPAGE_ANIM) {
     if (animHasFrame && animFrameBuf) {
       if (secondDirty) {
@@ -17499,8 +17562,8 @@ static void secondScreenTick(uint32_t now) {
       return;
     }
     if (animStreamActive) return;   // 等待第一帧
-    if (animStoredActive && animStoredFrames > 0 && !animStoreCacheTried) animStoreCacheLoad();
-    const bool storedCache = (animStoredActive && animStoreCache && animStoreCacheFrames == animStoredFrames && animStoredFrames > 0);
+    if (animOfflineSelected() && !animStoreCacheTried) animStoreCacheLoad();
+    const bool storedCache = (animOfflineSelected() && animStoreCache && animStoreCacheFrames == animStoredFrames && animStoredFrames > 0);
     if (storedCache) {
       // 主屏也在动画页时由主屏播放循环统一推双屏（displayPushAnimFrameFrom 会推 tft2），避免重复推屏；
       // 主屏在其他页面 / 菜单时，副屏在这里独立播放离线 GIF。
@@ -17620,7 +17683,8 @@ void displayTick(uint32_t now) {
     // v5.9.0：LittleFS 离线动画循环播放
     // v5.9.2：整段动画缓存到 PSRAM 后直接推帧（不卡顿）；按固定节拍调度，不再把读帧 / 推帧耗时叠加到帧间隔；
     //         无 PSRAM 时回退逐帧读 Flash（同样固定节拍）
-    if (!animHasFrame && animStoredActive && (animFrameBuf || animStoreCache) && animStoredFrames > 0) {
+    // v5.10.11：只有选中离线动图（animUseStored）时才播放；切到内置动画后离线文件保留但不再播放
+    if (!animHasFrame && animOfflineSelected() && (animFrameBuf || animStoreCache) && animStoredFrames > 0) {
       if (!animStoreCacheTried) animStoreCacheLoad();
       const bool useCache = (animStoreCache && animStoreCacheFrames == animStoredFrames);
       const uint32_t period = 1000UL / (uint32_t)(animStoredFps ? animStoredFps : 10);
@@ -18700,6 +18764,9 @@ void cmdDispQuery() {
   j += ",\"animStored\":"; j += animStoredActive ? "true" : "false";
   j += ",\"animStoredFrames\":"; j += String(animStoredActive ? (int)animStoredFrames : 0);
   j += ",\"animStoredFps\":"; j += String(animStoredActive ? (int)animStoredFps : 0);
+  // v5.10.11：动画来源（animSource=当前实际来源，动画页上生效；animSourcePref=NVS 保存的来源偏好）
+  j += ",\"animSource\":\""; j += animOfflineSelected() ? "offline" : "builtin"; j += "\"";
+  j += ",\"animSourcePref\":\""; j += animUseStored ? "offline" : "builtin"; j += "\"";
   j += ",\"music\":"; j += musicFresh ? "true" : "false";
   j += ",\"musicBridge\":"; j += (musicBridgeAt && (uint32_t)(nowMs - musicBridgeAt) <= MUSIC_BRIDGE_TIMEOUT_MS) ? "true" : "false";
   j += ",\"musicTitle\":\""; j += musicFresh ? jsonEscape(musicTelemetry.title) : ""; j += "\"";
@@ -19064,13 +19131,17 @@ void cmdDisp(const String& args) {
   txOk();
 }
 
-// ANIM preset=<0..14|next|prev>  → 选择内置动画预设并清除自定义帧（立即显示所选内置动画）
+// ANIM preset=<0..14|next|prev|offline>[;source=offline|builtin] / ANIM source=offline|builtin
+// v5.10.11：内置动画与离线动图并存——切换来源 / 预设只清除实时帧并重置播放进度，不删除 /anim/custom.anim
 void cmdAnim(const String& args) {
   KvPair kv[4];
   const int n = parsePairs(args, kv, 4);
   if (!n) { txErr("empty"); return; }
   int preset = (int)animPreset;
   bool presetGiven = false;
+  bool sourceGiven = false;
+  bool wantOffline = false;
+  bool wantBuiltin = false;
   for (int i = 0; i < n; i++) {
     const String& k = kv[i].key;
     String v = kv[i].value;
@@ -19078,25 +19149,55 @@ void cmdAnim(const String& args) {
     if (k == "preset" || k == "builtin" || k == "id") {
       String lv = v;
       lv.toLowerCase();
-      if (lv == "next") preset = ((int)animPreset + 1) % (int)ANIM_BUILTIN_COUNT;
-      else if (lv == "prev") preset = ((int)animPreset + (int)ANIM_BUILTIN_COUNT - 1) % (int)ANIM_BUILTIN_COUNT;
-      else {
+      if (lv == "offline" || lv == "stored" || lv == "gif") {
+        wantOffline = true;
+      } else if (lv == "next") {
+        preset = ((int)animPreset + 1) % (int)ANIM_BUILTIN_COUNT;
+        wantBuiltin = true;
+      } else if (lv == "prev") {
+        preset = ((int)animPreset + (int)ANIM_BUILTIN_COUNT - 1) % (int)ANIM_BUILTIN_COUNT;
+        wantBuiltin = true;
+      } else {
         int pv = 0;
         if (!parseIntStrict(v, pv) || pv < 0 || pv >= (int)ANIM_BUILTIN_COUNT) { txErr("bad preset"); return; }
         preset = pv;
+        wantBuiltin = true;
       }
       presetGiven = true;
+    } else if (k == "source") {
+      String lv = v;
+      lv.toLowerCase();
+      if (lv == "offline" || lv == "stored" || lv == "gif") wantOffline = true;
+      else if (lv == "builtin" || lv == "internal" || lv == "preset") wantBuiltin = true;
+      else { txErr("bad source"); return; }
+      sourceGiven = true;
     } else {
       txErr("unknown field");
       return;
     }
   }
-  if (!presetGiven) { txErr("missing preset"); return; }
-  animPreset = (uint8_t)preset;
-  prefs.putUChar("animPreset", animPreset);
-  // 选择内置动画后立即清掉自定义帧，避免旧的自定义图片继续盖住内置动画
+  if (!presetGiven && !sourceGiven) { txErr("missing preset"); return; }
+  if (wantOffline && wantBuiltin) { txErr("conflict"); return; }
+  if (wantOffline) {
+    if (!animOfflineAvailable()) { txErr("no offline anim"); return; }
+    animUseStored = true;
+    prefs.putUChar("animSrc", 1);
+  } else {
+    animUseStored = false;
+    prefs.putUChar("animSrc", 0);
+    if (presetGiven) {
+      animPreset = (uint8_t)preset;
+      prefs.putUChar("animPreset", animPreset);
+    }
+  }
+  // 清掉实时自定义帧并重置离线播放进度，立刻显示所选来源（离线文件保留）
   animHasFrame = false;
   animFrameDirty = false;
+  animStorePlayIdx = 0;
+  animStoreNextAt = 0;
+  secondAnimIdx = 0;
+  secondAnimNextAt = 0;
+  secondDirty = true;
   if (disp.page == DPAGE_ANIM) {
     disp.dirty = true;
     disp.lastDraw = 0;
@@ -19940,15 +20041,18 @@ void cmdAnimStream(const String& args) {
   if (!animFrameBuf) { txErr("no anim buffer"); return; }
 
   bool save = false;
+  bool ack = false;
   int fps = 10;
   if (args.length()) {
     KvPair kv[6];
     int n = parsePairs(args, kv, 6);
     for (int i = 0; i < n; i++) {
       if (kv[i].key == "save") save = (kv[i].value == "1" || kv[i].value == "true" || kv[i].value == "on");
+      else if (kv[i].key == "ack") ack = (kv[i].value == "1" || kv[i].value == "true" || kv[i].value == "on");
       else if (kv[i].key == "fps") { int v = kv[i].value.toInt(); if (v >= 1 && v <= 30) fps = v; }
     }
   }
+  animStreamAck = false;
   animStoreAbortSave();
   if (save) {
     if (!fsReady) { txErr("no fs"); return; }
@@ -19988,6 +20092,7 @@ void cmdAnimStream(const String& args) {
   displaySaveSettings();
 
   animStreamActive = true;
+  animStreamAck = ack;            // v5.10.11：ack=1 时每 4096B 负载回一行 ANIMACK，主机收到后再发下一块
   animParseState = ANIM_WAIT_SYNC0;
   animPayloadRead = 0;
   animLastByteAt = millis();
@@ -19999,9 +20104,15 @@ void cmdAnimStream(const String& args) {
 void cmdAnimClear() {
   animHasFrame = false;
   animFrameDirty = false;
+  animStreamAck = false;
   animStoreAbortSave();
   animStoreDelete();
+  // v5.10.11：删除离线文件后回到内置动画（animPreset 保留）
+  animUseStored = false;
+  prefs.putUChar("animSrc", 0);
+  secondDirty = true;
   disp.dirty = true;
+  disp.lastDraw = 0;
   txOk();
 }
 
@@ -20016,6 +20127,12 @@ void cmdAnimStoreQuery() {
   j += String(exists ? (int)hdr.fps : 0);
   j += ",\"active\":";
   j += animStoredActive ? "true" : "false";
+  // v5.10.11：selected=离线动图当前是否被选中播放；source=当前生效的动画来源（offline / builtin）
+  j += ",\"selected\":";
+  j += animOfflineSelected() ? "true" : "false";
+  j += ",\"source\":\"";
+  j += animOfflineSelected() ? "offline" : "builtin";
+  j += "\"";
   j += ",\"frameBytes\":";
   j += String((unsigned long)ANIM_FRAME_BYTES);
   j += "}";
@@ -20035,6 +20152,8 @@ void cmdFsQuery() {
   j += ",\"animFrames\":"; j += String(exists ? (int)hdr.frames : 0);
   j += ",\"animFps\":"; j += String(exists ? (int)hdr.fps : 0);
   j += ",\"animActive\":"; j += animStoredActive ? "true" : "false";
+  j += ",\"animSelected\":"; j += animOfflineSelected() ? "true" : "false";
+  j += ",\"animSource\":\""; j += animOfflineSelected() ? "offline" : "builtin"; j += "\"";
   j += "}";
   txJson(j);
 }
@@ -20247,6 +20366,7 @@ void handleAnimStream(uint32_t now) {
 
   if ((uint32_t)(now - animLastByteAt) > ANIM_STREAM_TIMEOUT_MS) {
     animStreamActive = false;
+    animStreamAck = false;
     animParseState = ANIM_WAIT_SYNC0;
     animPayloadRead = 0;
     if (animSaveMode) animStoreAbortSave();
@@ -20297,6 +20417,9 @@ void handleAnimStream(uint32_t now) {
         animFrameDirty = true;
         animFramesReceived++;
       }
+      // v5.10.11：ack=1 流控——每收满 4096 字节负载（含整帧末尾 40960）回一行 ANIMACK；
+      // 放在整帧处理之后，主机收到 ACK 时本帧已完成缓存拷贝 / 显示缓冲切换，再发下一块不会挤爆 USB 接收队列
+      if (animStreamAck && (animPayloadRead % ANIM_STREAM_ACK_CHUNK) == 0) txLine("ANIMACK");
       continue;
     }
 
@@ -20319,6 +20442,7 @@ void handleAnimStream(uint32_t now) {
         animParseState = ANIM_PAYLOAD;
       } else if (b == ANIM_OP_END) {
         animStreamActive = false;
+        animStreamAck = false;
         animParseState = ANIM_WAIT_SYNC0;
         animPayloadRead = 0;
         if (animSaveMode) {
@@ -20352,6 +20476,9 @@ void handleAnimStream(uint32_t now) {
                 animStoredFps = animSaveFps;
                 animStoredMetaValid = true;
                 animStoredActive = true;
+                // v5.10.11：新保存的离线动画自动成为当前动画来源（内置动画仍可随时切回）
+                animUseStored = true;
+                prefs.putUChar("animSrc", 1);
                 animStorePlayIdx = 0;
                 animStoreNextAt = 0;
                 secondAnimIdx = 0;
@@ -20386,6 +20513,9 @@ void handleAnimStream(uint32_t now) {
                   animStoredFps = animSaveFps;
                   animStoredMetaValid = true;
                   animStoredActive = true;
+                  // v5.10.11：新保存的离线动画自动成为当前动画来源（内置动画仍可随时切回）
+                  animUseStored = true;
+                  prefs.putUChar("animSrc", 1);
                   animStorePlayIdx = 0;
                   animStoreNextAt = 0;
                   secondAnimIdx = 0;

@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.10 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.11 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -981,7 +981,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <div class="row" id="animPresetRow">
         <div class="grow" style="min-width:220px">
-          <label class="field" for="animPresetSel">内置动画</label>
+          <label class="field" for="animPresetSel">屏保动画（内置 / 离线）</label>
           <select id="animPresetSel">
             <option value="0">代码雨 01</option>
             <option value="1">C++ 编译 02</option>
@@ -1001,7 +1001,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
           </select>
         </div>
         <div class="grow" style="min-width:110px;max-width:170px;display:flex;align-items:flex-end">
-          <button class="btn-ghost" id="btnAnimPreset" style="width:100%">应用内置动画</button>
+          <button class="btn-ghost" id="btnAnimPreset" style="width:100%">应用所选动画</button>
         </div>
       </div>
       <div class="row" style="align-items:flex-end">
@@ -1335,7 +1335,8 @@ const state = {
     width: 160, height: 128, pages: 8, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
     game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
-    animPreset: 0, animName: '代码雨 01',
+    animPreset: 0, animName: '代码雨 01', animStored: false, animStoredFrames: 0, animStoredFps: 0,
+    animSource: 'builtin', animSourcePref: 'builtin',
     music: false, musicBridge: false, musicTitle: '', musicStyle: 0, musicStyleName: '流光唱片',
     clockStyle: 0, clockStyleName: '流光极简', clockTool: 'none',
     cdStyle: 0, cdStyleName: '经典沙漏', swStyle: 0, swStyleName: '经典秒表',
@@ -1383,6 +1384,7 @@ const serial = {
   port: null, stalePort: null, writer: null, reader: null, buffer: '',
   pending: null, chain: Promise.resolve(), encoder: new TextEncoder(),
   keepReading: false, desync: false,
+  animAck: null,   // v5.10.11：ANIMSTREAM ack=1 流控等待（设备每 4096B 负载回一行 ANIMACK）
   readTask: null, connecting: false, connected: false, onDisconnect: null
 };
 
@@ -1391,6 +1393,29 @@ const serial = {
 // 不访问 Web Serial，用来预览界面 / 给 GitHub Pages 访客看。
 const demo = { active: false, lock: false, startedAt: 0, changes: 0, pc: null, weather: null };
 
+// v5.10.11：当前动画页实际是否使用离线动图（新固件以 DISP? animSource 为准；旧固件回退旧逻辑：有离线文件且无实时帧）
+function animOfflineEffective(d) {
+  const src = d && d.animSource;
+  if (src === 'offline') return true;
+  if (src === 'builtin') return false;
+  return !!(d && d.animStored && d.animSourcePref !== 'builtin');
+}
+function demoAnimOfflineAvail() {
+  return !!(demo.animStore && demo.animStore.exists && (demo.animStore.frames | 0) > 0);
+}
+function demoAnimSelected() {
+  const d = state.display || {};
+  return d.animSourcePref === 'offline' && demoAnimOfflineAvail();
+}
+function demoAnimSyncSource() {
+  const d = state.display || {};
+  d.animStored = demoAnimOfflineAvail();
+  d.animStoredFrames = d.animStored ? (demo.animStore.frames | 0) : 0;
+  d.animStoredFps = d.animStored ? (demo.animStore.fps | 0) : 0;
+  d.animSource = demoAnimSelected() ? 'offline' : 'builtin';
+  if (d.animSourcePref !== 'offline') d.animSourcePref = 'builtin';
+}
+
 // v5.2/v5.3：动态屏保页本地 GIF / 图片推流（浏览器内解码成 160x128 RGB565 帧，走现有 ANIMSTREAM 二进制协议）
 const GIF_MAX_FRAMES = 10;      // v5.4：GIF 最多 10 帧，避免首帧/循环卡顿
 const IMG_MAX_STATIC_BYTES = 1024 * 1024;     // 静态图片最大 1 MB
@@ -1398,6 +1423,10 @@ const GIF_MAX_FILE_BYTES = 4 * 1024 * 1024;   // GIF 最大 4 MB
 const IMG_MAX_DIM = 1000;                     // 单边最大 1000px
 const IMG_MAX_AREA = 1000 * 1000;             // 像素面积最大 1,000,000
 const ANIM_END_BYTES = new Uint8Array([0xA5, 0x5A, 0x00]);
+// v5.10.11：40KB 帧不再整包突发写入（USB CDC 接收队列会溢出丢字节 → GIF 彩色斑点 / 帧错位）。
+// 帧头 3B + 每 4096B 负载为一块：固件支持 anim-ack 时逐块等 ANIMACK；旧固件每块间隔 5ms。
+const ANIM_CHUNK_BYTES = 4096;
+const ANIM_LEGACY_GAP_MS = 5;
 const ANIM_PRESET_FALLBACK = [
   { id: 0, name: '代码雨 01' },
   { id: 1, name: 'C++ 编译 02' },
@@ -1417,7 +1446,7 @@ const ANIM_PRESET_FALLBACK = [
 ];
 const gif = {
   playing: false, decoding: false, decoded: null, fileName: '', loopPromise: null,
-  runId: 0, framesSent: 0
+  runId: 0, framesSent: 0, stopping: false, stoppable: false
 };
 // v5.10.0：页面样式 / 参数显隐的兜底列表（旧固件 INFO? 未返回这些数组时使用；与固件能力位一致）
 const PC_STYLE_FALLBACK = [{id:0,name:'经典三卡'},{id:1,name:'环形仪表'},{id:2,name:'极简大字'},{id:3,name:'赛博条带'},{id:4,name:'持续加速'},{id:5,name:'简易监控'},{id:6,name:'绿进而生'},{id:7,name:'赛博'},{id:8,name:'黑客脑机'}];
@@ -1466,9 +1495,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.10';
+const TOOL_VERSION = '5.10.11';
 const UI_VERSIONS = [
-  { id: 'v5.10.10', fwPrefixes: ['5.'], archive: null },
+  { id: 'v5.10.11', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
   { id: 'v3.0.0', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
@@ -1671,6 +1700,8 @@ async function releaseSerial() {
     serial.pending.reject(new Error('已断开连接'));
     serial.pending = null;
   }
+  // v5.10.11：正在等待 ANIMACK 流控确认时同样结束等待，避免推流循环悬挂
+  if (serial.animAck) finishAnimAck(new Error('已断开连接'));
 
   const reader = serial.reader;
   serial.reader = null;
@@ -1928,12 +1959,21 @@ async function readLoop() {
 function handleLine(line) {
   if (!line) return;
 
+  // v5.10.11：ANIMSTREAM ack=1 流控确认——设备每收满 4096B 负载回一行 ANIMACK
+  if (line === 'ANIMACK') {
+    if (serial.animAck) finishAnimAck(null, 'ANIMACK');
+    return;
+  }
+
   // 动画推流期间设备只会在 3 秒超时等异常情况下主动报错（如 ERR:anim timeout）
   if (gif.playing && line.startsWith('ERR:')) {
     gif.playing = false;
+    gif.stopping = false;
+    gif.stoppable = false;
     gif.runId = (gif.runId || 0) + 1;
     setGifStatus('推流中断：设备返回 ' + line + '（可重新点击“开始推流到动态屏保页”）');
     toast('动画推流中断：' + line, true);
+    if (serial.animAck) finishAnimAck(new Error(line.slice(4) || '设备返回错误'));
     if (serial.pending) finishPending(new Error(line.slice(4) || '设备返回错误'));
     renderGifCard();
     return;
@@ -2128,7 +2168,8 @@ function demoSeed() {
     width: 160, height: 128, pages: 8, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
     game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
-    animPreset: 0, animName: '代码雨 01',
+    animPreset: 0, animName: '代码雨 01', animStored: true, animStoredFrames: 6, animStoredFps: 10,
+    animSource: 'offline', animSourcePref: 'offline',
     music: false, musicBridge: true, musicTitle: '', musicStyle: 0, musicStyleName: '流光唱片',
     clockStyle: 0, clockStyleName: '流光极简', clockTool: 'none',
     cdStyle: 0, cdStyleName: '经典沙漏', swStyle: 0, swStyleName: '经典秒表',
@@ -2183,13 +2224,14 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.10', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.11', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
   demo.sceneRules = [{ match: 'code', profile: 'vs' }];
   demo.animStore = { exists: true, frames: 6, fps: 10, active: true };
   demo.fs = { ready: true, total: 2752512, used: 40976 * 6 + 8192 };
+  demoAnimSyncSource();
 }
 
 function demoModeKey() {
@@ -2202,7 +2244,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.10-demo', build: 'demo', protocol: 13,
+      version: '5.10.11-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2218,7 +2260,8 @@ async function demoCommand(cmd) {
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led'],
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led',
+             'anim-source', 'anim-ack'],
       rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       rgbPin: 48,
       rgbShare: 'bl',
@@ -2249,7 +2292,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.10-demo',
+      version: '5.10.11-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2306,6 +2349,10 @@ async function demoCommand(cmd) {
       gameSel: d.gameSel | 0, gameName: d.gameName || 'dirt',
       gameDirt: !!d.gameDirt, gameEts2: !!d.gameEts2, gameCs2: !!d.gameCs2,
       animPreset: d.animPreset | 0, animName: d.animName || '代码雨 01',
+      animStored: demoAnimOfflineAvail(), animStoredFrames: demoAnimOfflineAvail() ? (demo.animStore.frames | 0) : 0,
+      animStoredFps: demoAnimOfflineAvail() ? (demo.animStore.fps | 0) : 0,
+      animSource: demoAnimSelected() ? 'offline' : 'builtin',
+      animSourcePref: (d.animSourcePref === 'offline') ? 'offline' : 'builtin',
       music: !!d.music, musicBridge: !!d.musicBridge, musicTitle: d.musicTitle || '',
       musicStyle: d.musicStyle | 0, musicStyleName: d.musicStyleName || '流光唱片',
       clockStyle: d.clockStyle | 0, clockStyleName: d.clockStyleName || '流光极简', clockTool: d.clockTool || 'none',
@@ -2503,9 +2550,14 @@ async function demoCommand(cmd) {
   }
   if (cmd === 'SOUNDTEST') return 'OK';
   if (cmd === 'ANIMCLEAR') {
+    // v5.10.11：与固件一致——清除实时帧 + 删除离线文件 + 回到内置动画（保留 animPreset）
     state.display.anim = false;
     state.display.frames = 0;
     state.display.dropped = 0;
+    demo.animStore = { exists: false, frames: 0, fps: 0, active: false };
+    if (demo.fs) demo.fs.used = 8192;
+    state.display.animSourcePref = 'builtin';
+    demoAnimSyncSource();
     return 'OK';
   }
   if (cmd === 'RESETCOUNTS') { state.counts.fill(0); state.pressed.fill(0); return 'OK'; }
@@ -2620,20 +2672,45 @@ async function demoCommand(cmd) {
     return 'OK';
   }
   if (cmd.startsWith('ANIM ')) {
+    // v5.10.11：与固件一致——preset=0..14|next|prev|offline、source=offline|builtin 并存切换，切换来源不删除离线文件
     const k = kvParse(cmd.slice(5));
-    const pv = String(k.preset !== undefined ? k.preset : (k.builtin !== undefined ? k.builtin : '')).trim().toLowerCase();
-    if (!pv) throw new Error('missing preset');
-    let n;
-    if (pv === 'next') n = ((state.display.animPreset | 0) + 1) % ANIM_PRESET_FALLBACK.length;
-    else if (pv === 'prev') n = ((state.display.animPreset | 0) + ANIM_PRESET_FALLBACK.length - 1) % ANIM_PRESET_FALLBACK.length;
-    else n = Number(pv);
-    if (!Number.isInteger(n) || n < 0 || n >= ANIM_PRESET_FALLBACK.length) throw new Error('bad preset');
-    const names = (state.animPresets && state.animPresets.length ? state.animPresets : ANIM_PRESET_FALLBACK);
-    state.display.animPreset = n;
-    state.display.animName = (names[n] && names[n].name) || ANIM_PRESET_FALLBACK[n].name;
+    const hasPreset = k.preset !== undefined || k.builtin !== undefined || k.id !== undefined;
+    const hasSource = k.source !== undefined;
+    if (!hasPreset && !hasSource) throw new Error('missing preset');
+    const rawPv = k.preset !== undefined ? k.preset : (k.builtin !== undefined ? k.builtin : (k.id !== undefined ? k.id : ''));
+    const pv = String(rawPv).trim().toLowerCase();
+    const sv = hasSource ? String(k.source).trim().toLowerCase() : '';
+    const offlineWords = ['offline', 'stored', 'gif'];
+    const builtinWords = ['builtin', 'internal', 'preset'];
+    if (hasSource && !offlineWords.includes(sv) && !builtinWords.includes(sv)) throw new Error('bad source');
+    const pvOffline = hasPreset && offlineWords.includes(pv);
+    const svOffline = hasSource && offlineWords.includes(sv);
+    const svBuiltin = hasSource && builtinWords.includes(sv);
+    const wantOffline = pvOffline || svOffline;
+    const wantBuiltin = (hasPreset && !pvOffline) || svBuiltin;
+    if (wantOffline && wantBuiltin) throw new Error('conflict');
+    if (wantOffline) {
+      if (!demoAnimOfflineAvail()) throw new Error('no offline anim');
+      state.display.animSourcePref = 'offline';
+    } else {
+      if (hasPreset) {
+        let n;
+        const cur = state.display.animPreset | 0;
+        if (pv === 'next') n = (cur + 1) % ANIM_PRESET_FALLBACK.length;
+        else if (pv === 'prev') n = (cur + ANIM_PRESET_FALLBACK.length - 1) % ANIM_PRESET_FALLBACK.length;
+        else n = Number(pv);
+        if (!Number.isInteger(n) || n < 0 || n >= ANIM_PRESET_FALLBACK.length) throw new Error('bad preset');
+        const names = (state.animPresets && state.animPresets.length ? state.animPresets : ANIM_PRESET_FALLBACK);
+        state.display.animPreset = n;
+        state.display.animName = (names[n] && names[n].name) || ANIM_PRESET_FALLBACK[n].name;
+      }
+      state.display.animSourcePref = 'builtin';
+    }
+    // 清除实时自定义帧，立刻显示所选来源（demo.animStore 保留）
     state.display.anim = false;
     state.display.frames = 0;
     state.display.dropped = 0;
+    demoAnimSyncSource();
     return 'OK';
   }
   if (cmd === 'MUSIC?') {
@@ -2933,31 +3010,37 @@ async function demoCommand(cmd) {
   if (cmd === 'FS?') {
     const a = demo.animStore || { exists: false, frames: 0, fps: 0, active: false };
     const used = (demo.fs ? demo.fs.used : 0);
+    const sel = demoAnimSelected();
     return {
       ready: true, total: demo.fs ? demo.fs.total : 2752512, used,
-      animExists: !!a.exists, animFrames: a.frames || 0, animFps: a.fps || 0, animActive: !!a.active
+      animExists: !!a.exists, animFrames: a.frames || 0, animFps: a.fps || 0, animActive: !!a.active,
+      animSelected: sel, animSource: sel ? 'offline' : 'builtin'
     };
   }
   if (cmd === 'ANIMSTORE?') {
     const a = demo.animStore || {};
-    return { exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active, frameBytes: 40960 };
+    const sel = demoAnimSelected();
+    return {
+      exists: !!a.exists, frames: a.frames || 0, fps: a.fps || 0, active: !!a.active,
+      selected: sel, source: sel ? 'offline' : 'builtin', frameBytes: 40960
+    };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.10' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.11' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.10'); o.pending = o.tag || 'v5.10.10'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.11'); o.pending = o.tag || 'v5.10.11'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.10', latest: 'v5.10.10', update: false };
+    return { current: '5.10.11', latest: 'v5.10.11', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.10'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.11'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3018,8 +3101,9 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led'];
-  state.version = '5.10.10-demo';
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led',
+                'anim-source', 'anim-ack'];
+  state.version = '5.10.11-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3621,9 +3705,19 @@ function renderDisplay() {
       '离屏画布：' + (d.sprite ? '启用' : '直接绘制'),
       '电脑状态：' + (d.pc ? '已收到' : '未收到'),
       '天气：' + (d.weather ? '已收到' : '未收到'),
-      '自定义动画：' + (d.anim ? '已收到' : '未收到（播放内置）'),
-      '动态屏保：' + (d.animName || (ANIM_PRESET_FALLBACK[d.animPreset | 0] || ANIM_PRESET_FALLBACK[0]).name) +
-        (state.caps.includes('anim-presets') ? '（# ' + ((d.animPreset | 0) + 1) + '/' + animPresetList().length + '）' : ''),
+      '自定义动画：' + (d.anim ? '已收到' : '未收到'),
+      // v5.10.11：离线动图与内置动画并存——显示当前来源，以及另一来源仍可随时切换
+      (() => {
+        const builtinTxt = (d.animName || (ANIM_PRESET_FALLBACK[d.animPreset | 0] || ANIM_PRESET_FALLBACK[0]).name) +
+          (state.caps.includes('anim-presets') ? '（# ' + ((d.animPreset | 0) + 1) + '/' + animPresetList().length + '）' : '');
+        const hasStored = !!(d.animStored && (d.animStoredFrames | 0) > 0);
+        const sourceCap = state.caps.includes('anim-source');
+        if (animOfflineEffective(d)) {
+          const offTxt = '离线动图' + (hasStored ? '（' + (d.animStoredFrames | 0) + ' 帧 @ ' + (d.animStoredFps | 0) + ' fps）' : '');
+          return '动态屏保：' + offTxt + (d.anim ? '' : (sourceCap ? ' · 内置动画 ' + builtinTxt + ' 可随时切回' : ''));
+        }
+        return '动态屏保：' + builtinTxt + (hasStored && sourceCap && !d.anim ? ' · 离线动图已保存，可随时切回' : '');
+      })(),
       '已收动画帧：' + (d.frames || 0)
     ];
     if (d.game !== undefined) {
@@ -3698,6 +3792,9 @@ async function refreshDisplay() {
         animStored: !!r.animStored,
         animStoredFrames: Number(r.animStoredFrames) || 0,
         animStoredFps: Number(r.animStoredFps) || 0,
+        // v5.10.11：动画来源（新固件返回；旧固件保持原值，由 animOfflineEffective 回退推断）
+        animSource: (r.animSource === 'offline' || r.animSource === 'builtin') ? r.animSource : (state.display.animSource || ''),
+        animSourcePref: (r.animSourcePref === 'offline' || r.animSourcePref === 'builtin') ? r.animSourcePref : (state.display.animSourcePref || ''),
         wxStyle: Number.isFinite(Number(r.wxStyle)) ? Number(r.wxStyle) : (state.display.wxStyle | 0),
         wxStyleName: r.wxStyleName || state.display.wxStyleName || '晴空卡片',
         pcStyle: Number.isFinite(Number(r.pcStyle)) ? Number(r.pcStyle) : (state.display.pcStyle | 0),
@@ -4090,11 +4187,16 @@ function animPresetList() {
 function renderAnimPresetSelect() {
   const row = $('animPresetRow'), sel = $('animPresetSel'), btn = $('btnAnimPreset');
   const supported = !(state.caps.length > 0 && !state.caps.includes('anim-presets'));
+  const d = state.display || {};
+  const sourceCap = state.caps.includes('anim-source');
+  const hasStored = !!(d.animStored && (d.animStoredFrames | 0) > 0);
+  const showOffline = sourceCap && hasStored;
   if (row) row.hidden = !supported;
   if (btn) btn.disabled = !supported || (!serial.port && !demo.active) || gif.playing || gif.decoding;
   if (!sel) return;
   const list = animPresetList();
-  const sig = list.map(x => x.id + ':' + x.name).join('|');
+  // v5.10.11：离线文件存在且固件支持 anim-source 时，追加「离线动图」选项（切回离线 GIF / 图片）
+  const sig = list.map(x => x.id + ':' + x.name).join('|') + '|off:' + (showOffline ? ((d.animStoredFrames | 0) + 'x' + (d.animStoredFps | 0)) : '0');
   if (sel.dataset.sig !== sig) {
     sel.innerHTML = '';
     list.forEach(x => {
@@ -4103,10 +4205,16 @@ function renderAnimPresetSelect() {
       o.textContent = x.name;
       sel.appendChild(o);
     });
+    if (showOffline) {
+      const o = document.createElement('option');
+      o.value = 'offline';
+      o.textContent = '离线动图（' + (d.animStoredFrames | 0) + ' 帧 @ ' + (d.animStoredFps | 0) + ' fps）';
+      sel.appendChild(o);
+    }
     sel.dataset.sig = sig;
   }
   if (document.activeElement !== sel || !sel.options.length) {
-    const want = String((state.display && state.display.animPreset) | 0);
+    const want = (showOffline && animOfflineEffective(d)) ? 'offline' : String((d.animPreset | 0));
     sel.value = [...sel.options].some(o => o.value === want) ? want : '0';
   }
 }
@@ -4126,7 +4234,8 @@ function renderGifCard() {
     startBtn.disabled = gif.playing || gif.decoding || !gif.decoded || !connected;
     startBtn.textContent = single ? '显示到屏保页' : '推流到屏保页';
   }
-  if (stopBtn) stopBtn.disabled = !gif.playing;
+  // 保存 / 单图上传过程中由上传流程自行发 END，不允许中途“停止推流”（仅实时循环推流可停止）
+  if (stopBtn) stopBtn.disabled = !gif.playing || !gif.stoppable;
   renderAnimPresetSelect();
 }
 
@@ -4252,6 +4361,51 @@ function waitDeviceOk(timeoutMs) {
   });
 }
 
+// v5.10.11：ANIMSTREAM ack=1 流控——等待设备 ANIMACK（每 4096B 负载一行）
+function waitAnimAck(timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    if (serial.animAck) { reject(new Error('上一条流控确认尚未完成')); return; }
+    const timer = setTimeout(() => {
+      if (serial.animAck && serial.animAck.timer === timer) serial.animAck = null;
+      reject(new Error('等待设备流控确认（ANIMACK）超时'));
+    }, timeoutMs);
+    serial.animAck = { resolve, reject, timer };
+  });
+}
+
+function finishAnimAck(err, value) {
+  const a = serial.animAck;
+  if (!a) return;
+  serial.animAck = null;
+  clearTimeout(a.timer);
+  if (err) a.reject(err);
+  else a.resolve(value);
+}
+
+// v5.10.11：分块发送一帧（3B 帧头 + 4096B × 10 负载）。
+// ack=true：每块 4096B 负载后等设备回 ANIMACK 再发下一块——40KB 帧在任意主循环卡顿下都不会挤爆 USB 接收队列；
+// ack=false（旧固件）：每块后留 gapMs 空闲（实测 40KB 背靠背写入会在第 1 帧 16383B 后丢 323B → GIF 彩色斑点）。
+async function sendAnimFrame(writer, packet, opts) {
+  const ack = !!(opts && opts.ack);
+  const gapMs = (opts && opts.gapMs) || 0;
+  const ackTimeout = (opts && opts.timeoutMs) || 4000;
+  const payloadLen = packet.length - 3;   // 前 3 字节为 A5 5A 01 帧头
+  let sent = 0;
+  while (sent < payloadLen) {
+    const take = Math.min(ANIM_CHUNK_BYTES, payloadLen - sent);
+    const start = sent === 0 ? 0 : (3 + sent);   // 帧头与第一块 4096B 负载合并写入
+    const end = 3 + sent + take;
+    await writer.write(packet.subarray(start, end));
+    sent += take;
+    if (ack) {
+      // 设备只在负载读满 4096 的整数倍时回 ANIMACK（40960 = 10 × 4096，每块一次）
+      if (sent % ANIM_CHUNK_BYTES === 0) await waitAnimAck(ackTimeout);
+    } else if (gapMs > 0) {
+      await delay(gapMs);
+    }
+  }
+}
+
 async function startGifStream() {
   if (gif.playing || gif.decoding) return;
   if (!gif.decoded || !gif.decoded.frames.length) { toast('请先选择并解析本地 GIF / 图片', true); return; }
@@ -4265,28 +4419,41 @@ async function startGifStream() {
 
   if (demo.active) {
     if (save) {
+      // v5.10.11：保存离线动画后自动切到离线动图来源（内置动画仍可在上方切换）
       demo.animStore = { exists: true, frames: frames.length, fps, active: true };
       demo.fs.used = 40976 * frames.length + 8192;
+      state.display.anim = false;
+      state.display.frames = 0;
+      state.display.dropped = 0;
+      state.display.animSourcePref = 'offline';
+      demoAnimSyncSource();
       setGifStatus('演示模式：已保存离线动画 ' + frames.length + ' 帧 @ ' + fps + ' fps（模拟）');
       toast('演示模式：已保存（模拟）');
       await refreshFs();
+      renderDisplay();
       renderGifCard();
       return;
     }
     if (single) {
       gif.framesSent = 1;
+      state.display.anim = true;
+      state.display.frames = 1;
       setGifStatus('演示模式：图片已显示（模拟）');
       toast('演示模式：图片已显示（模拟）');
+      renderDisplay();
       renderGifCard();
       return;
     }
     gif.playing = true;
+    gif.stopping = false;
+    gif.stoppable = true;
     gif.framesSent = 0;
+    state.display.anim = true;
     const runId = (gif.runId = (gif.runId || 0) + 1);
     renderGifCard();
     gif.loopPromise = (async () => {
       let i = 0;
-      while (gif.playing && gif.runId === runId) {
+      while (gif.playing && !gif.stopping && gif.runId === runId) {
         gif.framesSent++;
         setGifStatus('演示模式：推流 ' + (((i++) % frames.length) + 1) + '/' + frames.length + ' · ' + fps + ' fps（模拟）');
         await delay(Math.max(30, Math.round(1000 / fps)));
@@ -4295,11 +4462,17 @@ async function startGifStream() {
     return;
   }
 
+  // v5.10.11：固件支持 anim-ack 时启用应用层流控（每 4096B 负载等设备 ANIMACK）；旧固件回退 4096B 分块 + 5ms 间隔
+  const ackMode = state.caps.includes('anim-ack');
   try {
     try { await serial.chain; } catch (e) {}
     if (!serial.port || !serial.writer || !serial.keepReading) throw new Error('设备未连接');
     // 进入二进制推帧模式：设备回复 OK 后不再解析文本命令
-    const resp = await send('ANIMSTREAM' + (save ? ' save=1;fps=' + fps : ''), 3000);
+    const streamArgs = [];
+    if (save) { streamArgs.push('save=1'); streamArgs.push('fps=' + fps); }
+    if (ackMode) streamArgs.push('ack=1');
+    const streamCmd = 'ANIMSTREAM' + (streamArgs.length ? ' ' + streamArgs.join(';') : '');
+    const resp = await send(streamCmd, 3000);
     if (resp !== 'OK') throw new Error('设备返回 ' + resp);
   } catch (e) {
     renderGifCard();
@@ -4308,7 +4481,10 @@ async function startGifStream() {
     return;
   }
 
+  const frameOpts = { ack: ackMode, gapMs: ANIM_LEGACY_GAP_MS };
   gif.playing = true;
+  gif.stopping = false;
+  gif.stoppable = false;
   gif.framesSent = 0;
   const runId = (gif.runId = (gif.runId || 0) + 1);
   renderGifCard();
@@ -4319,13 +4495,12 @@ async function startGifStream() {
     let errText = '';
     try {
       // v5.10.0：保存离线动画与实时推流采用同一节奏上限（≤8fps 且每帧后至少 40ms 空闲）。
-      // 旧实现背靠背写入 + 固定 90ms 间隔，会超出设备 USB 接收与 PSRAM 拷贝能力，
-      // 导致帧字节错位、存到 Flash 的动画播放时画面撕裂。
+      // v5.10.11：每帧分块发送并逐块等待 ANIMACK（旧固件 5ms 间隔），避免 USB 接收队列溢出丢字节导致帧内容错位 / 彩色斑点。
       const paceFps = Math.min(fps, 8);
       const frameMs = 1000 / paceFps;
       let nextAt = performance.now();
       for (let i = 0; i < frames.length; i++) {
-        await writer.write(frames[i]);
+        await sendAnimFrame(writer, frames[i], frameOpts);
         gif.framesSent++;
         setGifStatus('保存中：' + (i + 1) + '/' + frames.length + ' · ' + paceFps + ' fps' +
           (fps > paceFps ? '（设定 ' + fps + '）' : '') + '…');
@@ -4341,13 +4516,15 @@ async function startGifStream() {
       errText = e && e.message ? e.message : String(e);
     } finally {
       gif.playing = false;
+      gif.stopping = false;
+      gif.stoppable = false;
       gif.loopPromise = null;
       gif.runId++;
       renderGifCard();
     }
     if (!errText) {
-      setGifStatus('已保存离线动画：' + gif.fileName + ' · ' + frames.length + ' 帧 @ ' + fps + ' fps');
-      toast('离线动画已保存到设备');
+      setGifStatus('已保存离线动画并切换为当前屏保：' + gif.fileName + ' · ' + frames.length + ' 帧 @ ' + fps + ' fps（内置动画仍可在上方切换）');
+      toast('离线动画已保存并设为当前屏保');
       if (serial.port) { try { await refreshFs(); await refreshDisplay(); } catch (e) {} }
     } else {
       setGifStatus('保存离线动画失败：' + errText);
@@ -4361,7 +4538,7 @@ async function startGifStream() {
     const writer = serial.writer;
     let errText = '';
     try {
-      await writer.write(frames[0]);
+      await sendAnimFrame(writer, frames[0], frameOpts);
       gif.framesSent = 1;
       const okp = waitDeviceOk(2500);
       await writer.write(ANIM_END_BYTES);
@@ -4370,6 +4547,8 @@ async function startGifStream() {
       errText = e && e.message ? e.message : String(e);
     } finally {
       gif.playing = false;
+      gif.stopping = false;
+      gif.stoppable = false;
       gif.loopPromise = null;
       gif.runId++;
       renderGifCard();
@@ -4385,6 +4564,7 @@ async function startGifStream() {
     return;
   }
 
+  gif.stoppable = true;
   gif.loopPromise = (async () => {
     const writer = serial.writer;
     // v5.9.2：USB 串口实时推流节奏上限 8fps（设备实测每帧 40KB 约 90ms + 推屏约 9ms），
@@ -4394,11 +4574,13 @@ async function startGifStream() {
     let idx = 0;
     let nextAt = performance.now();
     try {
-      while (gif.playing && gif.runId === runId && serial.writer === writer && serial.port) {
-        await writer.write(frames[idx]);
+      while (gif.playing && !gif.stopping && gif.runId === runId && serial.writer === writer && serial.port) {
+        // v5.10.11：整帧分块发完（含等待最后一个 ANIMACK）再更新状态 / 进入下一帧；停止推流时等当前帧结束再发 END
+        await sendAnimFrame(writer, frames[idx], frameOpts);
         gif.framesSent++;
         setGifStatus('推流中：' + (idx + 1) + '/' + frames.length + ' · ' + paceFps + ' fps' + (fps > paceFps ? '（设定 ' + fps + '）' : ''));
         idx = (idx + 1) % frames.length;
+        if (gif.stopping || !gif.playing || gif.runId !== runId) break;
         const now = performance.now();
         nextAt = Math.max(nextAt + frameMs, now + 40);
         const wait = nextAt - now;
@@ -4407,6 +4589,8 @@ async function startGifStream() {
     } catch (e) {
       if (gif.playing) {
         gif.playing = false;
+        gif.stopping = false;
+        gif.stoppable = false;
         const msg = e && e.message ? e.message : String(e);
         setGifStatus('推流中断：' + msg);
         toast('动画推流中断：' + msg, true);
@@ -4424,33 +4608,60 @@ async function applyAnimPreset() {
     return;
   }
   const sel = $('animPresetSel');
-  const val = Number(sel && sel.value);
-  if (!Number.isInteger(val) || val < 0) { toast('请选择内置动画', true); return; }
-  if (await runCmd('ANIM preset=' + val, '内置动画已切换')) {
-    state.display.animPreset = val;
+  const raw = sel ? String(sel.value) : '';
+  const isOffline = raw === 'offline';
+  const val = isOffline ? -1 : Number(raw);
+  if (!isOffline && (!Number.isInteger(val) || val < 0)) { toast('请选择动画', true); return; }
+  if (isOffline && state.caps.length > 0 && !state.caps.includes('anim-source')) {
+    toast('需要 v5.10.11+ 固件', true);
+    return;
+  }
+  const cmd = isOffline ? 'ANIM preset=offline' : ('ANIM preset=' + val);
+  if (await runCmd(cmd, isOffline ? '已切换到离线动图' : '已切换到内置动画')) {
+    if (isOffline) {
+      state.display.animSourcePref = 'offline';
+      state.display.animSource = 'offline';
+    } else {
+      state.display.animPreset = val;
+      state.display.animSourcePref = 'builtin';
+      state.display.animSource = 'builtin';
+      const list = animPresetList();
+      state.display.animName = (list.find(x => Number(x.id) === val) || ANIM_PRESET_FALLBACK[val] || ANIM_PRESET_FALLBACK[0]).name;
+    }
     state.display.anim = false;
     state.display.frames = 0;
-    const list = animPresetList();
-    state.display.animName = (list.find(x => Number(x.id) === val) || ANIM_PRESET_FALLBACK[val] || ANIM_PRESET_FALLBACK[0]).name;
+    try { await refreshFs(); } catch (e) {}
     renderDisplay();
     renderGifCard();
   }
 }
 
 async function stopGifStream(silent) {
-  if (!gif.playing) { renderGifCard(); return; }
-  gif.playing = false;
+  if (!gif.playing || !gif.stoppable) { renderGifCard(); return; }
+  // v5.10.11：先标记 stopping 并等推流循环把「当前这一帧」发完（含最后一个 ANIMACK），再发 END；
+  // 否则在帧负载中途插入 A5 5A 00 会被设备当作帧数据，造成存储 / 显示错位。
+  gif.stoppable = false;
+  gif.stopping = true;
   gif.runId = (gif.runId || 0) + 1;
   const loop = gif.loopPromise;
   gif.loopPromise = null;
   try { await loop; } catch (e) {}
 
   if (demo.active) {
+    gif.playing = false;
+    gif.stopping = false;
+    state.display.anim = false;
     setGifStatus('演示模式：已停止（模拟）');
+    renderDisplay();
     renderGifCard();
     if (!silent) toast('已停止演示推流');
     return;
   }
+  const wasPlaying = gif.playing;
+  gif.playing = false;
+  gif.stopping = false;
+  // 若循环因设备报错已自行结束（playing 已清零），设备已回到文本模式，无需再发 END
+  if (!wasPlaying) { renderGifCard(); return; }
   try {
     if (serial.writer && serial.port) {
       const okp = waitDeviceOk(2500);
@@ -5139,7 +5350,14 @@ async function refreshFs() {
     state.fs = f;
     const usedKb = Math.round((Number(f.used) || 0) / 1024), totalKb = Math.round((Number(f.total) || 0) / 1024);
     if (f.animExists) {
-      st.textContent = '离线动画已保存：' + f.animFrames + ' 帧 @ ' + f.animFps + ' fps（' + (f.animActive ? '播放中' : '待播放') + '） · 已用 ' + usedKb + ' / ' + totalKb + ' KB';
+      // v5.10.11：离线动图与内置动画并存——区分「当前使用中」与「已保存，未选用（可随时切回）」
+      const offlineNow = (f.animSelected !== undefined)
+        ? !!f.animSelected
+        : (animOfflineEffective(state.display) && !!state.display.animStored);
+      const stateTxt = offlineNow
+        ? '当前使用中'
+        : '已保存，未选用（可在上方“屏保动画”切回）';
+      st.textContent = '离线动画已保存：' + f.animFrames + ' 帧 @ ' + f.animFps + ' fps（' + stateTxt + '） · 已用 ' + usedKb + ' / ' + totalKb + ' KB';
     } else {
       st.textContent = '离线动画：未保存 · 已用 ' + usedKb + ' / ' + totalKb + ' KB';
     }
@@ -5152,9 +5370,15 @@ async function clearAnimStore() {
   if (!(serial.port || demo.active)) { toast('请先连接设备', true); return; }
   if (!confirm('清除设备内保存的离线动画？')) return;
   if (demo.active) {
-    demo.animStore = { exists: false, frames: 0, fps: 0, active: false };
+    // 与固件 ANIMCLEAR 一致：删除离线文件 + 回到内置动画
+    await demoCommand('ANIMCLEAR');
+    state.display.anim = false;
+    state.display.frames = 0;
     setGifStatus('演示模式：已清除离线动画');
+    toast('已清除自定义 / 离线动画');
     await refreshFs();
+    renderDisplay();
+    renderGifCard();
     return;
   }
   if (await runCmd('ANIMCLEAR', '已清除自定义 / 离线动画')) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.10.10 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.10.11 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -52,9 +52,12 @@ ESP32-S3 MacroPad v5.10.10 电脑端伴侣程序（pc-agent.py）
 文本协议（详见 docs/usage.zh-CN.md 第 8 节）：
   PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=..
   WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..]
-  ANIMSTREAM  -> OK 后进入二进制推帧模式：
+  ANIMSTREAM [ack=1] -> OK 后进入二进制推帧模式：
       [0xA5][0x5A][0x01] + 160*128*2 字节 RGB565 大端像素   = 一帧
       [0xA5][0x5A][0x00]                                   = 结束并回到文本模式，固件回 OK
+      v5.10.11：固件 INFO? caps 含 anim-ack 时发送 ANIMSTREAM ack=1，每帧按「帧头+4096B」分块写入，
+      每块 4096B 负载后等待设备回一行 ANIMACK 再发下一块（避免 USB CDC 接收队列溢出丢字节 → GIF 彩色斑点 / 帧错位）；
+      旧固件回退 4096B 分块 + 5ms 间隔。
 """
 
 from __future__ import annotations
@@ -86,7 +89,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.10.10"
+AGENT_VERSION = "5.10.11"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -105,6 +108,11 @@ GIF_H = 128
 FRAME_BYTES = GIF_W * GIF_H * 2            # 40960
 ANIM_SYNC_FRAME = b"\xA5\x5A\x01"
 ANIM_END = b"\xA5\x5A\x00"
+# v5.10.11：分块推帧（帧头 3B + 每 4096B 负载为一块）。固件支持 anim-ack 时逐块等 ANIMACK；
+# 旧固件每块后留 5ms 间隔，避免 40KB 背靠背写入挤爆 USB CDC 接收队列导致丢字节（GIF 彩色斑点）。
+ANIM_CHUNK_BYTES = 4096
+ANIM_ACK_TIMEOUT = 4.0
+ANIM_LEGACY_GAP = 0.005
 FPS_MAX = 8    # v5.9.2：USB 串口实时推流每帧 40KB（约 90ms）上限约 8fps，更高会背靠背写导致设备接收掉速卡顿
 GIF_MAX_FRAMES = 10
 
@@ -2919,6 +2927,7 @@ class Agent:
         self.frame_period = 1.0 / float(args.fps)
         self.stats_interval = args.telemetry_every if self.frames else args.interval
         self.streaming = False
+        self.stream_ack = False
         self.frames_sent = 0
         self.logged_stream = False
         self.last_scene = ""
@@ -2992,33 +3001,83 @@ class Agent:
 
     # ---- 二进制推帧 ----
     def enter_stream(self, link):
-        resp = link.command("ANIMSTREAM", timeout=3.0)
+        info = getattr(link, "info", None) or {}
+        caps = info.get("caps") if isinstance(info.get("caps"), list) else []
+        ack = "anim-ack" in caps
+        self.stream_ack = False
+        cmd = "ANIMSTREAM ack=1" if ack else "ANIMSTREAM"
+        resp = link.command(cmd, timeout=3.0)
         if resp is None:
             raise DeviceTimeout("ANIMSTREAM 超时无回复")
         if resp != "OK":
             raise DeviceError(f"ANIMSTREAM -> {resp}")
+        self.stream_ack = ack
         self.streaming = True
         if not self.logged_stream:
             self.logged_stream = True
+            mode = "分块+ANIMACK 流控" if ack else "分块兼容模式"
             if len(self.frames) == 1:
-                log("已切到动画页：静态图（单帧），每轮刷新一次")
+                log(f"已切到动画页：静态图（单帧，{mode}），每轮刷新一次")
             else:
-                log(f"已切到动画页：GIF {len(self.frames)} 帧 @ {self.args.fps} fps 推流中")
+                log(f"已切到动画页：GIF {len(self.frames)} 帧 @ {self.args.fps} fps 推流中（{mode}）")
 
     def leave_stream(self, link, timeout=3.0):
         if not self.streaming:
+            self.stream_ack = False
             return
         link.write(ANIM_END)
         try:
             resp = link.wait_response(timeout)
         finally:
             self.streaming = False
+            self.stream_ack = False
         if resp != "OK":
             raise DeviceError(f"结束动画推流失败: {resp or '超时'}")
         link.drain_input()
 
+    def _wait_anim_ack(self, link, timeout=ANIM_ACK_TIMEOUT):
+        """v5.10.11：等待设备对当前 4096B 负载块的 ANIMACK 确认；跳过事件行，ERR 立即抛出。"""
+        deadline = time.monotonic() + timeout
+        while True:
+            remain = deadline - time.monotonic()
+            if remain <= 0:
+                return False
+            line = link.read_line(remain)
+            if line is None:
+                return False
+            if not line:
+                continue
+            if line == "ANIMACK":
+                return True
+            if line.startswith("ERR:"):
+                # 设备已退出推流模式（如 anim timeout）
+                self.streaming = False
+                self.stream_ack = False
+                raise DeviceError(f"设备推流错误: {line}")
+            if line.startswith(EVENT_PREFIXES):
+                continue
+            # 其它为噪声 / 上一条命令残留，忽略继续等
+
     def _send_frame(self, link, idx):
-        link.write(self.packets[idx])
+        """v5.10.11：帧头 + 4096B 分块写入。ACK 模式下每收满 4096B 负载等设备 ANIMACK 再发下一块；
+        旧固件每块后留 5ms 空闲。整帧（含最后一块的 ACK）完成后才返回，leave_stream / graceful_stop 可安全发 END。"""
+        packet = self.packets[idx]
+        payload_len = len(packet) - len(ANIM_SYNC_FRAME)   # 40960
+        sent = 0
+        while sent < payload_len:
+            take = min(ANIM_CHUNK_BYTES, payload_len - sent)
+            start = 0 if sent == 0 else (len(ANIM_SYNC_FRAME) + sent)   # 帧头与第一块合并写入
+            end = len(ANIM_SYNC_FRAME) + sent + take
+            link.write(packet[start:end])
+            sent += take
+            if self.stream_ack:
+                if sent % ANIM_CHUNK_BYTES == 0:
+                    if not self._wait_anim_ack(link):
+                        self.streaming = False
+                        self.stream_ack = False
+                        raise DeviceTimeout("等待设备流控确认（ANIMACK）超时")
+            elif ANIM_LEGACY_GAP > 0:
+                time.sleep(ANIM_LEGACY_GAP)
         self.frames_sent += 1
 
     # ---- --once：推一轮文本 + 完整推一遍 GIF 后退出 ----
@@ -3147,9 +3206,11 @@ def graceful_stop(link, agent):
         return
     try:
         if agent is not None and agent.streaming:
+            # v5.10.11：_send_frame 同步完成整帧（含最后一块 ANIMACK）后才返回，此处发 END 不会落在帧负载中间
             link.write(ANIM_END)
             resp = link.wait_response(1.5)
             agent.streaming = False
+            agent.stream_ack = False
             if resp == "OK":
                 log("已结束动画推流，屏幕停留在最后一帧")
     except Exception:

@@ -1249,3 +1249,37 @@
 - 固件 `FW_VERSION` 5.10.10（build 2026-12-26）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.10-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.10**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5。
 - 固件编译（arduino-cli，`--warnings all`）：新增代码无警告；应用 **1,795,295 字节** / 全局变量 **104,556 字节**。
 - 真机验证（COM8，主屏切到时钟中心 `DISP page=clock`）：`INFO?` 返回 `5.10.10 / 2026-12-26 / protocol 13`、`clockStyles` 共 20 项且含 `{id:19,name:"任务时钟"}`（`musicStyles` 仍 23 项）；`DISP?` 原设置全部保留（`musicStyle 22` / `DJ MIX`、`musicVis 63`、`pcStyle 8`、`cdStyle 3`、副屏 `secondPage 6` 音乐、亮度 80 / 副屏背光 50、RGB `mode 4` 闪烁 `#00A8FF` 30%、时区 `CST-8`）；`CLOCK style=19` 返回 `OK`，`CLOCK?` 的 `style:19, styleName:"任务时钟"`；`next` 从 19 回到 0（流光极简）、`prev` 从 0 回到 19，`style=18` 仍为黑白调，`style=20` / `-1` / `abc` 返回 `ERR:bad style`；`HELP?` 已列出 `CLOCK style=0..19` 与 `MUSIC style=0..22`；主屏时钟页连续 4 个 5 秒窗口 `PERF?`：每个窗口约 105 帧 / 5.4 秒（约 19.4fps），平均整帧 15.24~15.32ms、最长 15.6~15.8ms（含 8.31ms 推屏），loopMax 16.6~17.3ms，空闲堆稳定 96,432 字节、PSRAM 空闲 8,255,356 字节，无卡顿 / 无重启；配置工具演示模式 20 项下拉 / `19 · 任务时钟` / 切换与越界拦截全部通过，页面无报错。
+
+---
+
+## v5.10.11 — 2026-12-27（动态屏保：离线 GIF / 图片与 15 个内置动画并存切换 + 修复 GIF 播放彩色斑点）
+
+> 修复两个动态屏保问题：① 离线保存 GIF / 图片后无法切回内置动画、只能先“清除离线动画”；② GIF 推流 / 保存时画面出现错位彩色斑点。串口 `protocol 13`、`CONFIG_VERSION 5` 不变，新增 NVS 键 `animSrc`（追加键，旧固件忽略），其余设置与已保存的离线动画全部保留。
+
+### 修复 1：离线 GIF / 图片与 15 个内置动画并存
+
+- **根因**：v5.10.10 及更早固件把「内置动画」与「离线 GIF」视为互斥状态——只要存在离线文件（`animStoredActive`）就优先播放离线动图；`ANIM preset=...` / 选择器选内置动画会清除实时帧，系统菜单「动态屏保」的“清除自定义动画”与配置工具的“清除离线动画”会直接删除 `/anim/custom.anim`，因此保存离线 GIF 后无法切回内置动画，只能先清理离线动画。
+- **来源偏好**：新增 NVS `animSrc`（`1` = 优先使用离线动图，`0` = 使用内置动画；旧版本无此键时默认 `1`，保持“有离线动画就自动播放”的旧行为）。保存离线动画（`ANIMSTREAM save=1` 的 `END` 提交）成功后自动切到离线动图并保存 `animSrc=1`（内置动画仍可随时切回）；`ANIMCLEAR` 仍是唯一删除 `/anim/custom.anim` 的入口，删除后回到内置动画并保存 `animSrc=0`（`animPreset` 保留）。
+- **切换命令**：`ANIM preset=0..14|next|prev` / `ANIM source=builtin` 只清除实时推流帧、重置离线播放进度并把来源切到内置动画（保存 `animSrc=0`），**不再删除也不再停止离线文件**；`ANIM preset=offline` / `ANIM source=offline` 切回离线动图（保存 `animSrc=1`；没有离线文件时返回 `ERR:no offline anim`）；`source=builtin` 不带 `preset` 时保留当前 `animPreset`；`preset=offline;source=builtin` 等矛盾组合返回 `ERR:conflict`；非法来源 `ERR:bad source`；非法预设 `ERR:bad preset`；两者都缺 `ERR:missing preset`；别名 `offline/stored/gif`、`builtin/internal/preset`；裸 `ANIM` 由命令分发器返回 `ERR:unknown command`。
+- **选择器 / 菜单 / 副屏**：离线文件存在时动画选择器追加第 16 张卡片「离线动图」（索引 15，第 2 页第 3 格，`GIF` 前缀 + 青色强调，选中时绿点），打开时按当前实际来源预选（离线 → 15，内置 → `animPreset`），旋转 / 翻页 / 边界钳制按 `15 + (离线可用 ? 1 : 0)` 项计算；主菜单「动态屏保」当前值在离线选中时显示「离线动图」；副屏动画页只在选中离线动图时循环播放离线文件（未选中 / 文件缺失时播放内置动画），与主屏规则一致。
+- **查询字段**：`DISP?` 追加 `animSource`（当前实际来源 `offline` / `builtin`）与 `animSourcePref`（NVS 保存的来源偏好）；`ANIMSTORE?` 追加 `selected` / `source`；`FS?` 追加 `animSelected` / `animSource`；`INFO?` 的 `caps` 追加 `anim-source` / `anim-ack`；`HELP?` 帮助同步更新。
+
+### 修复 2：GIF 播放 / 保存时的彩色斑点（USB CDC 接收队列溢出）
+
+- **根因**：`ANIMSTREAM` 推帧时主机把 3 字节帧头 + 40960 字节负载背靠背突发写入 USB CDC，固件同时推屏 / 写 Flash 时接收队列溢出丢字节。实测保存 4 帧猫 GIF 时第 2 帧负载偏移 16383 之后丢失 323 字节，下一帧帧头 `A5 5A 01` 被当作上一帧尾部像素，导致整帧内容错位，屏幕上出现杂乱的彩色斑点 / 撕裂，存到设备的帧也与源 GIF 不一致。
+- **应用层流控**：`ANIMSTREAM` 新增 `ack=1`（可与 `save=1;fps=N` 组合）：主机把每帧按「3 字节帧头 + 第 1 块 4096 字节」合并写入，之后每 4096 字节负载为一块；设备每收满 4096 字节负载（含每帧最后一块 40960，每帧共 10 次）在整帧处理完成后回一行 `ANIMACK`，主机收到后再发下一块。ACK 模式在进入推流 / 超时（`ERR:anim timeout`）/ `END` / `ANIMCLEAR` 时复位；不带 `ack=1` 时行为不变（不输出 `ANIMACK`）。
+- **配置工具**：检测到 `caps` 含 `anim-ack` 时自动使用 `ANIMSTREAM ...;ack=1`，按「帧头 + 4096 字节负载」分块写入并在每个 4096 整数倍负载后等待 `ANIMACK`（4 秒超时），旧固件回退 4096 字节分块 + 5ms 间隔；保存 / 单图上传过程不允许中途停止，停止实时推流时等待当前帧（含最后一块 ACK）完成后再发 `END`，避免 `END` 落在帧负载中间；流控确认超时或设备 `ERR:`（如 `ERR:anim timeout`）立即结束推流并提示。
+- **pc-agent.py**（`AGENT_VERSION 5.10.11`）：`Agent.enter_stream` 检测到 `anim-ack` 自动发送 `ANIMSTREAM ack=1`；`_send_frame` 按「帧头 + 4096 字节负载」分块并在每个 4096 整数倍负载后等待 `ANIMACK`（超时 4 秒，跳过事件行；收到 `ERR:` 立即抛错并复位推流状态）；旧固件回退 4096 字节分块 + 5ms 间隔；日志标明「分块+ANIMACK 流控」/「分块兼容模式」。
+
+### 配置工具（v5.10.11）
+
+- 动态屏保卡片「屏保动画（内置 / 离线）」下拉框在设备存在离线动画（`caps` 含 `anim-source`）时追加「离线动图（N 帧 @ F fps）」选项；切内置动画只发送 `ANIM preset=N`（不再发送 `ANIMCLEAR`），切回离线发送 `ANIM preset=offline`；“清除离线动画”按钮仍发送 `ANIMCLEAR`（带确认）；离线状态文本区分「当前使用中」与「已保存，未选用（可在上方“屏保动画”切回）」；演示模式（`5.10.11-demo`）同步模拟 `animSrc` 并存状态机（默认离线动图 6 帧 @10fps 已选中），`caps` 追加 `anim-source` / `anim-ack`；`TOOL_VERSION` / 界面版本更新到 5.10.11。
+
+### 版本 / 构建 / 验证
+
+- 固件 `FW_VERSION` 5.10.11（build 2026-12-27）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.11-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.11**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5；NVS 新增 `animSrc`（追加键，默认 1）。
+- 固件编译（arduino-cli，`--warnings all`）：0 错误 0 警告；应用 **1,797,139 字节** / 全局变量 **104,572 字节**。
+- 真机验证（COM8，保留用户原 4 帧猫 GIF）：`INFO?` 返回 `5.10.11 / 2026-12-27 / protocol 13`，`caps` 含 `anim-source` + `anim-ack`；`ANIM preset=0..14` 全部返回 `OK`，`animPreset / animName` 更新、`animSource / animSourcePref` 为 `builtin`，离线文件始终保留（`animStored:true`、`animStoredFrames:4`、`animStoredFps:10`，`ANIMSTORE?` `exists:true, frames:4, selected:false, source:"builtin"`，`FS?` `animExists:true, animSelected:false`）；`next/prev` 循环正常，`ANIM source=builtin` 保留 `animPreset`；`ANIM preset=15/-1/abc` → `ERR:bad preset`，`ANIM source=abc` → `ERR:bad source`，`preset=offline;source=builtin` 等矛盾组合 → `ERR:conflict`，裸 `ANIM` → `ERR:unknown command`，出错后状态不变；`ANIM preset=offline` / `ANIM source=offline` 切回离线并保留 `animPreset`；`ANIMSTREAM save=1;fps=10;ack=1` 保存 2 帧测试帧收到 20 行 `ANIMACK` + `END` 回 `OK`，自动选中离线（2 帧 @10fps）；`ANIMSTREAM ack=1` 实时推 1 帧收到 10 行 `ANIMACK`，`DISP?` 显示实时帧且不改动离线存储，`ANIM preset=offline` 清除实时帧；不带 `ack=1` 的旧模式无 `ANIMACK` 并正常保存 1 帧 @8fps；ACK 模式空闲约 3.0 秒回 `ERR:anim timeout`，之后 `PING` 正常回 `PONG`；`ANIMCLEAR` 后文件删除（`animStored:false`、`frames:0`、`selected:false`、`source:"builtin"`），`ANIM preset=offline` / `source=offline` 返回 `ERR:no offline anim`；重新用 `ack=1` 保存 4 帧猫 GIF：每帧 10 行 `ANIMACK`（共 40）+ `END` 回 `OK`，自动选中离线（4 帧 @10fps），`DISP?` / `ANIMSTORE?` / `FS?` 一致；重启验证：离线选中状态（`animSrc=1`）与 `animPreset` 保留，切到内置 `preset=4` 再重启后仍为内置（`animSrc=0`）且离线文件仍为 4 帧，随后可切回离线；最终 `DISP?` 非动画字段与验证前一致（页面 3 动态屏保、副屏 7 时钟中心、亮度 80 / 副屏背光 50、`animPreset 2` 霓虹示波 03、离线选中、4 帧 @10fps、`musicStyle 20 MUSIC MODE`、`musicVis 63`、`clockStyle 19 任务时钟`、`pcStyle 8`、`cdStyle 3`、`cdRemainSec / cdSetSec 19`、`gameSel 2`、`tz CST-8`）。
+- 存储校验（esptool 读回 LittleFS 分区）：`/anim/custom.anim` 163,856 字节，文件头 `magic=0x3141504D fps=10 frames=4 frameBytes=40960`，4 帧负载与源 GIF 的原始 4 帧逐字节一致（4 帧互不相同）；`/assistant/todo.txt` 与 `/profiles` 完好。
+- `pc-agent.py` 真机验证：`python pc-tool/pc-agent.py --port COM8 --gif 可爱猫咪跳跃动画序列.gif --once --no-stats` 日志显示「已切到动画页：GIF 4 帧 @ 8 fps 推流中（分块+ANIMACK 流控）」，`DISP?` 显示实时帧（`anim:true, frames:4, dropped:0`）且离线存储仍为 4 帧 @10fps，`ANIM preset=offline` 后清除实时帧；`--version` 输出 `pc-agent.py 5.10.11`。
+- 配置工具演示模式（`?demo=1`，`5.10.11-demo`）：动画下拉框 16 项（末项「离线动图（6 帧 @ 10 fps）」，默认选中）；切内置 2 / 14 后离线仍存在（6 帧）且状态文本变为「已保存，未选用（可在上方“屏保动画”切回）」，切回离线恢复「当前使用中」；模拟保存 4 帧后自动选中离线（4 帧 @ 10 fps）；再切内置 0 后离线文件保留；点击「清除离线动画」后下拉框回到 15 项、状态「未保存」，`ANIM preset=offline` 返回 `ERR:no offline anim`；页面无报错。
