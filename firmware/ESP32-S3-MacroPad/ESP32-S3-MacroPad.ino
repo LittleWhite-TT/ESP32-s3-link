@@ -187,6 +187,15 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.10.12 新增（副屏颜色校准：RGB 增益 + 红蓝互换 + 反色，protocol 13 / CONFIG_VERSION 5 不变）：
+ *   - 两块 ST7735S 来自不同批次时面板色温 / 白平衡 / 红蓝顺序可能不同，同一帧像素观感颜色不一致；
+ *   - 副屏（tft2）独立校准：RGB 三通道增益 50..150%（默认 100/100/100，查表作用于推给副屏的整帧像素），
+ *     红蓝互换 swap2（MADCTL RGB/BGR）、反色 inv2（INVON/INVOFF）；主屏显示不变；
+ *   - 串口 DISP toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1 实时生效并保存；
+ *     DISP? 追加 secondToneR / secondToneG / secondToneB / secondSwap / secondInvert；INFO? caps 追加 second-tone；
+ *   - NVS 新增 dispTone（R | G<<8 | B<<16，默认 0x646464）、dispRgb2（0/1）、dispInv2（0/1）；
+ *   - 配置工具「屏幕与动画」新增「副屏颜色校准」卡片（三条增益滑杆 + 红蓝互换 / 反色开关，调整即实时应用）。
+ *
  * v5.10.11 修复（动态屏保：离线动图与 15 个内置动画并存切换 + GIF 彩色斑点，protocol 13 / CONFIG_VERSION 5 不变）：
  *   - 离线动图与内置动画来源互相独立：切换内置动画（选择器 / ANIM preset=0..14|next|prev / ANIM source=builtin）只清除实时帧，
  *     不再停止离线播放，也不再删除 /anim/custom.anim 或要求先执行 ANIMCLEAR；随时可切回离线动图（选择器第 16 张卡片
@@ -294,11 +303,12 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.10.11"
+#define FW_VERSION "5.10.12"
 #define FW_BUILD   "2026-12-27"
 #define FW_PROTOCOL 13
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
+struct AnimStoreHeader;   // v5.10.1/v5.10.12：离线动画文件头前向声明，确保自动生成的函数原型出现在结构体定义之前也能编译
 void displayApplyBrightness();
 void displaySaveSettings();
 static void assistantOverlayPush(lgfx::LovyanGFX* g);
@@ -468,6 +478,15 @@ public:
       _panel.setLight(&_light);
     }
     setPanel(&_panel);
+  }
+  // v5.10.12：运行时调整面板级选项（副屏颜色校准用）——invertFlag 为相对默认的反色选择（true = INVON），
+  // rgbOrder 为 MADCTL 的 RGB/BGR 顺序；随后重新下发 COLMOD + MADCTL。仅在屏幕初始化完成后调用。
+  void applyPanelOptions(bool invertFlag, bool rgbOrder) {
+    auto cfg = _panel.config();
+    cfg.rgb_order = rgbOrder;
+    _panel.config(cfg);
+    invertDisplay(invertFlag);
+    _panel.setRotation(TFT_ROTATION);
   }
 };
 
@@ -717,6 +736,110 @@ uint32_t secondAnimNextAt = 0;         // 副屏常驻动画页：下一帧目�
 bool     canvas2Ready = false;         // 副屏离屏画布分配成功
 #endif
 
+// ================= v5.10.12 副屏颜色校准（RGB 增益 + 红蓝互换 + 反色） =================
+// 两块 ST7735S 面板来自不同批次时，面板色温 / 白平衡 / 红蓝顺序可能不同，同一帧像素观感颜色不一致。
+// 这里只校准副屏（tft2），主屏保持不变：
+//   secondToneR/G/B：RGB 三通道增益 50..150%（默认 100 = 关闭），通过查表逐像素作用于推给副屏的整帧；
+//   secondSwap：红蓝互换（MADCTL RGB <-> BGR，面板红蓝反了时打开）；
+//   secondInvert：反色（INVON/INVOFF，黑白颠倒时打开）。
+// NVS: dispTone（R | G<<8 | B<<16，默认 0x646464）、dispRgb2、dispInv2。
+uint8_t secondToneR = 100;
+uint8_t secondToneG = 100;
+uint8_t secondToneB = 100;
+bool    secondSwap = false;
+bool    secondInvert = false;
+#if TFT2_ENABLE
+static uint8_t secondToneLutR[32];
+static uint8_t secondToneLutG[64];
+static uint8_t secondToneLutB[32];
+static bool    secondToneLutReady = false;
+static uint8_t* secondToneBuf = nullptr;   // 40KB：校准后的副屏整帧（优先 PSRAM，displayInit 分配）
+static uint16_t* secondToneMap = nullptr;  // 128KB：16 位整像素校准查表（PSRAM；无 PSRAM 时退回逐像素计算）
+
+static inline bool secondToneActive() {
+  return secondToneR != 100 || secondToneG != 100 || secondToneB != 100;
+}
+
+static void secondToneBuildLut() {
+  for (int i = 0; i < 32; i++) {
+    int v = (i * (int)secondToneR + 50) / 100;
+    if (v > 31) v = 31;
+    secondToneLutR[i] = (uint8_t)v;
+  }
+  for (int i = 0; i < 64; i++) {
+    int v = (i * (int)secondToneG + 50) / 100;
+    if (v > 63) v = 63;
+    secondToneLutG[i] = (uint8_t)v;
+  }
+  for (int i = 0; i < 32; i++) {
+    int v = (i * (int)secondToneB + 50) / 100;
+    if (v > 31) v = 31;
+    secondToneLutB[i] = (uint8_t)v;
+  }
+  if (secondToneMap) {
+    // 16 位整像素查表（下标 = 内存中按小端读出的 uint16：hi | lo<<8，与画布 / 动画帧字节序一致）；
+    // 仅在校准参数变化时重建一次，推帧热路径只剩「读像素 → 查表 → 写像素」，避免逐像素位移 / 三次查表拖慢动画。
+    for (uint32_t v = 0; v < 65536UL; v++) {
+      const uint8_t hi = (uint8_t)(v & 0xFF);
+      const uint8_t lo = (uint8_t)(v >> 8);
+      const uint8_t gr = secondToneLutG[((hi & 7) << 3) | (lo >> 5)];
+      const uint8_t nhi = (uint8_t)((secondToneLutR[(hi >> 3) & 0x1F] << 3) | (gr >> 3));
+      const uint8_t nlo = (uint8_t)(((gr & 7) << 5) | secondToneLutB[lo & 0x1F]);
+      secondToneMap[v] = (uint16_t)(nhi | (nlo << 8));
+    }
+  }
+  secondToneLutReady = true;
+}
+
+// src / dst 均为 ST7735S 大端 RGB565 字节流（每像素 [高字节, 低字节]）：
+// LGFX 16 位离屏画布（swap565_t 缓冲区）与动画帧（animFrameBuf / animStoreCache）都是该格式。
+static void secondToneApply(const void* src, void* dst, size_t pixels) {
+  const uint16_t* s = reinterpret_cast<const uint16_t*>(src);
+  uint16_t* d = reinterpret_cast<uint16_t*>(dst);
+  if (secondToneMap) {
+    const uint16_t* map = secondToneMap;
+    size_t i = 0;
+    for (; i + 3 < pixels; i += 4) {
+      d[i]     = map[s[i]];
+      d[i + 1] = map[s[i + 1]];
+      d[i + 2] = map[s[i + 2]];
+      d[i + 3] = map[s[i + 3]];
+    }
+    for (; i < pixels; i++) d[i] = map[s[i]];
+    return;
+  }
+  const uint8_t* lr = secondToneLutR;
+  const uint8_t* lg = secondToneLutG;
+  const uint8_t* lb = secondToneLutB;
+  for (size_t i = 0; i < pixels; i++) {
+    const uint16_t v = s[i];
+    const uint8_t hi = (uint8_t)(v & 0xFF);
+    const uint8_t lo = (uint8_t)(v >> 8);
+    const uint8_t r = (hi >> 3) & 0x1F;
+    const uint8_t g = (uint8_t)(((hi & 7) << 3) | (lo >> 5));
+    const uint8_t b = lo & 0x1F;
+    const uint8_t gr = lg[g];
+    const uint8_t nhi = (uint8_t)((lr[r] << 3) | (gr >> 3));
+    const uint8_t nlo = (uint8_t)(((gr & 7) << 5) | lb[b]);
+    d[i] = (uint16_t)(nhi | (nlo << 8));
+  }
+}
+
+// 把整帧（画布缓冲区 / 动画帧，大端 RGB565）按副屏校准推给 tft2；未启用校准或缓冲分配失败时原样推送。
+static void secondTonePush(const void* src) {
+  if (!src) return;
+  if (!secondToneActive() || !secondToneBuf) {
+    tft2.setSwapBytes(false);
+    tft2.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(src));
+    return;
+  }
+  if (!secondToneLutReady) secondToneBuildLut();
+  secondToneApply(src, secondToneBuf, (size_t)TFT_WIDTH * TFT_HEIGHT);
+  tft2.setSwapBytes(false);
+  tft2.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(secondToneBuf));
+}
+#endif
+
 // ================= v5.0 网络 / 系统设置（NVS: macropad 命名空间） =================
 // 以下键由 USB 配置工具（WIFI 命令）或屏幕系统菜单写入，上电自动恢复：
 //   wifiOn / wifiSsid / wifiPass / wxOn / wxCity / wxLat / wxLon / wxInterval / tz / ledOn / bootStyle
@@ -817,10 +940,6 @@ uint8_t  pcStyle = 0;                 // NVS pcStyle
 uint8_t  netStyle = 0;                // NVS netStyle
 const char* pcStyleNameCn(int style);
 const char* netStyleNameCn(int style);
-// v5.10.1：前向声明离线动画文件头结构，确保 Arduino 自动生成的函数原型（animStoreReadHeader 等）
-// 出现在结构体定义之前时也能编译（v5.10.0 在 Arduino 预处理器 + esp32 core 3.3.11 下编译失败）
-struct AnimStoreHeader;
-
 // 屏幕系统菜单状态机：常态 / 主菜单(含页面快捷设置) / 子页面选择 / 数值编辑 / 确认框 / v5.5 动态屏保选择器 /
 // v5.10.0 时钟多媒体中心 / 游戏专属设置
 enum UiMode : uint8_t { UI_NORMAL = 0, UI_MENU, UI_PAGE_SELECT, UI_EDIT, UI_CONFIRM, UI_ANIM_PICK, UI_CLOCK_HUB, UI_GAME_SETTINGS, UI_SECOND_SELECT };
@@ -3782,7 +3901,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":8,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -4250,7 +4369,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..7|status|pc|weather|anim|net|game|music|clock|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|-1..7|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -4870,7 +4989,12 @@ static void uiPush() {
   // v5.10.3：副屏常驻模式下主屏画布不再推给副屏（副屏由 secondScreenTick 独立绘制）；
   // 跟随主屏模式 / 开机动画期间继续镜像同一帧离屏画布（与屏幕 1 内容、浮层完全一致）。
   if (!displaySecondActive || secondPage < 0) {
-    canvas.pushSprite(&tft2, 0, 0);
+    // v5.10.12：副屏颜色校准启用时，先把画布像素逐通道查表校准再推 tft2（画布缓冲与动画帧同为 ST7735S 大端 RGB565）
+    if (secondToneActive() && secondToneBuf && canvas.getBuffer()) {
+      secondTonePush(canvas.getBuffer());
+    } else {
+      canvas.pushSprite(&tft2, 0, 0);
+    }
   }
 #endif
   perfNotePush((uint32_t)(micros() - t0));
@@ -8608,8 +8732,8 @@ void displayPushAnimFrameFrom(const uint8_t* frame) {
   // v5.10.3：跟随主屏时镜像；副屏常驻动画页时也同步推帧（不叠加主屏弹窗 / 通知）
   const bool secondMirror = (!displaySecondActive || secondPage < 0);
   if (secondMirror || secondPage == (int8_t)DPAGE_ANIM) {
-    tft2.setSwapBytes(false);
-    tft2.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(frame));
+    // v5.10.12：副屏颜色校准（未启用时等同于原 setSwapBytes(false) + pushImage）
+    secondTonePush(frame);
   }
 #endif
   perfNotePush((uint32_t)(micros() - t0));
@@ -17015,6 +17139,20 @@ void displayApplyBrightness() {
 #endif
 }
 
+// v5.10.12：应用副屏颜色校准（面板级红蓝顺序 / 反色 + RGB 增益 LUT），并立即重绘双屏
+void displayApplySecondCal() {
+#if TFT2_ENABLE
+  // 红蓝互换：反转 MADCTL 的 RGB/BGR 顺序；反色：INVON / INVOFF（相对 TFT_INVERT_COLOR 默认值）
+  const bool rgbOrder = ((TFT_RGB_ORDER != 0) != secondSwap);
+  tft2.applyPanelOptions(secondInvert, rgbOrder);
+  secondToneLutReady = false;
+  if (secondToneActive()) secondToneBuildLut();
+  secondDirty = true;
+  disp.dirty = true;
+  disp.lastDraw = 0;
+#endif
+}
+
 // v5.1：页面可用性（游戏页 DPAGE_GAME 只在手柄 MODE_GAMEPAD 下可用；其他模式不可选 / 不可切到）
 bool pageAllowedForCurrentMode(int page) {
   if (page < 0 || page >= (int)DPAGE_COUNT) return false;
@@ -17147,6 +17285,10 @@ void displaySaveSettings() {
   prefs.putBool("dispAuto", disp.autoRotate);
   prefs.putInt("dispBright", (int)disp.brightness);
   prefs.putUChar("dispBright2", secondBrightPct);
+  // v5.10.12：副屏颜色校准（RGB 增益打包 + 红蓝互换 + 反色）
+  prefs.putUInt("dispTone", (uint32_t)secondToneR | ((uint32_t)secondToneG << 8) | ((uint32_t)secondToneB << 16));
+  prefs.putBool("dispRgb2", secondSwap);
+  prefs.putBool("dispInv2", secondInvert);
 }
 
 void displayLoadSettings() {
@@ -17161,6 +17303,21 @@ void displayLoadSettings() {
   int sb = prefs.getInt("dispBright2", (int)TFT2_BRIGHT_DEFAULT);
   if (sb < 0 || sb > 100) sb = (int)TFT2_BRIGHT_DEFAULT;
   secondBrightPct = (uint8_t)sb;
+  // v5.10.12：副屏颜色校准（RGB 增益 50..150%，默认 100/100/100；红蓝互换 / 反色默认关）
+  {
+    const uint32_t tone = prefs.getUInt("dispTone", 0x00646464UL);
+    uint8_t tr = (uint8_t)(tone & 0xFF);
+    uint8_t tg = (uint8_t)((tone >> 8) & 0xFF);
+    uint8_t tb = (uint8_t)((tone >> 16) & 0xFF);
+    if (tr < 50 || tr > 150) tr = 100;
+    if (tg < 50 || tg > 150) tg = 100;
+    if (tb < 50 || tb > 150) tb = 100;
+    secondToneR = tr;
+    secondToneG = tg;
+    secondToneB = tb;
+    secondSwap = prefs.getBool("dispRgb2", false);
+    secondInvert = prefs.getBool("dispInv2", false);
+  }
   // v5.10.3：副屏常驻页面（-1 = 跟随主屏镜像；旧版本无此键时默认跟随）
   int sp = prefs.getInt("dispPage2", -1);
   if (sp < -1 || sp >= (int)DPAGE_COUNT) sp = -1;
@@ -17235,6 +17392,7 @@ void displayLoadSettings() {
     rgbNextSendAt = 0;
   }
   displayApplyBrightness();
+  displayApplySecondCal();   // v5.10.12：副屏颜色校准（红蓝顺序 / 反色 / RGB 增益 LUT）
   disp.lastSwitch = millis();
   disp.lastDraw = 0;
   disp.dirty = true;
@@ -17297,6 +17455,19 @@ void displayInit() {
     if (!ok2) canvas2.deleteSprite();
   }
   canvas2Ready = ok2;
+  // v5.10.12：副屏颜色校准中间帧（40KB，优先 PSRAM；无 PSRAM 且内部堆充足时才放内部 SRAM）
+  secondToneBuf = nullptr;
+  if (psramFound()) {
+    secondToneBuf = reinterpret_cast<uint8_t*>(heap_caps_malloc(ANIM_FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  if (!secondToneBuf && ESP.getFreeHeap() > 120UL * 1024UL) {
+    secondToneBuf = reinterpret_cast<uint8_t*>(malloc(ANIM_FRAME_BYTES));
+  }
+  // v5.10.12：16 位整像素校准查表（128KB，仅 PSRAM 可用时分配；失败则热路径退回逐像素计算）
+  secondToneMap = nullptr;
+  if (psramFound()) {
+    secondToneMap = reinterpret_cast<uint16_t*>(heap_caps_malloc(65536UL * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
 #endif
   displaySecondActive = false;
 
@@ -17556,8 +17727,7 @@ static void secondScreenTick(uint32_t now) {
       if (secondDirty) {
         secondDirty = false;
         secondLastDraw = now;
-        tft2.setSwapBytes(false);
-        tft2.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(animFrameBuf));
+        secondTonePush(animFrameBuf);
       }
       return;
     }
@@ -17576,8 +17746,7 @@ static void secondScreenTick(uint32_t now) {
         secondAnimIdx = (uint16_t)((idx + 1) % animStoredFrames);
         secondDirty = false;
         secondLastDraw = now;
-        tft2.setSwapBytes(false);
-        tft2.pushImage(0, 0, TFT_WIDTH, TFT_HEIGHT, reinterpret_cast<const uint16_t*>(animStoreCache + (size_t)idx * ANIM_FRAME_BYTES));
+        secondTonePush(animStoreCache + (size_t)idx * ANIM_FRAME_BYTES);
       }
       return;
     }
@@ -17605,7 +17774,11 @@ static void secondScreenTick(uint32_t now) {
     ui = reinterpret_cast<lgfx::LovyanGFX*>(&canvas2);
     if (page == (int)DPAGE_ANIM) drawBuiltinAnim(now);
     else drawFixedPageContent(page, now);
-    canvas2.pushSprite(&tft2, 0, 0);
+    if (secondToneActive() && secondToneBuf && canvas2.getBuffer()) {
+      secondTonePush(canvas2.getBuffer());
+    } else {
+      canvas2.pushSprite(&tft2, 0, 0);
+    }
   } else {
     ui = reinterpret_cast<lgfx::LovyanGFX*>(&tft2);
     if (page == (int)DPAGE_ANIM) drawBuiltinAnim(now);
@@ -18744,6 +18917,12 @@ void cmdDispQuery() {
   j += ",\"auto\":"; j += disp.autoRotate ? "true" : "false";
   j += ",\"bright\":"; j += String((int)disp.brightness);
   j += ",\"secondBright\":"; j += String((int)secondBrightPct);
+  // v5.10.12：副屏颜色校准（RGB 增益 50..150%，红蓝互换 / 反色）
+  j += ",\"secondToneR\":"; j += String((int)secondToneR);
+  j += ",\"secondToneG\":"; j += String((int)secondToneG);
+  j += ",\"secondToneB\":"; j += String((int)secondToneB);
+  j += ",\"secondSwap\":"; j += secondSwap ? "true" : "false";
+  j += ",\"secondInvert\":"; j += secondInvert ? "true" : "false";
   j += ",\"width\":160,\"height\":128,\"pages\":8";
   j += ",\"sprite\":"; j += disp.canvasReady ? "true" : "false";
   j += ",\"psram\":";  j += psramFound() ? "true" : "false";
@@ -18953,14 +19132,21 @@ void cmdWeather(const String& args) {
 // DISP page=<0-5|status|pc|weather|anim|net|game|next|prev>;auto=<0|1>;bright=<0-100>;game=<dirt|ets2|cs2|next|0-2>
 // v5.1：page=game / 5 仅在手柄（GAMEPAD）模式可用，其他模式返回 ERR:game only in gamepad；next/prev 自动跳过不可用页
 void cmdDisp(const String& args) {
-  KvPair kv[10];
-  const int n = parsePairs(args, kv, 10);
+  KvPair kv[14];
+  const int n = parsePairs(args, kv, 14);
   if (!n) { txErr("empty"); return; }
 
   int newPage = (int)disp.page;
   bool newAuto = disp.autoRotate;
   int newBright = (int)disp.brightness;
   int newSecondBright = (int)secondBrightPct;
+  // v5.10.12：副屏颜色校准（RGB 增益 50..150%，红蓝互换 / 反色）
+  int newToneR = (int)secondToneR;
+  int newToneG = (int)secondToneG;
+  int newToneB = (int)secondToneB;
+  bool newSwap = secondSwap;
+  bool newInv = secondInvert;
+  bool calChanged = false;
   int newSecond = (int)secondPage;
   int newGame = (int)gameSel;
   int newPcStyle = (int)pcStyle;
@@ -19028,6 +19214,35 @@ void cmdDisp(const String& args) {
       int bv = 0;
       if (!parseIntStrict(v, bv) || bv < 0 || bv > 100) { txErr("bad bright2"); return; }
       newSecondBright = bv;
+    } else if (k == "toneR2" || k == "toner2") {
+      int tv = 0;
+      if (!parseIntStrict(v, tv) || tv < 50 || tv > 150) { txErr("bad toneR2"); return; }
+      newToneR = tv;
+      calChanged = true;
+    } else if (k == "toneG2" || k == "toneg2") {
+      int tv = 0;
+      if (!parseIntStrict(v, tv) || tv < 50 || tv > 150) { txErr("bad toneG2"); return; }
+      newToneG = tv;
+      calChanged = true;
+    } else if (k == "toneB2" || k == "toneb2") {
+      int tv = 0;
+      if (!parseIntStrict(v, tv) || tv < 50 || tv > 150) { txErr("bad toneB2"); return; }
+      newToneB = tv;
+      calChanged = true;
+    } else if (k == "swap2" || k == "rgb2") {
+      String lv = v;
+      lv.toLowerCase();
+      if (lv == "1" || lv == "true" || lv == "on" || lv == "bgr" || lv == "swap") newSwap = true;
+      else if (lv == "0" || lv == "false" || lv == "off" || lv == "rgb" || lv == "normal") newSwap = false;
+      else { txErr("bad swap2"); return; }
+      calChanged = true;
+    } else if (k == "inv2" || k == "invert2") {
+      String lv = v;
+      lv.toLowerCase();
+      if (lv == "1" || lv == "true" || lv == "on") newInv = true;
+      else if (lv == "0" || lv == "false" || lv == "off") newInv = false;
+      else { txErr("bad inv2"); return; }
+      calChanged = true;
     } else if (k == "game") {
       String lv = v;
       lv.toLowerCase();
@@ -19090,6 +19305,14 @@ void cmdDisp(const String& args) {
   disp.brightness = (uint8_t)newBright;
   secondBrightPct = (uint8_t)newSecondBright;
   displayApplyBrightness();
+  if (calChanged) {
+    secondToneR = (uint8_t)newToneR;
+    secondToneG = (uint8_t)newToneG;
+    secondToneB = (uint8_t)newToneB;
+    secondSwap = newSwap;
+    secondInvert = newInv;
+    displayApplySecondCal();   // v5.10.12：面板级 + 像素级副屏校准立即生效
+  }
   if (pcStyleChanged) {
     pcStyle = (uint8_t)newPcStyle;
     prefs.putUChar("pcStyle", pcStyle);

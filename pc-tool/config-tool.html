@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.11 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.10.12 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -868,6 +868,41 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyDisplay">应用到设备</button>
+      </div>
+    </div>
+
+    <!-- v5.10.12：副屏颜色校准（不同批次 ST7735S 面板 / 背光色温差异；只调副屏，主屏不变） -->
+    <div class="card" id="secondCalCard">
+      <div class="card-head">
+        <h2>副屏颜色校准</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshCal">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:190px">
+          <label class="field" for="calR">红色增益 <span id="calRVal">100%</span></label>
+          <input type="range" id="calR" min="50" max="150" step="1" value="100" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:190px">
+          <label class="field" for="calG">绿色增益 <span id="calGVal">100%</span></label>
+          <input type="range" id="calG" min="50" max="150" step="1" value="100" style="width:100%">
+        </div>
+        <div class="grow" style="min-width:190px">
+          <label class="field" for="calB">蓝色增益 <span id="calBVal">100%</span></label>
+          <input type="range" id="calB" min="50" max="150" step="1" value="100" style="width:100%">
+        </div>
+      </div>
+      <label class="switch" style="margin-top:14px">
+        <input type="checkbox" id="calSwap">
+        红蓝互换（RGB ↔ BGR；副屏蓝色显示成红 / 橙色时勾选）
+      </label>
+      <label class="switch" style="margin-top:8px">
+        <input type="checkbox" id="calInv">
+        颜色反相（INVON；副屏黑白颠倒 / 底色发白时勾选）
+      </label>
+      <div class="note" id="calStatus">未读取。</div>
+      <div class="btnrow">
+        <button class="btn-primary" id="btnApplyCal">应用校准</button>
+        <button class="btn-ghost" id="btnResetCal">恢复默认（100/100/100）</button>
       </div>
     </div>
 
@@ -1331,6 +1366,7 @@ const state = {
   // 屏幕显示状态（v4.0.0+ 有 display 能力位；v5.0.0+ 多网络页 / WiFi / 菜单字段；旧固件下卡片隐藏）
   display: {
     present: false, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
+    secondToneR: 100, secondToneG: 100, secondToneB: 100, secondSwap: false, secondInvert: false,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
     width: 160, height: 128, pages: 8, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
@@ -1495,8 +1531,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.10.11';
+const TOOL_VERSION = '5.10.12';
 const UI_VERSIONS = [
+  { id: 'v5.10.12', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.10.11', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
   { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
@@ -2164,6 +2201,7 @@ function demoSeed() {
   state.pressed = Array(10).fill(0);
   state.display = {
     present: true, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
+    secondToneR: 100, secondToneG: 100, secondToneB: 100, secondSwap: false, secondInvert: false,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
     width: 160, height: 128, pages: 8, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
@@ -2224,7 +2262,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.11', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.12', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2244,7 +2282,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.10.11-demo', build: 'demo', protocol: 13,
+      version: '5.10.12-demo', build: 'demo', protocol: 13,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2260,7 +2298,7 @@ async function demoCommand(cmd) {
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led',
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'rgb-led',
              'anim-source', 'anim-ack'],
       rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       rgbPin: 48,
@@ -2292,7 +2330,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.10.11-demo',
+      version: '5.10.12-demo',
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2341,6 +2379,10 @@ async function demoCommand(cmd) {
       secondPage: spOk, secondPageName: spOk < 0 ? 'follow' : (names[spOk] || 'status'), secondMirror: spOk < 0,
       auto: !!d.auto, bright: d.bright,
       secondBright: Number.isFinite(Number(d.secondBright)) ? Number(d.secondBright) : 50,
+      secondToneR: Number.isFinite(Number(d.secondToneR)) ? Number(d.secondToneR) : 100,
+      secondToneG: Number.isFinite(Number(d.secondToneG)) ? Number(d.secondToneG) : 100,
+      secondToneB: Number.isFinite(Number(d.secondToneB)) ? Number(d.secondToneB) : 100,
+      secondSwap: !!d.secondSwap, secondInvert: !!d.secondInvert,
       width: 160, height: 128, pages: 8,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
@@ -2615,6 +2657,27 @@ async function demoCommand(cmd) {
       const v = Number(k.bright2 !== undefined ? k.bright2 : (k.brightness2 !== undefined ? k.brightness2 : k.secondbright));
       if (!Number.isInteger(v) || v < 0 || v > 100) throw new Error('bad bright2');
       d.secondBright = v;
+    }
+    // v5.10.12：副屏颜色校准（RGB 增益 50..150%，红蓝互换 / 反色）
+    const toneKeys = { toneR2: 'secondToneR', toneG2: 'secondToneG', toneB2: 'secondToneB', toner2: 'secondToneR', toneg2: 'secondToneG', toneb2: 'secondToneB' };
+    for (const tk of Object.keys(toneKeys)) {
+      if (k[tk] !== undefined) {
+        const v = Number(k[tk]);
+        if (!Number.isInteger(v) || v < 50 || v > 150) throw new Error('bad ' + tk);
+        d[toneKeys[tk]] = v;
+      }
+    }
+    if (k.swap2 !== undefined || k.rgb2 !== undefined) {
+      const sv = String(k.swap2 !== undefined ? k.swap2 : k.rgb2).trim().toLowerCase();
+      if (['1', 'true', 'on', 'bgr', 'swap'].includes(sv)) d.secondSwap = true;
+      else if (['0', 'false', 'off', 'rgb', 'normal'].includes(sv)) d.secondSwap = false;
+      else throw new Error('bad swap2');
+    }
+    if (k.inv2 !== undefined || k.invert2 !== undefined) {
+      const iv = String(k.inv2 !== undefined ? k.inv2 : k.invert2).trim().toLowerCase();
+      if (['1', 'true', 'on'].includes(iv)) d.secondInvert = true;
+      else if (['0', 'false', 'off'].includes(iv)) d.secondInvert = false;
+      else throw new Error('bad inv2');
     }
     if (k.game !== undefined) {
       const gv = String(k.game).trim().toLowerCase();
@@ -3026,21 +3089,21 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.11' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.10.12' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.11'); o.pending = o.tag || 'v5.10.11'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.10.12'); o.pending = o.tag || 'v5.10.12'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.10.11', latest: 'v5.10.11', update: false };
+    return { current: '5.10.12', latest: 'v5.10.12', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.11'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.10.12'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3101,9 +3164,9 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'rgb-led',
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'rgb-led',
                 'anim-source', 'anim-ack'];
-  state.version = '5.10.11-demo';
+  state.version = '5.10.12-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -3720,6 +3783,14 @@ function renderDisplay() {
       })(),
       '已收动画帧：' + (d.frames || 0)
     ];
+    if (state.caps.includes('second-tone')) {
+      const cr = secondCalClamp(d.secondToneR == null ? 100 : d.secondToneR);
+      const cg = secondCalClamp(d.secondToneG == null ? 100 : d.secondToneG);
+      const cb = secondCalClamp(d.secondToneB == null ? 100 : d.secondToneB);
+      if (cr !== 100 || cg !== 100 || cb !== 100 || d.secondSwap || d.secondInvert) {
+        parts.push('副屏校准：RGB ' + cr + '/' + cg + '/' + cb + '%' + (d.secondSwap ? ' · 红蓝互换' : '') + (d.secondInvert ? ' · 反色' : ''));
+      }
+    }
     if (d.game !== undefined) {
       const gnames = { dirt: 'DiRT 2.0', ets2: '欧卡2', cs2: 'CS2' };
       const gk = d.gameName || 'dirt';
@@ -3748,8 +3819,8 @@ function renderDisplay() {
 }
 
 async function refreshDisplay() {
-  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); return; }
+  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); renderSecondCal(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); renderSecondCal(); return; }
   try {
     const r = await send('DISP?');
     if (r && typeof r === 'object') {
@@ -3763,6 +3834,12 @@ async function refreshDisplay() {
         auto: !!r.auto,
         bright: Number.isFinite(Number(r.bright)) ? Number(r.bright) : 80,
         secondBright: Number.isFinite(Number(r.secondBright)) ? Number(r.secondBright) : (state.display.secondBright == null ? 50 : state.display.secondBright),
+        // v5.10.12：副屏颜色校准（旧固件不返回时保持原值）
+        secondToneR: Number.isFinite(Number(r.secondToneR)) ? Math.max(50, Math.min(150, Math.round(Number(r.secondToneR)))) : (state.display.secondToneR == null ? 100 : state.display.secondToneR),
+        secondToneG: Number.isFinite(Number(r.secondToneG)) ? Math.max(50, Math.min(150, Math.round(Number(r.secondToneG)))) : (state.display.secondToneG == null ? 100 : state.display.secondToneG),
+        secondToneB: Number.isFinite(Number(r.secondToneB)) ? Math.max(50, Math.min(150, Math.round(Number(r.secondToneB)))) : (state.display.secondToneB == null ? 100 : state.display.secondToneB),
+        secondSwap: r.secondSwap !== undefined ? !!r.secondSwap : !!state.display.secondSwap,
+        secondInvert: r.secondInvert !== undefined ? !!r.secondInvert : !!state.display.secondInvert,
         width: Number(r.width) || 160,
         height: Number(r.height) || 128,
         pages: Number(r.pages) || 6,
@@ -3832,6 +3909,7 @@ async function refreshDisplay() {
     } else {
       renderRgb();
     }
+    renderSecondCal();
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
 }
 
@@ -4049,6 +4127,93 @@ async function applyDisplay() {
     renderDisplay();
     await refreshDisplay();
   }
+}
+
+// ===================== v5.10.12 副屏颜色校准（RGB 增益 50..150% + 红蓝互换 + 反色） =====================
+function secondCalClamp(v) {
+  return Math.max(50, Math.min(150, Math.round(Number(v) || 100)));
+}
+function renderSecondCal() {
+  const card = $('secondCalCard');
+  if (!card) return;
+  const d = state.display || {};
+  const connected = !!(serial.port || demo.active);
+  const supported = state.caps.length === 0 || state.caps.includes('second-tone');
+  // 已连接旧固件（无 second-tone 能力位）时隐藏整张卡片
+  card.hidden = connected && state.caps.length > 0 && !supported;
+  const r = secondCalClamp(d.secondToneR == null ? 100 : d.secondToneR);
+  const g = secondCalClamp(d.secondToneG == null ? 100 : d.secondToneG);
+  const b = secondCalClamp(d.secondToneB == null ? 100 : d.secondToneB);
+  const setRange = (id, valId, v) => {
+    const el = $(id);
+    if (!el) return;
+    el.disabled = connected && !supported;
+    if (document.activeElement !== el) el.value = String(v);
+    const vv = $(valId);
+    if (vv) vv.textContent = (el ? Number(el.value) : v) + '%';
+  };
+  setRange('calR', 'calRVal', r);
+  setRange('calG', 'calGVal', g);
+  setRange('calB', 'calBVal', b);
+  const sw = $('calSwap'); if (sw) { sw.disabled = connected && !supported; sw.checked = !!d.secondSwap; }
+  const iv = $('calInv'); if (iv) { iv.disabled = connected && !supported; iv.checked = !!d.secondInvert; }
+  const st = $('calStatus');
+  if (st) {
+    if (!connected) st.textContent = '未连接设备。';
+    else if (state.caps.length > 0 && !state.caps.includes('second-tone')) st.textContent = '当前固件不支持副屏颜色校准（需要 v5.10.12+ 固件）。';
+    else {
+      const active = (r !== 100 || g !== 100 || b !== 100 || d.secondSwap || d.secondInvert);
+      st.textContent = '当前：RGB 增益 ' + r + ' / ' + g + ' / ' + b + '% · 红蓝顺序 ' + (d.secondSwap ? 'BGR（已互换）' : 'RGB') +
+        ' · ' + (d.secondInvert ? '反相' : '正相') + (active ? '（已启用副屏校准，主屏不变）' : '（默认：关闭校准）') +
+        ' · 拖动滑杆 / 切换开关后立即生效并自动保存到设备。';
+    }
+  }
+}
+async function applySecondCal(silent, override) {
+  if (!serial.port && !demo.active) { if (!silent) toast('请先连接设备', true); return; }
+  if (state.caps.length > 0 && !state.caps.includes('second-tone')) {
+    if (!silent) toast('需要 v5.10.12+ 固件', true);
+    return;
+  }
+  const o = override || {};
+  const r = secondCalClamp(o.r !== undefined ? o.r : $('calR').value);
+  const g = secondCalClamp(o.g !== undefined ? o.g : $('calG').value);
+  const b = secondCalClamp(o.b !== undefined ? o.b : $('calB').value);
+  const swap = (o.swap !== undefined ? o.swap : $('calSwap').checked) ? 1 : 0;
+  const inv = (o.inv !== undefined ? o.inv : $('calInv').checked) ? 1 : 0;
+  const cmd = 'DISP toneR2=' + r + ';toneG2=' + g + ';toneB2=' + b + ';swap2=' + swap + ';inv2=' + inv;
+  let ok = false;
+  try {
+    await send(cmd);
+    ok = true;
+  } catch (e) {
+    if (!silent) toast('应用副屏校准失败：' + e.message, true);
+  }
+  if (ok) {
+    state.display.secondToneR = r;
+    state.display.secondToneG = g;
+    state.display.secondToneB = b;
+    state.display.secondSwap = !!swap;
+    state.display.secondInvert = !!inv;
+    if (!silent) toast('副屏颜色校准已应用');
+    await refreshDisplay();
+  }
+  renderSecondCal();
+}
+let secondCalTimer = null;
+function scheduleSecondCalApply() {
+  if (secondCalTimer) clearTimeout(secondCalTimer);
+  secondCalTimer = setTimeout(() => { secondCalTimer = null; applySecondCal(true); }, 120);
+}
+async function resetSecondCal() {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  [['calR', 'calRVal'], ['calG', 'calGVal'], ['calB', 'calBVal']].forEach(([id, vid]) => {
+    const el = $(id); if (el) el.value = '100';
+    const vv = $(vid); if (vv) vv.textContent = '100%';
+  });
+  if ($('calSwap')) $('calSwap').checked = false;
+  if ($('calInv')) $('calInv').checked = false;
+  await applySecondCal(false, { r: 100, g: 100, b: 100, swap: 0, inv: 0 });
 }
 
 // ===================== v5.10.6 板载 WS2812 RGB 灯 =====================
@@ -6031,6 +6196,12 @@ async function exportConfig() {
         display: {
           auto: !!state.display.auto, bright: state.display.bright | 0,
           secondBright: state.display.secondBright == null ? 50 : (state.display.secondBright | 0),
+          // v5.10.12：副屏颜色校准
+          secondToneR: state.display.secondToneR == null ? 100 : (state.display.secondToneR | 0),
+          secondToneG: state.display.secondToneG == null ? 100 : (state.display.secondToneG | 0),
+          secondToneB: state.display.secondToneB == null ? 100 : (state.display.secondToneB | 0),
+          secondSwap: !!state.display.secondSwap,
+          secondInvert: !!state.display.secondInvert,
           secondPage: state.display.secondPage == null ? -1 : (state.display.secondPage | 0),
           wxStyle: state.display.wxStyle | 0, musicStyle: state.display.musicStyle | 0,
           clockStyle: state.display.clockStyle | 0, cdStyle: state.display.cdStyle | 0, swStyle: state.display.swStyle | 0,
@@ -6136,6 +6307,15 @@ async function applyConfigData(data) {
     if (d.secondBright !== undefined && state.caps.includes('second-bright')) {
       const sb = Math.max(0, Math.min(100, Math.round(Number(d.secondBright) || 0)));
       await tryCmd('DISP bright2=' + sb);
+    }
+    // v5.10.12：副屏颜色校准（旧固件没有 second-tone 能力位时跳过）
+    if ((d.secondToneR !== undefined || d.secondToneG !== undefined || d.secondToneB !== undefined ||
+         d.secondSwap !== undefined || d.secondInvert !== undefined) && state.caps.includes('second-tone')) {
+      const cr = secondCalClamp(d.secondToneR === undefined ? 100 : d.secondToneR);
+      const cg = secondCalClamp(d.secondToneG === undefined ? 100 : d.secondToneG);
+      const cb = secondCalClamp(d.secondToneB === undefined ? 100 : d.secondToneB);
+      await tryCmd('DISP toneR2=' + cr + ';toneG2=' + cg + ';toneB2=' + cb +
+        ';swap2=' + (d.secondSwap ? 1 : 0) + ';inv2=' + (d.secondInvert ? 1 : 0));
     }
     if (d.secondPage !== undefined && state.caps.includes('second-screen')) {
       const sp = Number(d.secondPage);
@@ -6412,7 +6592,7 @@ function switchTab(name) {
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
   if (name === 'device') { renderLayout(); refreshStatus(); }
-  if (name === 'display') { renderDisplay(); renderRgb(); renderGifCard(); renderStyleCard(); }
+  if (name === 'display') { renderDisplay(); renderRgb(); renderSecondCal(); renderGifCard(); renderStyleCard(); }
   if (name === 'network') renderWifi();
   if (name === 'tools') { if (serial.port || demo.active) { if (state.caps.includes('profiles')) refreshProfiles().catch(() => {}); } }
 }
@@ -6576,6 +6756,25 @@ function init() {
   if ($('btnAnimPreset')) $('btnAnimPreset').onclick = applyAnimPreset;
   $('dispBright').oninput = () => { $('dispBrightVal').textContent = $('dispBright').value + '%'; };
   if ($('dispBright2')) $('dispBright2').oninput = () => { $('dispBright2Val').textContent = $('dispBright2').value + '%'; };
+  // v5.10.12：副屏颜色校准（滑杆松开 / 开关切换后立即应用并保存；按钮可手动应用 / 恢复默认）
+  const calRangeOn = (id, valId) => {
+    const el = $(id);
+    if (!el) return;
+    el.oninput = () => { const vv = $(valId); if (vv) vv.textContent = el.value + '%'; };
+    el.onchange = () => scheduleSecondCalApply();
+  };
+  calRangeOn('calR', 'calRVal');
+  calRangeOn('calG', 'calGVal');
+  calRangeOn('calB', 'calBVal');
+  if ($('calSwap')) $('calSwap').onchange = () => applySecondCal(true);
+  if ($('calInv')) $('calInv').onchange = () => applySecondCal(true);
+  if ($('btnApplyCal')) $('btnApplyCal').onclick = () => applySecondCal(false);
+  if ($('btnResetCal')) $('btnResetCal').onclick = resetSecondCal;
+  if ($('btnRefreshCal')) $('btnRefreshCal').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshDisplay();
+    if (!state.caps.length || state.caps.includes('second-tone')) toast('已刷新副屏校准状态');
+  };
   // v5.10.6：板载 RGB 灯
   if ($('btnApplyRgb')) $('btnApplyRgb').onclick = applyRgb;
   if ($('btnRefreshRgb')) $('btnRefreshRgb').onclick = async () => {

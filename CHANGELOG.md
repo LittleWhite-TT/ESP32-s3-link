@@ -1283,3 +1283,26 @@
 - 存储校验（esptool 读回 LittleFS 分区）：`/anim/custom.anim` 163,856 字节，文件头 `magic=0x3141504D fps=10 frames=4 frameBytes=40960`，4 帧负载与源 GIF 的原始 4 帧逐字节一致（4 帧互不相同）；`/assistant/todo.txt` 与 `/profiles` 完好。
 - `pc-agent.py` 真机验证：`python pc-tool/pc-agent.py --port COM8 --gif 可爱猫咪跳跃动画序列.gif --once --no-stats` 日志显示「已切到动画页：GIF 4 帧 @ 8 fps 推流中（分块+ANIMACK 流控）」，`DISP?` 显示实时帧（`anim:true, frames:4, dropped:0`）且离线存储仍为 4 帧 @10fps，`ANIM preset=offline` 后清除实时帧；`--version` 输出 `pc-agent.py 5.10.11`。
 - 配置工具演示模式（`?demo=1`，`5.10.11-demo`）：动画下拉框 16 项（末项「离线动图（6 帧 @ 10 fps）」，默认选中）；切内置 2 / 14 后离线仍存在（6 帧）且状态文本变为「已保存，未选用（可在上方“屏保动画”切回）」，切回离线恢复「当前使用中」；模拟保存 4 帧后自动选中离线（4 帧 @ 10 fps）；再切内置 0 后离线文件保留；点击「清除离线动画」后下拉框回到 15 项、状态「未保存」，`ANIM preset=offline` 返回 `ERR:no offline anim`；页面无报错。
+
+---
+
+## v5.10.12 — 2026-12-27（副屏颜色校准：RGB 三通道增益 + 红蓝互换 + 反色，实时可调并保存）
+
+> 解决两块 ST7735S 屏幕「同一帧像素但颜色明显不一样」的问题（不同批次面板色温 / 白平衡 / 红蓝顺序差异）。只校准副屏（tft2），主屏显示不变；串口 `protocol 13`、`CONFIG_VERSION 5` 不变，新增 NVS 键 `dispTone` / `dispRgb2` / `dispInv2`（均为追加键，旧固件忽略），其余设置与已保存的离线动画全部保留。
+
+### 新增
+
+- **副屏独立颜色校准（固件 v5.10.12）**：
+  - RGB 三通道增益 `50..150%`（默认 `100/100/100` = 不处理）：启用时对推给副屏的整帧像素做逐通道查表（5/6/5 位独立 LUT + 128KB PSRAM 16 位整像素映射表，校准参数变化时重建一次；未启用时走原直推路径零额外开销）；镜像画布、副屏常驻页面、离线动画帧与实时推流帧全部生效，主屏像素不变。
+  - 红蓝互换：`swap2=0|1`（别名 `rgb2=rgb|bgr`），反转副屏 MADCTL 的 RGB/BGR 顺序；反色：`inv2=0|1`（别名 `invert2=`），下发 INVON/INVOFF（相对 `TFT_INVERT_COLOR` 默认值）。两项均为面板级，实时生效。
+  - 串口：`DISP toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1`（可与 `DISP` 其他字段组合，实时生效并写入 NVS；非法值返回 `ERR:bad toneR2` / `bad toneG2` / `bad toneB2` / `bad swap2` / `bad inv2`，任一字段解析失败整条命令不生效）。
+  - `DISP?` 追加 `secondToneR / secondToneG / secondToneB / secondSwap / secondInvert`；`INFO?` 的 `caps` 追加 `second-tone`；`HELP?` 同步更新。
+  - NVS 新增 `dispTone`（`R | G<<8 | B<<16`，默认 `0x646464` = 100/100/100）、`dispRgb2`（默认 0）、`dispInv2`（默认 0）；`FACTORY` 清除并恢复默认。
+- **配置工具「副屏颜色校准」卡片（v5.10.12）**：「屏幕与动画」页新增卡片——红 / 绿 / 蓝三条增益滑杆（50–150%，松开即应用并保存）、「红蓝互换（RGB ↔ BGR）」「颜色反相（INVON）」开关、「应用校准」「恢复默认（100/100/100）」按钮与当前状态文本；根据 `INFO?` caps `second-tone` 显示（旧固件隐藏）；屏幕状态栏在启用校准后追加「副屏校准：RGB R/G/B% · 红蓝互换 · 反色」；配置导出 / 导入 JSON 包含 `secondToneR / secondToneG / secondToneB / secondSwap / secondInvert`；演示模式（`5.10.12-demo`）同步模拟 `DISP toneR2=...` 与 `DISP?` 字段，caps 追加 `second-tone`。
+
+### 版本 / 构建 / 验证
+
+- 固件 `FW_VERSION` 5.10.12（build 2026-12-27）；配置工具 `TOOL_VERSION` / 界面版本 / 演示模式（`5.10.12-demo`）、网页烧录工具、`pc-agent.py`（`AGENT_VERSION`）、`pc-agent-switch.pyw`（`SWITCH_VERSION`）统一到 **v5.10.12**；`FW_PROTOCOL` 保持 13，`CONFIG_VERSION` 保持 5；NVS 新增 `dispTone` / `dispRgb2` / `dispInv2`。
+- 固件编译（arduino-cli，`--warnings all`）：新增代码无警告；应用 **1,799,595 字节** / 全局变量 **104,708 字节**。
+- 真机验证（COM8，保留用户原 4 帧猫 GIF）：`INFO?` 返回 `5.10.12 / 2026-12-27 / protocol 13`，caps 含 `second-tone`；`DISP?` 默认校准 `100/100/100, swap=false, invert=false`；`DISP toneR2=80` / `toneG2=120;toneB2=130` / `swap2=1|bgr|rgb` / `inv2=1|off` / 组合值全部返回 `OK` 且 `DISP?` 读回一致；越界与非法值（`toneR2=49/151/abc/-1/空`、`toneG2`、`toneB2`、`swap2=abc/2`、`inv2=abc/2`、未知字段）返回对应 `ERR:bad ...` / `ERR:unknown field`，解析失败整条不生效、状态不变；校准启用后 `PERF?`（时钟页双屏 20fps）平均整帧约 38.4ms（未启用约 36.5ms，校准开销约 1.9ms；镜像页约 25.6ms vs 23.1ms，约 +2.5ms，含 128KB PSRAM 映射表 + 40KB 中间帧），帧率无下降、`PING` 正常；设置自定义校准 `85/110/95, swap=1, inv=1` 后重启，`DISP?` 完整保留且 `PING` 正常；恢复默认后 `ANIMSTORE?` / `FS?` 仍为离线猫 GIF 4 帧 @10fps 选中，重启后 WiFi / 天气恢复连接，非校准 `DISP?` 字段与验证前完全一致（页 7 时钟中心、副屏 7 时钟中心、亮度 80 / 副屏背光 50、`animPreset 2` 霓虹示波 03、离线选中、`musicStyle 20 MUSIC MODE`、`clockStyle 19 任务时钟`、`pcStyle 8` 等）。
+- 配置工具演示模式（`?demo=1`，`5.10.12-demo`）：`secondCalCard` 默认显示 100/100/100 + 关/关，拖滑杆到 80 后 0.55 秒内 `DISP?` 读回 `secondToneR:80` 且状态文本更新、屏幕状态栏追加「副屏校准：RGB 80/100/100%」；切换红蓝互换 / 反色 / G=120 / B=130 后读回 `80/120/130, swap=true, invert=true`；「恢复默认」回到 100/100/100 + 关/关；非法值 `DISP toneR2=40` / `toneG2=151` / `toneB2=abc` / `swap2=abc` / `inv2=x` 在演示模式同样返回 `ERR:bad ...`；页面无报错。
