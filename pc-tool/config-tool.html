@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.1 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.2 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -1615,8 +1615,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.11.1';
+const TOOL_VERSION = '5.11.2';
 const UI_VERSIONS = [
+  { id: 'v5.11.2', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.1', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.0', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.10.12', fwPrefixes: ['5.'], archive: null },
@@ -2379,7 +2380,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.1', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.2', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2399,7 +2400,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.11.1-demo', build: 'demo', protocol: 14,
+      version: '5.11.2-demo', build: 'demo', protocol: 15,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2452,7 +2453,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.11.1-demo', protocol: 14,
+      version: '5.11.2-demo', protocol: 15,
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2641,6 +2642,7 @@ async function demoCommand(cmd) {
       city: w.city || '', lat: w.lat || '', lon: w.lon || '',
       wx: w.wx !== false, wxInterval: w.wxInterval || 15, tz: w.tz || 'CST-8',
       timeSynced: !!w.timeSynced, time: w.timeSynced ? (w.time || '') : '',
+      timeCalibrated: w.timeCalibrated !== false, timeSource: w.timeSource || 'ntp', timeSavedEpoch: w.timeSavedEpoch || 1798353480,
       weather: !!state.display.weather, source: (demo.weather || {}).source || '',
       weatherAge: state.display.weather ? (w.weatherAge || 45) : 0,
       err: w.err || '', led: w.led !== false, bootAnim: true,
@@ -3304,21 +3306,21 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.1' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.2' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.1'); o.pending = o.tag || 'v5.11.1'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.2'); o.pending = o.tag || 'v5.11.2'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.11.1', latest: 'v5.11.1', update: false };
+    return { current: '5.11.2', latest: 'v5.11.2', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.1'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.2'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3381,7 +3383,7 @@ async function demoConnect() {
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
                 'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'rgb-led',
                 'anim-source', 'anim-ack'];
-  state.version = '5.11.1-demo';
+  state.version = '5.11.2-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -4030,7 +4032,7 @@ function renderDisplay() {
     if (d.wifi !== undefined) parts.push('WiFi：' + (WIFI_STATE_LABEL[d.wifi] || d.wifi));
     if (d.wx !== undefined) parts.push('在线天气：' + (d.wx ? '开启' : '关闭'));
     if (d.menu) parts.push('屏幕系统菜单已打开');
-    if (d.time) parts.push('NTP 时间：' + d.time + (d.tz ? '（TZ ' + d.tz + '）' : ''));
+    if (d.time) parts.push('本地时间：' + d.time + (d.tz ? '（TZ ' + d.tz + '）' : ''));
     if (d.psram) parts.push('PSRAM：可用');
     if (d.stream) parts.push('正在推流（串口二进制帧模式）');
     if (d.dropped) parts.push('因串口积压丢弃：' + d.dropped + ' 帧');
@@ -5313,7 +5315,14 @@ function renderWifi() {
     } else {
       parts.push('天气：尚未获取');
     }
-    parts.push('NTP：' + (w.timeSynced ? ('已同步 ' + (w.time || '')) : '未同步') + ' · TZ ' + (w.tz || 'CST-8'));
+    {
+      // v5.11.2：本地时钟——联网 NTP 只做校准，时间保存在本地，断网 / 重启后继续走时
+      const tsrc = (w.timeSource === 'ntp') ? 'NTP 已校准'
+        : (w.timeSource === 'manual' ? '手动校准'
+          : (w.timeSource === 'local' ? '本地时钟（断网走时）'
+            : (w.timeCalibrated ? '已校准' : '未同步')));
+      parts.push('时间：' + (w.timeSynced ? ((w.time || '') + ' · ' + tsrc) : '未校时') + ' · TZ ' + (w.tz || 'CST-8'));
+    }
     parts.push('系统：LED 指示灯 ' + (w.led === false ? '关' : '开') + ' · 开机动画 ' +
       (w.bootStyle != null ? ('样式 ' + (w.bootStyle | 0) + ' ' + (w.bootStyleName || '') + '（固定播放）') : '固定播放'));
     if (w.err) parts.push('错误：' + w.err);
@@ -5344,6 +5353,9 @@ async function refreshWifi() {
         tz: r.tz || 'CST-8',
         timeSynced: !!r.timeSynced,
         time: r.time || '',
+        timeCalibrated: !!r.timeCalibrated,
+        timeSource: r.timeSource || '',
+        timeSavedEpoch: Number(r.timeSavedEpoch) || 0,
         weather: !!r.weather,
         source: r.source || '',
         weatherAge: Number(r.weatherAge) || 0,

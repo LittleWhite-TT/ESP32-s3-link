@@ -187,6 +187,24 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.11.2 变更（本地时钟：联网 NTP 只做校准，时间保存在本地 NVS，断网 / 重启后继续走时；protocol 15 / CONFIG_VERSION 5）：
+ *   - 根因：此前时钟完全依赖 SNTP 设置系统时间，重启后若未连上 WiFi / NTP（或根本不想连 WiFi）`time(nullptr)` 小于
+ *     2023-11-15，时钟页一直显示「等待校时...」，断网无法看时间；
+ *   - 本地走时：启动时先应用 NVS 时区（tz），并把 NVS 保存的最近时间 `timeEpoch` 写入系统时钟（软重启保留更晚时间、
+ *     不回拨）；系统时钟由 ESP32 内部定时器推进，之后 WiFi 断开 / 关闭 / 不联网都继续实时走时；
+ *   - 联网只校准：WiFi 连上后仍由 SNTP（ntp.aliyun.com / ntp.tencent.com / pool.ntp.org）自动校准，「校时完成」立即把
+ *     校准后的 epoch 写回 NVS；运行期间每 60 秒把当前时间写回 NVS（timeEpoch），OTA / BOOTLOADER 重启前也保存，
+ *     掉电 / 重启后从最近保存的时间继续走时（最多回退 60 秒；无外部 RTC 电池时无法知道断电期间流逝的时间）；
+ *   - 串口新增 `TIME?`（valid / epoch / local / utc / tz / source:none|local|ntp|manual / ntpSynced / savedEpoch /
+ *     saveAgeSec / saveIntervalSec）与 `TIME epoch=1700000000..2500000000`（别名 set=，手动校准时间并保存，source=manual；
+ *     非法值 ERR:bad epoch / ERR:empty / ERR:missing epoch / ERR:unknown field）；`WIFI?` 追加 `timeCalibrated` /
+ *     `timeSource` / `timeSavedEpoch`（`timeSynced` 改为「当前时间有效」）；`INFO?` caps 追加 `local-time`；`HELP?` 更新；
+ *   - 时区修改（`WIFI tz=...`）立即应用到本地时钟；时钟页仅在从未校时且无本地保存时间时显示「等待校时...」；
+ *   - 修复编码器双击切页偶发失效（时钟页停留时双击编码器按钮不切页 / 误触发单击动作）：`scanEncoderSwitch()` 松开时
+ *     在判断前先清空了 `encSwSecondClick`，导致「第二下在 520ms 窗口内按下但松开稍晚」时漏判双击、被当成两次单击；
+ *     现改为松开时先保存 `secondClickInWindow` 再判断（第二下在窗口内按下即算双击，不再受第二下按住时长影响）；
+ *   - NVS 新增追加键 `timeEpoch`（uint32 Unix 秒；FACTORY 清除）。
+ *
  * v5.11.1 变更（收音机页编码器单击切换「调频段 ↔ 调音量」，protocol 14 / CONFIG_VERSION 5 不变，无新增 NVS 键）：
  *   - 主屏停在收音机页（正常界面）时：默认旋转编码器 = 调频段（每格 ±0.1MHz，87.5–108.0MHz 钳制，与 v5.11.0 相同）；
  *     单击编码器按钮 → 切换为「调音量」模式（旋转每格 ±2%，0..100 钳制，写入 NVS radioVol，pc-agent 自动同步电脑端
@@ -310,6 +328,8 @@
 #include <WebServer.h>
 #include <esp_ota_ops.h>
 #include <time.h>
+#include <sys/time.h>
+#include <esp_sntp.h>   // v5.11.2：sntp_get_sync_status() 检测 NTP 联网校准完成
 #include "USB.h"
 #include "esp32-hal-tinyusb.h"
 #include "USBHIDKeyboard.h"
@@ -331,9 +351,9 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.11.1"
+#define FW_VERSION "5.11.2"
 #define FW_BUILD   "2026-12-27"
-#define FW_PROTOCOL 14
+#define FW_PROTOCOL 15
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
 struct AnimStoreHeader;   // v5.10.1/v5.10.12：离线动画文件头前向声明，确保自动生成的函数原型出现在结构体定义之前也能编译
@@ -362,6 +382,12 @@ void cmdRadioQuery();
 void cmdRadio(const String& args);
 void cmdRadioStat(const String& args);
 static void drawRadioPage(uint32_t now);
+void cmdTimeQuery();
+void cmdTime(const String& args);
+void timeApplyTz();
+void timeLocalInit();
+void timeKeepTick(uint32_t now);
+void timeSaveNow(bool force);
 void cmdAnimClear();
 void cmdAnimStoreQuery();
 void cmdFsQuery();
@@ -4173,7 +4199,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":9,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -4656,6 +4682,7 @@ void handleCommand(const String& raw) {
   if (line == "MUSIC?") { cmdMusicQuery(); return; }
   if (line == "RGB?") { cmdRgbQuery(); return; }
   if (line == "RADIO?") { cmdRadioQuery(); return; }
+  if (line == "TIME?") { cmdTimeQuery(); return; }
   if (line == "PC?") { cmdPcQuery(); return; }
   if (line == "WEA?") { cmdWeatherQuery(); return; }
   if (line == "WX?") { cmdWeatherQuery(); return; }
@@ -4663,7 +4690,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..8|status|pc|weather|anim|net|game|music|clock|radio|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|-1..8|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..8|status|pc|weather|anim|net|game|music|clock|radio|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|-1..8|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | TIME? | TIME epoch=1700000000..2500000000 | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -4703,6 +4730,7 @@ void handleCommand(const String& raw) {
   if (line.startsWith("RGB ")) { cmdRgb(line.substring(4)); return; }
   if (line.startsWith("RADIO ")) { cmdRadio(line.substring(6)); return; }
   if (line.startsWith("RADIOSTAT ")) { cmdRadioStat(line.substring(10)); return; }
+  if (line.startsWith("TIME ")) { cmdTime(line.substring(5)); return; }
   if (line.startsWith("WX ")) { cmdWeatherStyle(line.substring(3)); return; }
   if (line.startsWith("ANIM ")) { cmdAnim(line.substring(5)); return; }
   if (line == "ANIMSTREAM" || line.startsWith("ANIMSTREAM ")) { cmdAnimStream(line.length() > 11 ? line.substring(11) : ""); return; }
@@ -4718,6 +4746,7 @@ void handleCommand(const String& raw) {
   if (line.startsWith("SCENE ")) { cmdScene(line.substring(6)); return; }
   if (line == "BOOTLOADER") {
     // v5.6：无需按 BOOT 键，直接从串口命令重启进 ROM 下载模式（原生 USB 会重新枚举为下载串口）
+    timeSaveNow(true);   // v5.11.2：重启 / 烧录前保存当前本地时间
     txOk();
     serialDrain(200);
     delay(60);
@@ -4980,6 +5009,10 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
     if (encSwHeld) {
       const bool longFired = encSwLongFired;
       const bool alarmSilenced = encSwAlarmSilenced;
+      // v5.11.2 修复：先保存“第二下在双击窗口内按下”的标记再清空——原代码先清空 encSwSecondClick，
+      // 导致第二下按住稍久（松开时距第一下松开 >520ms，例如时钟页 20fps 重绘时）被漏判为双击：
+      // 结果不切页，反而把两下当成两次单击（执行编码器按键动作，如静音）。
+      const bool secondClickInWindow = encSwSecondClick;
       encSwHeld = false;
       encSwLongFired = false;
       encSwSecondClick = false;
@@ -5000,7 +5033,7 @@ void scanEncoderSwitch(int mIdx, uint32_t now) {
           // 连续短按计数：只有与上一次短按间隔不超过窗口才累加
           // v5.10.3 修复：第二次按下时已在窗口内标记 encSwSecondClick，
           // 松开时直接按连击处理（避免按住时间稍长就超出窗口导致双击失效）
-          if (encSwSinglePending && (encSwSecondClick || (uint32_t)(now - encSwSingleAt) <= ENC_SW_DOUBLE_CLICK_MS)) {
+          if (encSwSinglePending && (secondClickInWindow || (uint32_t)(now - encSwSingleAt) <= ENC_SW_DOUBLE_CLICK_MS)) {
             if (encSwClickCount < 3) encSwClickCount++;
           } else {
             encSwClickCount = 1;
@@ -15904,9 +15937,10 @@ static void drawClockPage(uint32_t now) {
   const time_t nowT = time(nullptr);
   if (nowT < 1700000000) {
     drawCard(16, 20, 128, 88, C_CARD, C_LINE, 8);
+    // v5.11.2：只有从未校时且 NVS 没有保存时间时才显示等待页；校时过一次后断网 / 重启都由本地时钟继续走时
     drawCn(80, 42, "等待校时...", C_YELLOW, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(80, 64, "请连接 WiFi 同步时间", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
-    drawCn(80, 86, "NTP · 自动校时", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 64, "连接 WiFi 自动校时", C_DIM, C_CARD, lgfx::textdatum_t::middle_center);
+    drawCn(80, 86, "断网后本地继续走时", C_HINT, C_CARD, lgfx::textdatum_t::middle_center);
     return;
   }
   struct tm lt;
@@ -18617,8 +18651,161 @@ static const char* NTP_SERVER1 = "ntp.aliyun.com";
 static const char* NTP_SERVER2 = "ntp.tencent.com";
 static const char* NTP_SERVER3 = "pool.ntp.org";
 
+// ================= v5.11.2 本地时钟：联网 NTP 只做校准，时间保存在本地（NVS）断网 / 重启后继续走时 =================
+// 说明：ESP32-S3 没有带电池的外部 RTC，但内部定时器在通电期间持续计时。校时一次后把 epoch 存到 NVS `timeEpoch`，
+// 启动时恢复并继续由内部定时器推进——断网 / 关闭 WiFi / 重启都不再显示「等待校时...」，WiFi 连上后 NTP 自动校准。
+const time_t   TIME_VALID_MIN = 1700000000;         // 2023-11-15 起视为有效时间（与 formatLocalTime / 时钟页判断一致）
+const time_t   TIME_MANUAL_MAX = 2500000000;        // 手动 TIME epoch= 上限（2049-03）
+const uint32_t TIME_SAVE_INTERVAL_MS = 60000UL;     // 每 60 秒把当前时间写回 NVS（掉电 / 重启最多回退 1 分钟）
+uint8_t  timeSource = 0;        // 0 未校时 / 1 本地保存恢复(local) / 2 NTP 联网校准(ntp) / 3 串口手动设置(manual)
+bool     timeNtpSynced = false; // 本次运行期间是否收到过 NTP 校准
+bool     timeSntpAwaiting = false; // 本次启动 SNTP 后是否等待一次“同步完成”事件（WiFi 重连 / 改时区重新校准时置位）
+time_t   timeSavedEpoch = 0;    // 最近写入 NVS 的时间（timeEpoch）
+uint32_t timeLastSaveMs = 0;    // 最近一次写入 NVS 的 millis
+
+const char* timeSourceName() {
+  switch (timeSource) {
+    case 2: return "ntp";
+    case 3: return "manual";
+    case 1: return "local";
+    default: return "none";
+  }
+}
+
+// 应用 POSIX 时区规则（NVS tz，默认 CST-8）；断网启动时也需要它才能正确显示本地时间
+void timeApplyTz() {
+  setenv("TZ", tzRule.c_str(), 1);
+  tzset();
+}
+
+void timeSetSystemEpoch(time_t epoch) {
+  struct timeval tv;
+  tv.tv_sec = (time_t)epoch;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+}
+
+// 把当前系统时间写入 NVS（timeEpoch）：NTP 校准 / 手动设置后立即保存，运行期间每 60 秒保存一次，重启前也会调用
+void timeSaveNow(bool force) {
+  const time_t nowT = time(nullptr);
+  if (nowT < TIME_VALID_MIN) return;
+  if (!force && timeSavedEpoch >= TIME_VALID_MIN && nowT == timeSavedEpoch) return;
+  prefs.putUInt("timeEpoch", (uint32_t)nowT);
+  static uint32_t saveCount = 0;
+  saveCount++;
+  (void)saveCount;
+  timeSavedEpoch = nowT;
+  timeLastSaveMs = millis();
+}
+
+// 启动时恢复本地时间（在 loadSystemSettings 之后调用）：先应用时区，再用 NVS 保存的 timeEpoch 设定系统时钟；
+// 若系统时钟已经有更晚的有效时间（软重启可能保留）则保持不回拨。恢复后即使不联网也正常走时。
+void timeLocalInit() {
+  timeApplyTz();
+  const uint32_t saved = prefs.getUInt("timeEpoch", 0);
+  timeSavedEpoch = (saved >= (uint32_t)TIME_VALID_MIN) ? (time_t)saved : 0;
+  const time_t cur = time(nullptr);
+  if (timeSavedEpoch >= TIME_VALID_MIN) {
+    if (cur < TIME_VALID_MIN || (cur + 5) < timeSavedEpoch) timeSetSystemEpoch(timeSavedEpoch);
+    timeSource = 1;
+  } else if (cur >= TIME_VALID_MIN) {
+    timeSavedEpoch = cur;
+    timeSource = 1;
+  }
+  timeLastSaveMs = millis();
+}
+
+// 主循环周期调用：检测 lwIP SNTP 校准完成 → 立即写 NVS；时间有效时每 60 秒写一次 NVS。
+// 断网时 SNTP 无状态变化，系统时钟继续由内部定时器推进（time(nullptr) 正常递增）。
+void timeKeepTick(uint32_t now) {
+  static bool prevSntpCompleted = false;
+  const bool sntpCompleted = (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED);
+  const time_t nowT = time(nullptr);
+  if (sntpCompleted && (!prevSntpCompleted || timeSntpAwaiting) && nowT >= TIME_VALID_MIN) {
+    timeSntpAwaiting = false;
+    timeNtpSynced = true;
+    timeSource = 2;
+    timeSaveNow(true);
+    disp.dirty = true;
+    txEventf("TIME:NTP=%ld", (long)nowT);
+  }
+  prevSntpCompleted = sntpCompleted;
+  if (nowT >= TIME_VALID_MIN && (uint32_t)(now - timeLastSaveMs) >= TIME_SAVE_INTERVAL_MS) {
+    timeSaveNow(true);
+  }
+}
+
+// TIME? → 本地时钟状态（v5.11.2）
+void cmdTimeQuery() {
+  const time_t nowT = time(nullptr);
+  const bool valid = (nowT >= TIME_VALID_MIN);
+  char tbuf[24] = "";
+  char ubuf[24] = "";
+  if (valid) {
+    formatLocalTime("%Y-%m-%d %H:%M:%S", tbuf, sizeof(tbuf));
+    struct tm g;
+    gmtime_r(&nowT, &g);
+    strftime(ubuf, sizeof(ubuf), "%Y-%m-%d %H:%M:%S", &g);
+  }
+  String j;
+  j.reserve(300);
+  j = "{\"valid\":"; j += valid ? "true" : "false";
+  j += ",\"epoch\":"; j += String((unsigned long)(valid ? (uint32_t)nowT : 0));
+  j += ",\"local\":\""; j += tbuf; j += "\"";
+  j += ",\"utc\":\""; j += ubuf; j += "\"";
+  j += ",\"tz\":\""; j += jsonEscape(tzRule.c_str()); j += "\"";
+  j += ",\"source\":\""; j += timeSourceName(); j += "\"";
+  j += ",\"ntpSynced\":"; j += timeNtpSynced ? "true" : "false";
+  j += ",\"savedEpoch\":"; j += String((unsigned long)((timeSavedEpoch >= TIME_VALID_MIN) ? (uint32_t)timeSavedEpoch : 0));
+  j += ",\"saveAgeSec\":"; j += String((unsigned long)((millis() - timeLastSaveMs) / 1000UL));
+  j += ",\"saveIntervalSec\":"; j += String((unsigned long)(TIME_SAVE_INTERVAL_MS / 1000UL));
+  j += "}";
+  txJson(j);
+}
+
+// TIME epoch=1700000000..2500000000（别名 set=）：手动校准本地时间并立即保存到 NVS（source=manual）
+void cmdTime(const String& args) {
+  KvPair kv[4];
+  const int n = parsePairs(args, kv, 4);
+  if (!n) { txErr("empty"); return; }
+  long long newEpoch = -1;
+  for (int i = 0; i < n; i++) {
+    const String& k = kv[i].key;
+    String v = kv[i].value;
+    v.trim();
+    if (k == "epoch" || k == "set") {
+      if (!v.length() || v.length() > 10) { txErr("bad epoch"); return; }
+      long long ev = 0;
+      for (size_t c = 0; c < v.length(); c++) {
+        const char ch = v[c];
+        if (ch < '0' || ch > '9') { txErr("bad epoch"); return; }
+        ev = ev * 10 + (ch - '0');
+      }
+      if (ev < (long long)TIME_VALID_MIN || ev > (long long)TIME_MANUAL_MAX) { txErr("bad epoch"); return; }
+      newEpoch = ev;
+    } else {
+      txErr("unknown field");
+      return;
+    }
+  }
+  if (newEpoch < 0) { txErr("missing epoch"); return; }
+  timeSetSystemEpoch((time_t)newEpoch);
+  timeApplyTz();
+  timeSource = 3;
+  timeNtpSynced = false;
+  timeSntpAwaiting = false;
+  timeSaveNow(true);
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  menuNeedsRedraw = true;
+  txEventf("TIME:SET=%ld", (long)newEpoch);
+  txOk();
+}
+
 // 启动 SNTP 校时（POSIX TZ 规则默认 CST-8 = 北京时间 UTC+8，可在配置工具修改）
 void startNtpSync() {
+  timeApplyTz();
+  timeSntpAwaiting = true;   // v5.11.2：等待本次 SNTP 同步完成事件（即使 status 之前是 COMPLETED 也能触发校准保存）
   configTzTime(tzRule.c_str(), NTP_SERVER1, NTP_SERVER2, NTP_SERVER3);
 }
 
@@ -20829,6 +21016,10 @@ void cmdWifiQuery() {
   j += ",\"wxInterval\":"; j += String(wxInterval);
   j += ",\"tz\":\"";       j += jsonEscape(tzRule.c_str()); j += "\"";
   j += ",\"timeSynced\":"; j += (time(nullptr) >= 1700000000) ? "true" : "false";
+  // v5.11.2：本地时钟状态（timeSynced = 当前时间有效（本地或已校准）；timeCalibrated = 已由 NTP / 手动校准；timeSource = ntp/local/manual/none）
+  j += ",\"timeCalibrated\":"; j += (timeSource >= 2 || timeNtpSynced) ? "true" : "false";
+  j += ",\"timeSource\":\""; j += timeSourceName(); j += "\"";
+  j += ",\"timeSavedEpoch\":"; j += String((unsigned long)((timeSavedEpoch >= TIME_VALID_MIN) ? (uint32_t)timeSavedEpoch : 0));
   j += ",\"time\":\"";     j += tbuf; j += "\"";
   j += ",\"weather\":";    j += weatherInfo.valid ? "true" : "false";
   j += ",\"source\":\"";   j += jsonEscape(weatherInfo.source); j += "\"";
@@ -20989,6 +21180,7 @@ void cmdWifi(const String& args) {
     wxLastError[0] = '\0';
   }
   if ((intervalChanged || (wxChanged && wxOn)) && wxOn) wxNextDueAt = 0;
+  if (tzChanged) timeApplyTz();   // v5.11.2：修改时区立即生效（断网也按新时区显示本地时间）
   if (tzChanged && wifiState == WS_CONNECTED) startNtpSync();
 
   if (!wifiOn || wifiSsid.length() == 0) {
@@ -22084,6 +22276,7 @@ void setup() {
   assistantTodoLoad();
   loadConfig();
   loadSystemSettings();   // v5.0：WiFi / 在线天气 / 时区 / 开关（NVS）
+  timeLocalInit();        // v5.11.2：应用时区并从 NVS timeEpoch 恢复本地时间（断网 / 不连 WiFi 也能显示并继续走时）
 
   // 屏幕：初始化并显示启动画面，再执行与 LED / 蜂鸣器同步的开机动画
   displayInit();
@@ -22162,6 +22355,7 @@ void loop() {
     }
   }
   if (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) >= 1800) {
+    timeSaveNow(true);   // v5.11.2：OTA 重启前保存本地时间
     txEvent("[OTA] rebooting into new firmware...");
     serialDrain(120);
     delay(60);
@@ -22247,6 +22441,7 @@ void loop() {
   processEncoderSwitchPending(now);   // v5.1：第一下短按延后一个双击窗口执行（双击切页 / 长按菜单优先）
 
   wifiTick(now);
+  timeKeepTick(now);   // v5.11.2：NTP 校准检测（校准后立即保存）+ 本地时间每 60 秒写回 NVS
   gameTick(now);   // v5.1：游戏中心 UDP 遥测（WiFi 已连接时监听 20778 / 20779，非阻塞）
   musicTick(now);  // v5.4：音乐模式 UDP 20780（SMTC 歌名 / 歌词 / 进度）
   rgbTick(now);    // v5.10.6：板载 WS2812 RGB 灯（常态灯效 + 音乐律动）
