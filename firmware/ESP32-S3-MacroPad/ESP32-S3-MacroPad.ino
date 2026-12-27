@@ -187,6 +187,14 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.11.1 变更（收音机页编码器单击切换「调频段 ↔ 调音量」，protocol 14 / CONFIG_VERSION 5 不变，无新增 NVS 键）：
+ *   - 主屏停在收音机页（正常界面）时：默认旋转编码器 = 调频段（每格 ±0.1MHz，87.5–108.0MHz 钳制，与 v5.11.0 相同）；
+ *     单击编码器按钮 → 切换为「调音量」模式（旋转每格 ±2%，0..100 钳制，写入 NVS radioVol，pc-agent 自动同步电脑端
+ *     MediaPlayer 音量）；再单击编码器按钮 → 切回调频段模式；不执行编码器按键动作（长按仍打开收音机快捷菜单，双击仍切页）；
+ *   - 4 套收音机主题界面都显示当前旋转模式徽标：调频 / 音量（调频时胶囊显示「调频」，音量模式显示「音量」并高亮 VOL 区 /
+ *     音量条）；切换模式上报事件 RADIO:ENC=freq|vol；离开收音机页自动恢复默认调频段模式（不持久化，重启默认调频）；
+ *   - 播放 / 暂停仍由按键动作 38..42（配置工具「🎛 收音机 播放/暂停」等）或收音机快捷菜单「电台开关」控制。
+ *
  * v5.11.0 新增（收音机 FM 模式：新增第 9 页 + 4 套主题界面 + 手动调频 / 后台播放 / 音乐页频谱联动，protocol 14 / CONFIG_VERSION 5）：
  *   - ESP32-S3 无射频硬件：收音机模式为 WiFi 网络电台——设备端提供 FM 频率刻度（严格限制在合法 FM 广播频段 87.5–108.0MHz，
  *     步进 0.1MHz）与 14 个北京地区真实 FM 频率映射的公开网络电台表，pc-agent 通过 Windows MediaPlayer 播放到电脑默认音响；
@@ -201,8 +209,8 @@
  *   - 收音机控制按键动作（追加在自定义动作 18..37 之后，既有动作编号 0..37 不变）：38 收音机 播放/暂停（开 ↔ 停）、
  *     39 收音机 播放、40 收音机 暂停、41 收音机 上一台、42 收音机 下一台；可在配置工具把任意按键 / 编码器按键动作设为
  *     「收音机：播放/暂停」等（不产生 HID 输出，不受 HID 锁定影响，任意页面 / 模式下按到即生效，radioOn 持久化 +
- *     pc-agent 自动播放 / 停止）；收音机页上编码器单击（按键动作保持「无动作」时）也切换 播放/暂停；INFO? 追加
- *     radioKeyActions[{id:38..42,name:..}]；
+ *     pc-agent 自动播放 / 停止）；INFO? 追加 radioKeyActions[{id:38..42,name:..}]；
+ *     （v5.11.1 起收音机页编码器单击改为切换「调频段 ↔ 调音量」旋转模式，详见上方 v5.11.1 说明）
  *   - 配置工具新增「收音机 FM」卡片（播放 / 停止、调频滑杆与电台列表、上一台 / 下一台、主题、音量、状态），按键动作下拉新增
  *     收音机 5 个动作，配置导出 / 导入同步；
  *   - NVS 新增 radioOn / radioFreq / radioStyle / radioVol（均为追加键）。
@@ -323,7 +331,7 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.11.0"
+#define FW_VERSION "5.11.1"
 #define FW_BUILD   "2026-12-27"
 #define FW_PROTOCOL 14
 
@@ -1864,6 +1872,7 @@ uint8_t  radioVolume = RADIO_VOL_DEFAULT;        // NVS radioVol：电脑端电�
 uint8_t  radioPcState = 0;                       // pc-agent 回传：0 空闲/已停止 1 连接中 2 播放中 3 出错
 uint32_t radioPcStateAt = 0;                     // 最近一次状态变化 / 回传时间（millis）
 char     radioPcMsg[48] = "";                    // pc-agent 回传的错误 / 状态说明
+bool     radioEncVolMode = false;                // v5.11.1：收音机页编码器旋转模式（false = 调频段，默认；true = 调音量；单击编码器切换，不持久化）
 
 const char* radioStyleNameCn(int style) {
   switch (style) {
@@ -2011,6 +2020,19 @@ void radioKeyAction(int code) {
   }
   radioMarkDirty();
   txEventf("RADIO:KEY=%d;ON=%d", code, radioOn ? 1 : 0);
+}
+
+// v5.11.1：收音机页编码器单击切换旋转模式——默认「调频段」（旋转 ±0.1MHz），按下切到「调音量」（旋转 ±2%），
+// 再按一次切回调频段。仅主屏停留在收音机页（正常界面、非菜单 / 非时钟工具）时生效；长按仍打开收音机快捷菜单，
+// 双击仍切换页面；离开收音机页自动回到默认调频段模式（不写 NVS）。
+void radioSetEncVolMode(bool vol) {
+  if (radioEncVolMode == vol) return;
+  radioEncVolMode = vol;
+  radioMarkDirty();
+  txEventf("RADIO:ENC=%s", radioEncVolMode ? "vol" : "freq");
+}
+void radioToggleEncVolMode() {
+  radioSetEncVolMode(!radioEncVolMode);
 }
 
 void serialPump() {
@@ -3682,15 +3704,24 @@ void processEncoderRotation(uint32_t now) {
   // 时钟工具全屏界面：吞掉旋转，不做任何动作
   if (inClockTool) return;
 
-  // v5.11.0：收音机页手动调频（旋转每格 ±0.1MHz，到 87.5 / 108.0 边界钳制；调谐后 pc-agent 自动切台）
+  // v5.11.0 / v5.11.1：收音机页编码器旋转——默认调频段（每格 ±0.1MHz，87.5 / 108.0 钳制，调谐后 pc-agent 自动切台）；
+  // 单击编码器切到「调音量」模式后旋转改为调音量（每格 ±2%，0..100 钳制，写 NVS radioVol，pc-agent 同步电脑端音量），
+  // 再单击编码器切回调频段。
   if (radioPageTune) {
     int steps = detents;
     if (steps > 8) steps = 8;
     if (steps < -8) steps = -8;
-    int nf = (int)radioFreqX10 + steps;
-    if (nf < (int)RADIO_FREQ_MIN_X10) nf = (int)RADIO_FREQ_MIN_X10;
-    if (nf > (int)RADIO_FREQ_MAX_X10) nf = (int)RADIO_FREQ_MAX_X10;
-    radioApplyFreq((uint16_t)nf);
+    if (radioEncVolMode) {
+      int nv = (int)radioVolume + steps * 2;
+      if (nv < 0) nv = 0;
+      if (nv > 100) nv = 100;
+      radioSetVolume(nv);
+    } else {
+      int nf = (int)radioFreqX10 + steps;
+      if (nf < (int)RADIO_FREQ_MIN_X10) nf = (int)RADIO_FREQ_MIN_X10;
+      if (nf > (int)RADIO_FREQ_MAX_X10) nf = (int)RADIO_FREQ_MAX_X10;
+      radioApplyFreq((uint16_t)nf);
+    }
     return;
   }
 
@@ -5038,8 +5069,8 @@ void processEncoderSwitchPending(uint32_t now) {
   const int8_t mIdx = encSwSingleMode;
   encSwSingleMode = -1;
   if (mIdx >= 0 && mIdx < 3) {
-    // v5.11.0：收音机页编码器单击 = 播放/暂停（仅当编码器按键动作保持默认「无动作」时；已自定义动作仍按配置执行）
-    if (encSwActionMode[mIdx] == ACTION_NONE && disp.page == DPAGE_RADIO && clockToolView == 0) radioKeyAction(0);
+    // v5.11.1：收音机页编码器单击 = 切换旋转模式「调频段 ↔ 调音量」（默认调频段；不执行编码器按键动作，长按仍开快捷菜单、双击仍切页）
+    if (disp.page == DPAGE_RADIO && clockToolView == 0) radioToggleEncVolMode();
     else executeAction(encSwActionMode[mIdx]);
   }
 }
@@ -12538,6 +12569,9 @@ static void drawRadioPage(uint32_t now) {
     drawPxF(84, 31, "MHz", amberDim, bg);
     drawPxF(84, 42, "STEREO", (playing || audioFresh) ? cyan : amberDim, bg);
     drawCn(8, 51, stName, playing ? C_TEXT : C_DIM, bg);
+    // v5.11.1：编码器旋转模式徽标（调频 / 音量；单击编码器切换）
+    ui->fillRoundRect(121, 39, 28, 14, 4, amber);
+    drawCn(135, 40, radioEncVolMode ? "音量" : "调频", bg, amber, lgfx::textdatum_t::top_center);
     // 音量小柱（右上）
     for (int i = 0; i < 5; i++) {
       const bool lit = ((int)radioVolume >= (i + 1) * 20);
@@ -12573,10 +12607,17 @@ static void drawRadioPage(uint32_t now) {
       }
       if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, 6, 1, blend565(col, C_TEXT, 180));
     }
-    drawPxF(10, 114, "VOL", amberDim, bg);
     char vb[8];
     snprintf(vb, sizeof(vb), "%d%%", (int)radioVolume);
-    drawPxF(28, 114, vb, amber, bg);
+    if (radioEncVolMode) {
+      // v5.11.1：音量模式高亮 VOL 区（此时旋转编码器调音量）
+      ui->fillRoundRect(7, 112, 48, 14, 4, amber);
+      drawPxF(10, 114, "VOL", bg, amber);
+      drawPxF(28, 114, vb, bg, amber);
+    } else {
+      drawPxF(10, 114, "VOL", amberDim, bg);
+      drawPxF(28, 114, vb, amber, bg);
+    }
     if (radioPcState == 3 && radioPcMsg[0]) {
       char mb[40];
       fitUtf8(mb, sizeof(mb), radioPcMsg, 13, true);
@@ -12620,6 +12661,9 @@ static void drawRadioPage(uint32_t now) {
     const int px = radioFreqToX(radioFreqX10, sx0, sw - 1);
     ui->fillTriangle(px - 3, 47, px + 3, 47, px, 42, red);
     ui->fillRect(px, 33, 1, 8, red);
+    // v5.11.1：编码器旋转模式徽标（调频 / 音量；单击编码器切换）
+    ui->fillRoundRect(126, 8, 28, 14, 4, red);
+    drawCn(140, 9, radioEncVolMode ? "音量" : "调频", paper, red, lgfx::textdatum_t::top_center);
     // 台名 + 状态
     drawCn(8, 59, stName, paper, wood);
     ui->fillCircle(63, 74, 2, stCol);
@@ -12647,7 +12691,13 @@ static void drawRadioPage(uint32_t now) {
     }
     char vb[16];
     snprintf(vb, sizeof(vb), "VOL %d%%", (int)radioVolume);
-    drawPxF(56, 114, vb, paper, wood);
+    if (radioEncVolMode) {
+      // v5.11.1：音量模式高亮 VOL 区
+      ui->fillRoundRect(54, 112, 48, 14, 4, red);
+      drawPxF(56, 114, vb, paper, red);
+    } else {
+      drawPxF(56, 114, vb, paper, wood);
+    }
     const char* en = "STOPPED";
     if (radioOn) {
       if (idx < 0) en = "NO STATION";
@@ -12675,6 +12725,9 @@ static void drawRadioPage(uint32_t now) {
     ui->fillRoundRect(10, 10, 42, 15, 4, signBg);
     drawPxF(15, 14, "ON AIR", onAir ? C_TEXT : dim, signBg);
     if (onAir) ui->fillCircle(46, 17, 2, ((now / 250UL) & 1UL) ? C_TEXT : rgb565(255, 140, 170));
+    // v5.11.1：编码器旋转模式徽标（调频 / 音量；单击编码器切换）
+    ui->fillRoundRect(56, 10, 28, 14, 4, pink);
+    drawCn(70, 11, radioEncVolMode ? "音量" : "调频", C_TEXT, pink, lgfx::textdatum_t::top_center);
     drawCn(TFT_WIDTH - 10, 11, stShort, stCol, bg, lgfx::textdatum_t::top_right);
     ui->setFont(&lgfx::fonts::Font4);
     ui->setTextSize(1.0f);
@@ -12702,10 +12755,12 @@ static void drawRadioPage(uint32_t now) {
       }
       if (ph > h + 1) ui->fillRect(x, baseY - ph - 1, bw, 1, blend565(col, C_TEXT, 200));
     }
-    drawBar(12, 111, 86, 6, (int)radioVolume, blend565(pink, cyan, 128), rgb565(36, 24, 58));
+    const uint16_t volCol = radioEncVolMode ? blend565(pink, cyan, 230) : blend565(pink, cyan, 128);
+    drawBar(12, 111, 86, 6, (int)radioVolume, volCol, rgb565(36, 24, 58));
+    if (radioEncVolMode) ui->drawRoundRect(9, 108, 141, 13, 4, cyan);   // v5.11.1：音量模式高亮音量条
     char vb[16];
     snprintf(vb, sizeof(vb), "VOL %d%%", (int)radioVolume);
-    drawPxF(106, 111, vb, cyan, bg);
+    drawPxF(106, 111, vb, radioEncVolMode ? C_TEXT : cyan, bg);
     return;
   }
 
@@ -12717,8 +12772,10 @@ static void drawRadioPage(uint32_t now) {
   ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, paper);
   ui->fillRect(0, 0, 3, TFT_HEIGHT, accent);
   drawPxF(12, 8, "FM", accent, paper);
-  drawPxF(30, 8, "87.5 - 108.0 MHz", sub, paper);
-  drawPxF(TFT_WIDTH - 8, 8, "STYLE 3/4", sub, paper, 1.0f, lgfx::textdatum_t::top_right);
+  drawPxF(30, 8, "87.5-108.0MHz", sub, paper);
+  // v5.11.1：编码器旋转模式徽标（调频 / 音量；单击编码器切换）
+  ui->fillRoundRect(122, 6, 30, 14, 4, accent);
+  drawCn(137, 7, radioEncVolMode ? "音量" : "调频", paper, accent, lgfx::textdatum_t::top_center);
   ui->setFont(&lgfx::fonts::Font4);
   ui->setTextSize(1.0f);
   ui->setTextDatum(lgfx::textdatum_t::top_center);
@@ -12737,8 +12794,11 @@ static void drawRadioPage(uint32_t now) {
     const int h = audioFresh ? musicSpecHeight(i, 12) : 0;
     ui->fillRect(x, baseY - (h > 0 ? h : 1), 5, (h > 0 ? h : 1), (h > 0) ? blend565(sub, ink, 120) : rgb565(206, 210, 218));
   }
-  ui->fillRect(14, 116, 132, 2, rgb565(214, 218, 226));
-  ui->fillRect(14, 116, 132 * (int)radioVolume / 100, 2, accent);
+  // v5.11.1：音量模式加粗音量条（此时旋转编码器调音量）
+  const int vh = radioEncVolMode ? 4 : 2;
+  const int vy = 118 - vh;
+  ui->fillRect(14, vy, 132, vh, rgb565(214, 218, 226));
+  ui->fillRect(14, vy, 132 * (int)radioVolume / 100, vh, accent);
 }
 
 static void drawMusicPage(uint32_t now) {
@@ -17788,6 +17848,7 @@ void displaySetPage(int page, bool persist, bool announce) {
     if (uiMode == UI_CLOCK_HUB) uiMode = UI_NORMAL;   // v5.10.0：离开时钟页时关闭时钟中心
   }
   if (disp.page != DPAGE_GAME && uiMode == UI_GAME_SETTINGS) uiMode = UI_NORMAL;
+  if (disp.page != DPAGE_RADIO) radioEncVolMode = false;   // v5.11.1：离开收音机页恢复默认编码器调频段模式
   disp.lastSwitch = millis();
   disp.dirty = true;
   disp.lastDraw = 0;

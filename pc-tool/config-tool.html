@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.0 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.1 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -1102,7 +1102,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <div class="note" id="radioStatus">未读取。</div>
       <div class="note">WiFi 网络电台：频率为合法 FM 广播频段 87.5–108.0MHz 的调谐刻度（0.1MHz 步进），实际音频由 pc-agent 拉取公开网络电台流并通过电脑默认音响播放；设备 WiFi 负责把电台音频的 16 段频谱回传给音乐中心与收音机主题。需要设备与 pc-agent 同时运行。</div>
-      <div class="note">控制按键：在「宏按键 / 键盘映射」页把任意按键（或编码器按键动作）设为「收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台」即可用实体键控制电台（收音机页上编码器单击也可播放/暂停）。</div>
+      <div class="note">控制按键：在「宏按键 / 键盘映射」页把任意按键（或编码器按键动作）设为「收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台」即可用实体键控制电台；收音机页上编码器单击可切换「调频 / 音量」旋转模式（默认旋转调频段，按下切到调音量，再按切回调频段）。</div>
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyRadio">应用频率 / 主题 / 音量</button>
       </div>
@@ -1615,8 +1615,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.11.0';
+const TOOL_VERSION = '5.11.1';
 const UI_VERSIONS = [
+  { id: 'v5.11.1', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.0', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.10.12', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.10.11', fwPrefixes: ['5.'], archive: null },
@@ -2378,7 +2379,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.0', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.1', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2398,7 +2399,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.11.0-demo', build: 'demo', protocol: 14,
+      version: '5.11.1-demo', build: 'demo', protocol: 14,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2451,7 +2452,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.11.0-demo', protocol: 14,
+      version: '5.11.1-demo', protocol: 14,
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -3303,21 +3304,21 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.0' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.1' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.0'); o.pending = o.tag || 'v5.11.0'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.1'); o.pending = o.tag || 'v5.11.1'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.11.0', latest: 'v5.11.0', update: false };
+    return { current: '5.11.1', latest: 'v5.11.1', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.0'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.1'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3380,7 +3381,7 @@ async function demoConnect() {
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
                 'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'rgb-led',
                 'anim-source', 'anim-ack'];
-  state.version = '5.11.0-demo';
+  state.version = '5.11.1-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;

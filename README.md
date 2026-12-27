@@ -4,6 +4,11 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.11.1 更新（收音机页编码器：单击切换 调频段 ↔ 调音量）**：
+① **收音机页编码器按钮改为切换「调频段 / 调音量」**：主屏在收音机页时默认旋转编码器调频段（每格 ±0.1MHz，87.5–108.0MHz 钳制）；**按一下编码器按钮**切到「调音量」模式（旋转每格 ±2%，0..100 钳制，写入 NVS `radioVol`，pc-agent 自动同步电脑端音量）；**再按一下**切回调频段。不执行编码器按键动作；长按仍打开收音机快捷菜单，双击仍切页；离开收音机页自动恢复默认调频段模式（不持久化）。
+② **4 套主题界面显示当前旋转模式徽标**：调频模式显示「调频」胶囊，音量模式显示「音量」胶囊并高亮音量区（`VOL xx%` 胶囊 / 音量条外框 / 加粗音量条）；切换模式上报 `RADIO:ENC=freq|vol`。
+③ **播放 / 暂停** 仍由按键动作 38..42（配置工具「🎛 收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台」）或收音机快捷菜单「电台开关」控制。**版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关统一升到 **v5.11.1**；串口 **protocol 14**、`CONFIG_VERSION 5` 不变，无新增 NVS 键，其余设备设置与已保存的离线动画全部保留。
+
 **v5.11.0 更新（收音机 FM：WiFi 网络电台 + 第 9 页 + 4 套主题 + 手动调频 + 后台播放 + 音乐页频谱联动 + 播放/暂停控制按键）**：
 ① **新增第 9 页「收音机 FM」**：ESP32-S3 无射频硬件，收音机模式为 **WiFi 网络电台**——设备端提供 FM 调频刻度（严格限制在合法 FM 广播频段 **87.5–108.0MHz**，步进 0.1MHz）与 14 个北京地区真实 FM 频率映射的公开网络电台表（87.6 北京文艺广播 / 90.0 音乐之声 / 90.5 环球资讯广播 / 94.5 北京新闻广播 / 96.6 经济之声 / 97.4 北京音乐广播 / 99.6 中国交通广播 / 100.6 京津冀之声 / 101.8 经典音乐广播 / 103.9 北京交通广播 / 104.4 老年之声 / 106.1 中国之声 / 106.6 文艺之声 / 107.3 北京城市广播），`pc-agent.py` 用 Windows MediaPlayer 把电台播放到电脑默认音响，WASAPI 回环采集电台音频的 16 段频谱 / 电平 / 节拍经 UDP 20780 回传，驱动音乐中心 23 套样式、收音机主题与 RGB 音乐律动——**无需新增任何硬件**；`DPAGE_RADIO = 8`，`DISP page=radio|8`、`DISP second=radio`，`INFO?` `display.pages` 8 → 9。
 ② **4 套主题界面 + 手动调频 + 后台播放**：`RADIO style=0..3|next|prev`（0 经典调频 VFD 刻度盘 / 1 复古收音机 / 2 霓虹电台 / 3 极简大字）；收音机页旋转编码器直接调频（0.1MHz/格，87.5–108.0MHz 边界钳制），串口 `RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100`（越界 / 非法频率返回 `ERR:bad freq`；有电台的频率才能 `on=1`，否则 `ERR:no station`），`RADIO?` 查询，pc-agent 回传 `RADIOSTAT st=connecting|playing|error|stopped[;msg=..]`；`radioOn / radioFreq / radioStyle / radioVol` 写入 NVS，切页 / 菜单 / 双屏常驻 / 重启后继续后台播放；收音机页快捷菜单新增 电台开关 / 上一电台 / 下一电台 / 电台主题 / 电台音量；`DISP?` 追加 `radioOn / radioFreq / radioStation / radioStyle / radioStyleName / radioVolume / radioPcState`，`INFO?` 追加 `radioStyles / radioStations / radioKeyActions / radioBand / radioStep`、caps 追加 `radio`。
@@ -183,13 +188,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.11.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.11.1-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.11.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.11.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.11.0-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.11.0.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.11.1-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.11.1.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -267,7 +272,7 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
   天气中心 4 套动态界面（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波，25fps 实时动画）；音乐中心 6 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台 / 频谱舞台 / 复古磁带 / 声波星球，长按切换）+ **真实 16 段音频频谱律动**（WASAPI 回环）+ 平滑滚动歌词 + 歌名 / 歌手 / 进度（`pc-agent.py` SMTC + 酷狗只读内存时间轴 + 网易云歌词，UDP 20780）；时钟中心 7 套表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日，秒表与倒计时为独立全屏动画界面（漏斗 + 环形进度，单击暂停 / 长按退回时钟表盘）；
   倒计时 4 种实时动画（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报），支持分:秒设定（00:01–180:00）、清空倒计时；倒计时滴答在最后 10 秒 / 3 秒自动加密为双连滴 / 三连急滴，结束报警可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键手动关闭、最长 60 秒；农历/节假日信息 5 种样式（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）。
   渐变背景、圆角卡片、图标顶栏、渐变进度条；页面标题（如“音乐中心 7/8”“时钟中心”）不再常驻顶栏，改为切页时短暂弹窗显示后自动消失（模式切换同样弹窗）；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
-- **收音机 FM（v5.11.0）**：第 9 页 WiFi 网络电台（无需新增硬件）——合法 FM 广播频段 87.5–108.0MHz 调频刻度（0.1MHz 步进，越界 `ERR:bad freq`）+ 14 个北京地区真实 FM 频率映射公开网络电台，`pc-agent.py` WinRT MediaPlayer 播放到电脑默认音响，WASAPI 回环频谱联动音乐中心 23 套样式 / 收音机主题 / RGB 律动；4 套主题（经典调频 / 复古收音机 / 霓虹电台 / 极简大字）、收音机页旋转编码器手动调频、后台播放（NVS `radioOn / radioFreq / radioStyle / radioVol`）；串口 `RADIO?` / `RADIO on=..;freq=..;style=..;vol=..` / `RADIOSTAT st=..`，`DISP?` 追加 `radioOn / radioFreq / radioStation / radioStyle / radioVolume / radioPcState`，`INFO?` 追加 `radioStyles / radioStations / radioKeyActions`，caps 追加 `radio`；新增按键动作 38..42：`收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台`（配置工具宏按键 / 键盘映射 / 编码器按键动作下拉可选，收音机页编码器单击也可播放/暂停）；配置工具「收音机 FM」卡片 + 演示模式（`5.11.0-demo`）。
+- **收音机 FM（v5.11.0）**：第 9 页 WiFi 网络电台（无需新增硬件）——合法 FM 广播频段 87.5–108.0MHz 调频刻度（0.1MHz 步进，越界 `ERR:bad freq`）+ 14 个北京地区真实 FM 频率映射公开网络电台，`pc-agent.py` WinRT MediaPlayer 播放到电脑默认音响，WASAPI 回环频谱联动音乐中心 23 套样式 / 收音机主题 / RGB 律动；4 套主题（经典调频 / 复古收音机 / 霓虹电台 / 极简大字）、收音机页旋转编码器手动调频、后台播放（NVS `radioOn / radioFreq / radioStyle / radioVol`）；串口 `RADIO?` / `RADIO on=..;freq=..;style=..;vol=..` / `RADIOSTAT st=..`，`DISP?` 追加 `radioOn / radioFreq / radioStation / radioStyle / radioVolume / radioPcState`，`INFO?` 追加 `radioStyles / radioStations / radioKeyActions`，caps 追加 `radio`；新增按键动作 38..42：`收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台`（配置工具宏按键 / 键盘映射 / 编码器按键动作下拉可选；v5.11.1 起收音机页编码器单击改为切换「调频段 ↔ 调音量」旋转模式）；配置工具「收音机 FM」卡片 + 演示模式（`5.11.0-demo`）。
 - **副屏颜色校准（v5.10.12）**：两块 ST7735S 同一帧像素但颜色明显不一样时（不同批次面板色温 / 白平衡 / 红蓝顺序 / 反相差异），可只校准副屏——RGB 三通道增益 50–150%（默认 100/100/100 = 关闭）、红蓝互换（RGB↔BGR）、反色（INVON/INVOFF）；串口 `DISP toneR2=..;toneG2=..;toneB2=..;swap2=0|1;inv2=0|1`，`DISP?` 追加 `secondToneR / secondToneG / secondToneB / secondSwap / secondInvert`，`INFO?` caps 追加 `second-tone`，NVS `dispTone / dispRgb2 / dispInv2`；配置工具「屏幕与动画 → 副屏颜色校准」三条滑杆 + 两个开关，调整即实时生效并保存，可一键恢复默认。
 - **动态屏保离线 GIF / 图片与内置动画并存 + GIF 彩色斑点修复（v5.10.11）**：新增 NVS `animSrc`（1 = 优先离线动图 / 0 = 内置动画，旧版本无此键默认 1），离线保存 GIF / 图片后仍可自由切换全部 15 个内置动画与离线动图，切换内置动画不再删除或停止 `/anim/custom.anim`（`ANIM preset=0..14|next|prev`、`ANIM source=builtin`），`ANIM preset=offline` / `ANIM source=offline` 切回离线动图，保存成功后自动选中离线动图，`ANIMCLEAR` 仍是唯一删除入口；选择器有离线文件时追加第 16 张卡片「离线动图」，`DISP?` 追加 `animSource / animSourcePref`，`ANIMSTORE?` 追加 `selected / source`，`FS?` 追加 `animSelected / animSource`，`INFO?` caps 追加 `anim-source / anim-ack`；`ANIMSTREAM ack=1` 帧头 + 4096 字节分块、每 4096 字节负载等 `ANIMACK`（每帧 10 次）修复 USB CDC 接收队列溢出丢字节（实测丢 323 字节）导致的 GIF 彩色斑点 / 帧错位，配置工具与 `pc-agent.py` 自动启用，旧固件回退 4096 字节分块 + 5ms 间隔。
 - **时钟中心表盘 19「任务时钟」（v5.10.10）**：MISSION CLOCK 复古任务面板——深棕机壳 + 四角螺丝 + 橙色 `MISSION CLOCK` 标题条 + 琥珀 LCD 七段大数字 `HH:MM:SS`（16×28 自绘数码管）+ 顶部农历 / 中文星期 + 底部日期 / `HOLD`；左侧黄色锯齿波形 + 两个持续旋转的齿轮（左顺时针 / 右逆时针，约 2.4 秒 / 圈）；中央宇航员随机动作（每 4.2 秒时隙从 7 种动作中选 1 且相邻不重复：待机呼吸 / 时不时转头张望 / 挥右手 / 左手指向齿轮 / 敬礼 / 举双手欢呼 / 双臂伸展）+ 胸口 / 背包 LED 闪烁；右侧 3D 自转星球（球面逐像素光照 + 条带 / 风暴斑随经度移动 + 土星环前后遮挡）+ 星座虚线闪烁 + 小火箭持续喷焰；底部月面穹顶 + 环形山 + 宇航员阴影（`CLOCK style=19`，`INFO?` 的 `clockStyles[]` 追加 `{id:19,name:"任务时钟"}`，共 20 项）。
@@ -538,12 +543,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.11.0.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.11.0-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.11.1.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.11.1-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.11.0-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.11.1-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录
@@ -862,11 +867,11 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 设备反复重启 / 进入安全模式 | 连续 3 次异常重启（panic / 看门狗 / 掉电等）后固件会自动进入安全模式 | `STATUS?` 或配置工具查看 `resetReason` / `crashStreak`；安全模式跳过 WiFi 以保持 HID 可用，在菜单打开 WiFi、`WIFI connect` 或配置工具保存 WiFi 即可解除；稳定运行 60 秒后 `crashStreak` 自动清零。持续出现请检查供电与接线（见 `resetReason`） |
 | 电脑状态 / 动画页不更新 | 没运行 `pc-agent.py`，或串口被其他程序占用 | 关闭配置工具/串口监视器后运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`） |
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
-| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.11.0）；`INFO?` 需包含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.11.1）；`INFO?` 需包含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
 | 浏览器视频切到音乐播放时电脑卡顿，或关闭浏览器后设备一直“等待电脑数据” / 切歌不及时 | v5.10.6 及更早的 `pc-agent.py` 每次轮询（15Hz）都重新申请 SMTC 会话管理器（单次 0.2~2.5 秒，无媒体 / 切换媒体时 2.5 秒超时），发送线程被占满、超时线程堆积，切歌时还在发送线程里全量扫描酷狗约 200MB 内存 | 升级到 **v5.10.7** 的 `pc-agent.py`（会话管理器只申请一次并缓存、SMTC 查询放独立线程约 3Hz、多会话优先选正在播放、酷狗扫描移入工作线程并限预算与退避、WASAPI 回环去抖 + 重开限频）；日志不再刷 `TimeoutError`，关闭浏览器 / 开始播放后约 1 秒内切换 |
 | 板载 RGB 灯一直亮白色 / 不灭，或灯效不生效 | v5.10.5 及更早固件没有 RGB 代码，副屏背光在共用引脚 GPIO48 上用 12kHz PWM 调光，会被 WS2812 当成连续的“1”位锁存为全白 | 升级到 **v5.10.6** 固件（`RGB?` 返回 `pin:48,share:"bl"`）。板子 RGB 实际接在 GPIO38（v1.1 板）时把固件头部 `RGB_LED_PIN` 改为 `38` 重新编译；不想用灯可设为 `-1` 或 `RGB_LED_ENABLE 0`。`RGB?` 查询；`RGB mode=...;color=...#RRGGBB;bright=0..100;music=0\|1` 设置 |
-| 收音机 FM 没声音 / 一直“连接中… / 等待电脑端” / 调频报 `ERR:bad freq`（v5.11.0） | 收音机是 WiFi 网络电台：需要设备连 WiFi 且 **pc-agent 正在运行**（`winsdk` 已安装并把电台流播放到电脑默认音响）；频率超出合法 FM 广播频段 87.5–108.0MHz 或该频率没有对应电台；`--yield-port` 下配置工具长时间占用串口会推迟 pc-agent 轮询 | 确认 `DISP?` 的 `wifi=connected`、pc-agent 日志出现「已连接 COM8 · 固件 v5.11.0」并保持运行；`RADIO?` 看 `on / freqX10 / station / pcState / pcMsg`；`RADIO on=1;freq=106.1`（中国之声）或 `RADIO freq=next`；频率只能填 87.5–108.0（0.1MHz 步进），无电台的频率 `on=1` 返回 `ERR:no station`；`pcMsg` 为流地址失败时换台（如 `RADIO freq=next`）或检查网络；`pip install winsdk`（音乐频谱还需 `soundcard numpy`） |
+| 收音机 FM 没声音 / 一直“连接中… / 等待电脑端” / 调频报 `ERR:bad freq`（v5.11.0） | 收音机是 WiFi 网络电台：需要设备连 WiFi 且 **pc-agent 正在运行**（`winsdk` 已安装并把电台流播放到电脑默认音响）；频率超出合法 FM 广播频段 87.5–108.0MHz 或该频率没有对应电台；`--yield-port` 下配置工具长时间占用串口会推迟 pc-agent 轮询 | 确认 `DISP?` 的 `wifi=connected`、pc-agent 日志出现「已连接 COM8 · 固件 v5.11.0」并保持运行；`RADIO?` 看 `on / freqX10 / station / pcState / pcMsg`；`RADIO on=1;freq=106.1`（中国之声）或 `RADIO freq=next`；频率只能填 87.5–108.0（0.1MHz 步进），无电台的频率 `on=1` 返回 `ERR:no station`；`pcMsg` 为流地址失败时换台（如 `RADIO freq=next`）或检查网络；收音机页编码器默认旋转调频段，按一下编码器按钮切到调音量（界面显示「音量」徽标），再按切回调频段（v5.11.1）；`pip install winsdk`（音乐频谱还需 `soundcard numpy`） |
 | 两块屏颜色明显不一样 / 副屏偏色、红蓝互换或发白（v5.10.12） | 两块 ST7735S 来自不同批次时面板色温 / 白平衡 / RGB-BGR 顺序 / 反相可能不同，固件给两块屏推的是同一帧像素；旧固件没有副屏颜色校准 | 升级到 **v5.10.12** 固件 + 同版配置工具，在「屏幕与动画 → 副屏颜色校准」拖动红 / 绿 / 蓝增益滑杆（50–150%）直到与主屏白色 / 灰色观感一致；红蓝反了勾「红蓝互换」，黑白颠倒勾「颜色反相」；串口 `DISP toneR2=..;toneG2=..;toneB2=..;swap2=0\|1;inv2=0\|1`，`DISP?` 看 `secondToneR/G/B / secondSwap / secondInvert`；只是亮度差异用「副屏背光比例」（`DISP bright2=0..100`） |
 | 保存离线 GIF / 图片后切不回内置动画，只能先“清除离线动画”（v5.10.11） | v5.10.10 及更早固件把内置动画与离线 GIF 视为互斥状态（选内置动画 / 系统菜单会清除或删除离线文件）；固件低于 v5.10.11 | 升级到 **v5.10.11** 固件：离线动图与 15 个内置动画并存（NVS `animSrc`），配置工具动画下拉框在离线动画存在时显示「离线动图」，切内置动画不会删除离线文件；`ANIM preset=0..14\|next\|prev`、`ANIM preset=offline` / `ANIM source=offline`；`DISP?` 看 `animSource / animSourcePref`；只有 `ANIMCLEAR` 会删除离线文件 |
 | GIF 播放 / 保存后屏幕出现彩色斑点、撕裂或帧错位（v5.10.11） | `ANIMSTREAM` 40KB 突发写入挤爆 USB CDC 接收队列丢字节（实测第 2 帧偏移 16383 后丢 323 字节，下一帧头被当作本帧像素）；旧配置工具 / pc-agent 不分块不等确认 | 升级到 **v5.10.11** 固件并使用同版配置工具 / `pc-agent.py`（`INFO?` caps 含 `anim-ack` 时自动 `ANIMSTREAM ...;ack=1`，每 4096 字节负载等 `ANIMACK`，每帧 10 次）；旧固件回退 4096 字节分块 + 5ms 间隔；`ANIM preset=offline` 可清除实时帧重新显示离线 GIF |
