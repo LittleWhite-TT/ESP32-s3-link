@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.2 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.3 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -1082,18 +1082,22 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
         </div>
       </div>
       <div class="row" style="margin-top:12px">
+        <div class="grow" style="min-width:130px;max-width:190px">
+          <label class="field" for="radioRegionSel">电台地区（全国 32 个地区）</label>
+          <select id="radioRegionSel"></select>
+        </div>
         <div class="grow" style="min-width:200px">
-          <label class="field" for="radioStationSel">电台列表（北京地区真实 FM 频率）</label>
+          <label class="field" for="radioStationSel">电台列表（当前地区真实 FM 频率）</label>
           <select id="radioStationSel"></select>
         </div>
-        <div class="grow" style="min-width:150px;max-width:200px">
+        <div class="grow" style="min-width:140px;max-width:190px">
           <label class="field" for="radioStyleSel">主题界面</label>
           <select id="radioStyleSel"></select>
         </div>
       </div>
       <div class="row" style="margin-top:12px">
         <div class="grow" style="min-width:200px">
-          <label class="field" for="radioVol">电台音量 <span id="radioVolVal">80%</span>（电脑端 MediaPlayer）</label>
+          <label class="field" for="radioVol">电脑音量 <span id="radioVolVal">80%</span>（电脑系统输出音量）</label>
           <input type="range" id="radioVol" min="0" max="100" step="1" value="80" style="width:100%">
         </div>
         <div class="grow" style="min-width:150px;max-width:220px;display:flex;align-items:flex-end">
@@ -1102,9 +1106,11 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       </div>
       <div class="note" id="radioStatus">未读取。</div>
       <div class="note">WiFi 网络电台：频率为合法 FM 广播频段 87.5–108.0MHz 的调谐刻度（0.1MHz 步进），实际音频由 pc-agent 拉取公开网络电台流并通过电脑默认音响播放；设备 WiFi 负责把电台音频的 16 段频谱回传给音乐中心与收音机主题。需要设备与 pc-agent 同时运行。</div>
+      <div class="note">电台地区（v5.11.3）：全国 32 个地区可选——北京（默认，原有 14 台）/ 全国（央广、国广 8 台）/ 天津 / 河北 / 山西 / 内蒙古 / 辽宁 / 吉林 / 黑龙江 / 上海 / 江苏 / 浙江 / 安徽 / 福建 / 江西 / 山东 / 河南 / 湖北 / 湖南 / 广东 / 广西 / 海南 / 重庆 / 四川 / 贵州 / 云南 / 西藏 / 陕西 / 甘肃 / 青海 / 宁夏 / 新疆（每地区 1–16 台公开直播流，已逐一校验可访问）。切换地区后设备自动调到新地区里最接近当前频率的电台；也可在设备菜单「电台地区」或串口 RADIO region=0..31|next|prev 切换（保存到 NVS radioRegion）。</div>
+      <div class="note">电脑音量（v5.11.3）：音量 = 电脑系统输出音量（Windows 默认播放设备主音量，与任务栏音量滑块 / 键盘音量键相同，不只是电台播放器音量）。在设备上调节（收音机页单击编码器切到「音量」模式后旋转 ±2% / 长按快捷菜单「电脑音量」）或拖动此滑杆都会改变电脑系统音量；用鼠标 / 键盘 / 其它程序改电脑音量时，pc-agent 自动用 RADIO vol= 把实际音量写回设备，显示与 NVS 跟随电脑音量。</div>
       <div class="note">控制按键：在「宏按键 / 键盘映射」页把任意按键（或编码器按键动作）设为「收音机 播放/暂停 / 播放 / 暂停 / 上一台 / 下一台」即可用实体键控制电台；收音机页上编码器单击可切换「调频 / 音量」旋转模式（默认旋转调频段，按下切到调音量，再按切回调频段）。</div>
       <div class="btnrow">
-        <button class="btn-primary" id="btnApplyRadio">应用频率 / 主题 / 音量</button>
+        <button class="btn-primary" id="btnApplyRadio">应用地区 / 频率 / 主题 / 音量</button>
       </div>
     </div>
 
@@ -1387,22 +1393,428 @@ const RADIO_STYLE_FALLBACK = [
   { id: 2, name: '霓虹电台' },
   { id: 3, name: '极简大字' }
 ];
-const RADIO_STATION_FALLBACK = [
-  { id: 0, freq: 87.6, freqX10: 876, name: '北京文艺广播' },
-  { id: 1, freq: 90.0, freqX10: 900, name: '音乐之声' },
-  { id: 2, freq: 90.5, freqX10: 905, name: '环球资讯广播' },
-  { id: 3, freq: 94.5, freqX10: 945, name: '北京新闻广播' },
-  { id: 4, freq: 96.6, freqX10: 966, name: '经济之声' },
-  { id: 5, freq: 97.4, freqX10: 974, name: '北京音乐广播' },
-  { id: 6, freq: 99.6, freqX10: 996, name: '中国交通广播' },
-  { id: 7, freq: 100.6, freqX10: 1006, name: '京津冀之声' },
-  { id: 8, freq: 101.8, freqX10: 1018, name: '经典音乐广播' },
-  { id: 9, freq: 103.9, freqX10: 1039, name: '北京交通广播' },
-  { id: 10, freq: 104.4, freqX10: 1044, name: '老年之声' },
-  { id: 11, freq: 106.1, freqX10: 1061, name: '中国之声' },
-  { id: 12, freq: 106.6, freqX10: 1066, name: '文艺之声' },
-  { id: 13, freq: 107.3, freqX10: 1073, name: '北京城市广播' }
+// v5.11.3：全国 32 个电台地区目录（与固件 INFO? radioRegions / radioStations 一致；地区 0 = 北京 14 台保持不变）
+const RADIO_REGION_FALLBACK = [
+  { id: 0, name: '北京', stations: [
+    { id: 0, freq: 87.6, freqX10: 876, name: '北京文艺广播' },
+    { id: 1, freq: 90.0, freqX10: 900, name: '音乐之声' },
+    { id: 2, freq: 90.5, freqX10: 905, name: '环球资讯广播' },
+    { id: 3, freq: 94.5, freqX10: 945, name: '北京新闻广播' },
+    { id: 4, freq: 96.6, freqX10: 966, name: '经济之声' },
+    { id: 5, freq: 97.4, freqX10: 974, name: '北京音乐广播' },
+    { id: 6, freq: 99.6, freqX10: 996, name: '中国交通广播' },
+    { id: 7, freq: 100.6, freqX10: 1006, name: '京津冀之声' },
+    { id: 8, freq: 101.8, freqX10: 1018, name: '经典音乐广播' },
+    { id: 9, freq: 103.9, freqX10: 1039, name: '北京交通广播' },
+    { id: 10, freq: 104.4, freqX10: 1044, name: '老年之声' },
+    { id: 11, freq: 106.1, freqX10: 1061, name: '中国之声' },
+    { id: 12, freq: 106.6, freqX10: 1066, name: '文艺之声' },
+    { id: 13, freq: 107.3, freqX10: 1073, name: '北京城市广播' }
+  ] },
+  { id: 1, name: '全国', stations: [
+    { id: 0, freq: 90.0, freqX10: 900, name: '音乐之声' },
+    { id: 1, freq: 90.5, freqX10: 905, name: '环球资讯广播' },
+    { id: 2, freq: 96.6, freqX10: 966, name: '经济之声' },
+    { id: 3, freq: 99.6, freqX10: 996, name: '中国交通广播' },
+    { id: 4, freq: 101.8, freqX10: 1018, name: '经典音乐广播' },
+    { id: 5, freq: 104.4, freqX10: 1044, name: '老年之声' },
+    { id: 6, freq: 106.1, freqX10: 1061, name: '中国之声' },
+    { id: 7, freq: 106.6, freqX10: 1066, name: '文艺之声' }
+  ] },
+  { id: 2, name: '天津', stations: [
+    { id: 0, freq: 97.2, freqX10: 972, name: '天津新闻广播' },
+    { id: 1, freq: 100.1, freqX10: 1001, name: '滨海综合广播' },
+    { id: 2, freq: 100.5, freqX10: 1005, name: '滨海音乐广播' },
+    { id: 3, freq: 101.4, freqX10: 1014, name: '天津经济广播' },
+    { id: 4, freq: 101.7, freqX10: 1017, name: '滨海文艺广播' }
+  ] },
+  { id: 3, name: '河北', stations: [
+    { id: 0, freq: 88.2, freqX10: 882, name: '石家庄新闻广播' },
+    { id: 1, freq: 88.8, freqX10: 888, name: '河北生活广播' },
+    { id: 2, freq: 89.1, freqX10: 891, name: '秦皇岛综合广播' },
+    { id: 3, freq: 90.7, freqX10: 907, name: '河北文艺广播' },
+    { id: 4, freq: 93.7, freqX10: 937, name: '保定新闻广播' },
+    { id: 5, freq: 94.6, freqX10: 946, name: '石家庄交通广播' },
+    { id: 6, freq: 96.1, freqX10: 961, name: '衡水文艺广播' },
+    { id: 7, freq: 96.4, freqX10: 964, name: '保定经典964' },
+    { id: 8, freq: 97.3, freqX10: 973, name: '秦皇岛体育音乐广播' },
+    { id: 9, freq: 98.1, freqX10: 981, name: '河北农民广播' },
+    { id: 10, freq: 98.6, freqX10: 986, name: '张家口986音乐广播' },
+    { id: 11, freq: 99.2, freqX10: 992, name: '河北交通广播' },
+    { id: 12, freq: 100.3, freqX10: 1003, name: '河北旅游文化广播' },
+    { id: 13, freq: 102.4, freqX10: 1024, name: '河北音乐广播' },
+    { id: 14, freq: 102.9, freqX10: 1029, name: '河北汽车音乐台' },
+    { id: 15, freq: 106.7, freqX10: 1067, name: '石家庄音乐广播' }
+  ] },
+  { id: 4, name: '山西', stations: [
+    { id: 0, freq: 88.0, freqX10: 880, name: '山西交通频道' },
+    { id: 1, freq: 88.6, freqX10: 886, name: '山西故事广播' },
+    { id: 2, freq: 89.8, freqX10: 898, name: '晋城新闻综合广播' },
+    { id: 3, freq: 90.4, freqX10: 904, name: '山西综合广播' },
+    { id: 4, freq: 91.2, freqX10: 912, name: '太原新闻广播' },
+    { id: 5, freq: 93.2, freqX10: 932, name: '运城新闻综合广播' },
+    { id: 6, freq: 93.5, freqX10: 935, name: '晋城交通音乐广播' },
+    { id: 7, freq: 94.0, freqX10: 940, name: '山西音乐广播' },
+    { id: 8, freq: 94.9, freqX10: 949, name: '长治交通文艺广播' },
+    { id: 9, freq: 95.8, freqX10: 958, name: '山西经济广播' },
+    { id: 10, freq: 101.5, freqX10: 1015, name: '山西文艺广播' },
+    { id: 11, freq: 101.9, freqX10: 1019, name: '运城交通文艺广播' },
+    { id: 12, freq: 102.6, freqX10: 1026, name: '太原音乐广播' },
+    { id: 13, freq: 104.4, freqX10: 1044, name: '太原私家车Radio' }
+  ] },
+  { id: 5, name: '内蒙古', stations: [
+    { id: 0, freq: 89.2, freqX10: 892, name: '包头交通广播' },
+    { id: 1, freq: 92.9, freqX10: 929, name: '呼和浩特新闻综合广播' },
+    { id: 2, freq: 94.9, freqX10: 949, name: '包头新闻综合广播' },
+    { id: 3, freq: 95.0, freqX10: 950, name: '内蒙古新闻广播' },
+    { id: 4, freq: 96.3, freqX10: 963, name: '内蒙古音乐之声' },
+    { id: 5, freq: 100.1, freqX10: 1001, name: '包头汽车音乐广播' },
+    { id: 6, freq: 100.8, freqX10: 1008, name: '鄂尔多斯文体交通广播' },
+    { id: 7, freq: 105.0, freqX10: 1050, name: '内蒙古草原之声' },
+    { id: 8, freq: 105.6, freqX10: 1056, name: '内蒙古交通之声' },
+    { id: 9, freq: 105.9, freqX10: 1059, name: '包头蒙语广播' },
+    { id: 10, freq: 107.4, freqX10: 1074, name: '呼和浩特交通广播' }
+  ] },
+  { id: 6, name: '辽宁', stations: [
+    { id: 0, freq: 88.8, freqX10: 888, name: '辽宁经济广播' },
+    { id: 1, freq: 91.7, freqX10: 917, name: '大连长海之声' },
+    { id: 2, freq: 92.1, freqX10: 921, name: '沈阳都市广播' },
+    { id: 3, freq: 92.7, freqX10: 927, name: '锦州新闻广播' },
+    { id: 4, freq: 96.1, freqX10: 961, name: '朝阳新闻综合广播' },
+    { id: 5, freq: 96.6, freqX10: 966, name: '锦州经济广播' },
+    { id: 6, freq: 96.9, freqX10: 969, name: '辽宁乡村广播' },
+    { id: 7, freq: 97.5, freqX10: 975, name: '辽宁交通广播' },
+    { id: 8, freq: 98.6, freqX10: 986, name: '沈阳音乐广播 路上好朋友' },
+    { id: 9, freq: 100.3, freqX10: 1003, name: '锦州交通广播' },
+    { id: 10, freq: 100.6, freqX10: 1006, name: '抚顺音乐广播' },
+    { id: 11, freq: 100.8, freqX10: 1008, name: '大连交通广播' },
+    { id: 12, freq: 103.4, freqX10: 1034, name: '沈阳生活广播' },
+    { id: 13, freq: 104.5, freqX10: 1045, name: '沈阳新闻广播' },
+    { id: 14, freq: 105.6, freqX10: 1056, name: '乐动 Heart' },
+    { id: 15, freq: 105.7, freqX10: 1057, name: '大连体育广播' }
+  ] },
+  { id: 7, name: '吉林', stations: [
+    { id: 0, freq: 88.0, freqX10: 880, name: '长春经济广播' },
+    { id: 1, freq: 88.9, freqX10: 889, name: '长春新闻广播' },
+    { id: 2, freq: 91.3, freqX10: 913, name: '吉林市音乐广播' },
+    { id: 3, freq: 91.6, freqX10: 916, name: '吉林新闻综合广播' },
+    { id: 4, freq: 92.7, freqX10: 927, name: '吉林音乐广播' },
+    { id: 5, freq: 93.9, freqX10: 939, name: '吉林市交通广播' },
+    { id: 6, freq: 95.3, freqX10: 953, name: '吉林经济广播' },
+    { id: 7, freq: 96.3, freqX10: 963, name: '吉林教育广播' },
+    { id: 8, freq: 96.8, freqX10: 968, name: '长春交通之声' },
+    { id: 9, freq: 97.6, freqX10: 976, name: '吉林乡村广播' },
+    { id: 10, freq: 98.3, freqX10: 983, name: '延边汉语新闻综合广播' },
+    { id: 11, freq: 100.1, freqX10: 1001, name: '吉林资讯广播' },
+    { id: 12, freq: 101.9, freqX10: 1019, name: '吉林健康娱乐广播' },
+    { id: 13, freq: 103.3, freqX10: 1033, name: '吉林旅游广播' },
+    { id: 14, freq: 103.8, freqX10: 1038, name: '吉林交通广播' },
+    { id: 15, freq: 106.3, freqX10: 1063, name: '长春少儿与老年生活广播' }
+  ] },
+  { id: 8, name: '黑龙江', stations: [
+    { id: 0, freq: 90.9, freqX10: 909, name: '大庆音乐广播' },
+    { id: 1, freq: 94.6, freqX10: 946, name: '黑龙江新闻广播' },
+    { id: 2, freq: 95.0, freqX10: 950, name: '大庆交通广播' },
+    { id: 3, freq: 95.8, freqX10: 958, name: '黑龙江音乐广播' },
+    { id: 4, freq: 97.0, freqX10: 970, name: '黑龙江爱家频道' },
+    { id: 5, freq: 97.5, freqX10: 975, name: '大庆综合广播' },
+    { id: 6, freq: 99.3, freqX10: 993, name: '黑龙江高校广播' },
+    { id: 7, freq: 99.8, freqX10: 998, name: '黑龙江交通广播' },
+    { id: 8, freq: 102.1, freqX10: 1021, name: '黑龙江都市女性广播' },
+    { id: 9, freq: 104.5, freqX10: 1045, name: '黑龙江生活广播' }
+  ] },
+  { id: 9, name: '上海', stations: [
+    { id: 0, freq: 89.9, freqX10: 899, name: '上海长三角之声广播' },
+    { id: 1, freq: 90.9, freqX10: 909, name: '上海第一财经广播' },
+    { id: 2, freq: 93.4, freqX10: 934, name: '上海新闻广播' },
+    { id: 3, freq: 94.7, freqX10: 947, name: '上海经典947' },
+    { id: 4, freq: 97.2, freqX10: 972, name: '上海戏剧曲艺广播' },
+    { id: 5, freq: 97.7, freqX10: 977, name: '第一财经广播' },
+    { id: 6, freq: 100.1, freqX10: 1001, name: '上海城市沸点 MixFM' },
+    { id: 7, freq: 101.7, freqX10: 1017, name: '上海流行音乐广播 动感101' },
+    { id: 8, freq: 102.7, freqX10: 1027, name: '闵行综合广播' },
+    { id: 9, freq: 103.7, freqX10: 1037, name: '上海经典金曲广播' },
+    { id: 10, freq: 105.1, freqX10: 1051, name: '金山综合广播' },
+    { id: 11, freq: 105.7, freqX10: 1057, name: '上海交通广播' },
+    { id: 12, freq: 106.5, freqX10: 1065, name: '上海浦东' }
+  ] },
+  { id: 10, name: '江苏', stations: [
+    { id: 0, freq: 89.7, freqX10: 897, name: '江苏音乐广播' },
+    { id: 1, freq: 90.0, freqX10: 900, name: '常州交通广播' },
+    { id: 2, freq: 91.1, freqX10: 911, name: '苏州新闻广播' },
+    { id: 3, freq: 91.4, freqX10: 914, name: '无锡音乐广播' },
+    { id: 4, freq: 91.8, freqX10: 918, name: '南通音乐广播' },
+    { id: 5, freq: 92.6, freqX10: 926, name: '无锡梁溪之声广播' },
+    { id: 6, freq: 92.9, freqX10: 929, name: '南通交通广播' },
+    { id: 7, freq: 93.5, freqX10: 935, name: '常州音乐广播' },
+    { id: 8, freq: 93.7, freqX10: 937, name: '江苏新闻广播' },
+    { id: 9, freq: 94.9, freqX10: 949, name: '淮安交通文艺' },
+    { id: 10, freq: 95.2, freqX10: 952, name: '江苏财经广播' },
+    { id: 11, freq: 96.5, freqX10: 965, name: '苏州生活广播' },
+    { id: 12, freq: 97.5, freqX10: 975, name: '江苏经典流行音乐' },
+    { id: 13, freq: 99.7, freqX10: 997, name: '江苏金陵之声' },
+    { id: 14, freq: 101.1, freqX10: 1011, name: '江苏交通广播' },
+    { id: 15, freq: 105.3, freqX10: 1053, name: '江苏文艺广播' }
+  ] },
+  { id: 11, name: '浙江', stations: [
+    { id: 0, freq: 88.0, freqX10: 880, name: '浙江之声' },
+    { id: 1, freq: 88.2, freqX10: 882, name: '嘉兴对农广播' },
+    { id: 2, freq: 88.8, freqX10: 888, name: '温州经济生活广播' },
+    { id: 3, freq: 89.0, freqX10: 890, name: '杭州新闻广播' },
+    { id: 4, freq: 90.7, freqX10: 907, name: '杭州综合广播' },
+    { id: 5, freq: 91.8, freqX10: 918, name: '杭州交通广播' },
+    { id: 6, freq: 92.2, freqX10: 922, name: '嘉兴交通经济广播' },
+    { id: 7, freq: 93.0, freqX10: 930, name: '浙江交通之声' },
+    { id: 8, freq: 93.8, freqX10: 938, name: '温州绿色之声' },
+    { id: 9, freq: 93.9, freqX10: 939, name: '宁波交通广播' },
+    { id: 10, freq: 95.0, freqX10: 950, name: '浙江经济广播' },
+    { id: 11, freq: 96.8, freqX10: 968, name: '浙江动听968' },
+    { id: 12, freq: 98.8, freqX10: 988, name: '浙江新闻广播' },
+    { id: 13, freq: 99.6, freqX10: 996, name: '浙江民生' },
+    { id: 14, freq: 104.5, freqX10: 1045, name: '浙江女主播电台' },
+    { id: 15, freq: 105.4, freqX10: 1054, name: '杭州西湖之声' }
+  ] },
+  { id: 12, name: '安徽', stations: [
+    { id: 0, freq: 87.6, freqX10: 876, name: '合肥文艺广播' },
+    { id: 1, freq: 90.8, freqX10: 908, name: '安徽交通广播' },
+    { id: 2, freq: 91.5, freqX10: 915, name: '合肥新闻综合广播' },
+    { id: 3, freq: 95.1, freqX10: 951, name: '安徽音乐广播' },
+    { id: 4, freq: 96.3, freqX10: 963, name: '芜湖交通经济广播' },
+    { id: 5, freq: 97.1, freqX10: 971, name: '安徽经济广播' },
+    { id: 6, freq: 98.2, freqX10: 982, name: '芜湖音乐故事广播' },
+    { id: 7, freq: 98.3, freqX10: 983, name: '滁州南谯之声 经典983电台' },
+    { id: 8, freq: 98.4, freqX10: 984, name: '蚌埠交通文艺广播' },
+    { id: 9, freq: 98.8, freqX10: 988, name: '合肥故事广播' },
+    { id: 10, freq: 100.4, freqX10: 1004, name: '芜湖综合广播' },
+    { id: 11, freq: 102.6, freqX10: 1026, name: '合肥交通广播' },
+    { id: 12, freq: 103.6, freqX10: 1036, name: '安徽综合广播' },
+    { id: 13, freq: 107.9, freqX10: 1079, name: '蚌埠综合广播' }
+  ] },
+  { id: 13, name: '福建', stations: [
+    { id: 0, freq: 87.6, freqX10: 876, name: '福州交通之声' },
+    { id: 1, freq: 90.1, freqX10: 901, name: '福州左海之声' },
+    { id: 2, freq: 94.4, freqX10: 944, name: '福州新闻调频' },
+    { id: 3, freq: 96.1, freqX10: 961, name: '福建经济广播' },
+    { id: 4, freq: 98.7, freqX10: 987, name: '福建都市广播' },
+    { id: 5, freq: 100.7, freqX10: 1007, name: '福建交通广播' },
+    { id: 6, freq: 103.6, freqX10: 1036, name: '福建新闻广播' }
+  ] },
+  { id: 14, name: '江西', stations: [
+    { id: 0, freq: 87.9, freqX10: 879, name: '宜春交通音乐广播' },
+    { id: 1, freq: 88.4, freqX10: 884, name: '九江交通广播' },
+    { id: 2, freq: 90.0, freqX10: 900, name: '九江新闻广播' },
+    { id: 3, freq: 91.0, freqX10: 910, name: '九江柴桑之声910' },
+    { id: 4, freq: 93.7, freqX10: 937, name: '赣州新闻广播' },
+    { id: 5, freq: 95.1, freqX10: 951, name: '南昌交通广播' },
+    { id: 6, freq: 97.4, freqX10: 974, name: '江西旅游广播' },
+    { id: 7, freq: 99.2, freqX10: 992, name: '江西故事广播' },
+    { id: 8, freq: 101.1, freqX10: 1011, name: '宜春新闻综合广播' },
+    { id: 9, freq: 101.7, freqX10: 1017, name: '九江文化旅游广播' }
+  ] },
+  { id: 15, name: '山东', stations: [
+    { id: 0, freq: 87.8, freqX10: 878, name: '滨州音乐广播' },
+    { id: 1, freq: 88.7, freqX10: 887, name: '济南音乐广播' },
+    { id: 2, freq: 89.0, freqX10: 890, name: '淄博综合广播' },
+    { id: 3, freq: 89.9, freqX10: 899, name: '临沂交通广播' },
+    { id: 4, freq: 90.8, freqX10: 908, name: '潍坊音乐优生活' },
+    { id: 5, freq: 90.9, freqX10: 909, name: '济南经济广播' },
+    { id: 6, freq: 91.5, freqX10: 915, name: '青岛音乐体育广播' },
+    { id: 7, freq: 93.3, freqX10: 933, name: '潍坊私家车广播' },
+    { id: 8, freq: 93.6, freqX10: 936, name: '济南私家车广播' },
+    { id: 9, freq: 95.0, freqX10: 950, name: '山东综合广播' },
+    { id: 10, freq: 97.5, freqX10: 975, name: '山东文艺广播' },
+    { id: 11, freq: 98.6, freqX10: 986, name: '山东经济广播' },
+    { id: 12, freq: 99.1, freqX10: 991, name: '山东音乐广播' },
+    { id: 13, freq: 101.1, freqX10: 1011, name: '山东交通广播' },
+    { id: 14, freq: 103.1, freqX10: 1031, name: '济南交通广播' },
+    { id: 15, freq: 104.3, freqX10: 1043, name: '济南故事广播' }
+  ] },
+  { id: 16, name: '河南', stations: [
+    { id: 0, freq: 88.1, freqX10: 881, name: '河南音乐广播' },
+    { id: 1, freq: 89.0, freqX10: 890, name: '安阳交通广播' },
+    { id: 2, freq: 90.0, freqX10: 900, name: '河南影视广播' },
+    { id: 3, freq: 91.2, freqX10: 912, name: '郑州交通广播' },
+    { id: 4, freq: 91.8, freqX10: 918, name: '郑州文化娱乐广播' },
+    { id: 5, freq: 92.6, freqX10: 926, name: '许昌交通广播' },
+    { id: 6, freq: 94.2, freqX10: 942, name: '安阳新闻综合广播' },
+    { id: 7, freq: 94.4, freqX10: 944, name: '郑州音乐广播' },
+    { id: 8, freq: 95.4, freqX10: 954, name: '河南新闻广播' },
+    { id: 9, freq: 98.8, freqX10: 988, name: '郑州新闻广播' },
+    { id: 10, freq: 99.1, freqX10: 991, name: '新乡交通广播' },
+    { id: 11, freq: 100.8, freqX10: 1008, name: '安阳汽车音乐台' },
+    { id: 12, freq: 103.2, freqX10: 1032, name: '河南经济广播' },
+    { id: 13, freq: 103.8, freqX10: 1038, name: '清丰融媒广播 濮阳经典调频1038' },
+    { id: 14, freq: 104.1, freqX10: 1041, name: '河南交通广播' },
+    { id: 15, freq: 107.9, freqX10: 1079, name: '郑州经典广播' }
+  ] },
+  { id: 17, name: '湖北', stations: [
+    { id: 0, freq: 89.0, freqX10: 890, name: '襄阳交通广播' },
+    { id: 1, freq: 89.7, freqX10: 897, name: '荆门之声' },
+    { id: 2, freq: 92.7, freqX10: 927, name: '楚天交通广播' },
+    { id: 3, freq: 99.3, freqX10: 993, name: '荆门交通音乐广播' },
+    { id: 4, freq: 99.8, freqX10: 998, name: '湖北经济广播' },
+    { id: 5, freq: 102.6, freqX10: 1026, name: '公安县广播电台' },
+    { id: 6, freq: 103.8, freqX10: 1038, name: '湖北经典音乐广播' },
+    { id: 7, freq: 104.6, freqX10: 1046, name: '湖北之声' }
+  ] },
+  { id: 18, name: '湖南', stations: [
+    { id: 0, freq: 88.1, freqX10: 881, name: '益阳交通广播' },
+    { id: 1, freq: 88.2, freqX10: 882, name: '湘潭新闻综合广播 私家车音乐广播' },
+    { id: 2, freq: 92.5, freqX10: 925, name: '望城综合广播 长沙925电台' },
+    { id: 3, freq: 95.5, freqX10: 955, name: '湖南金鹰955' },
+    { id: 4, freq: 98.9, freqX10: 989, name: '衡阳新闻广播' },
+    { id: 5, freq: 99.2, freqX10: 992, name: '郴州综合广播' },
+    { id: 6, freq: 101.7, freqX10: 1017, name: '长沙城市之声' },
+    { id: 7, freq: 101.8, freqX10: 1018, name: '衡阳交通广播' },
+    { id: 8, freq: 102.8, freqX10: 1028, name: '郴州音乐交通广播' },
+    { id: 9, freq: 105.0, freqX10: 1050, name: '长沙新闻广播' },
+    { id: 10, freq: 105.6, freqX10: 1056, name: '衡阳县综合广播' },
+    { id: 11, freq: 106.1, freqX10: 1061, name: '长沙交通音乐广播' }
+  ] },
+  { id: 19, name: '广东', stations: [
+    { id: 0, freq: 88.8, freqX10: 888, name: '中山电台快乐888' },
+    { id: 1, freq: 90.4, freqX10: 904, name: '五邑旅游频道' },
+    { id: 2, freq: 90.7, freqX10: 907, name: '惠州音乐广播' },
+    { id: 3, freq: 91.4, freqX10: 914, name: '广东新闻频道' },
+    { id: 4, freq: 93.3, freqX10: 933, name: '江门旅游音乐台' },
+    { id: 5, freq: 93.6, freqX10: 936, name: '广东南方生活广播' },
+    { id: 6, freq: 95.3, freqX10: 953, name: '广东股市广播' },
+    { id: 7, freq: 96.2, freqX10: 962, name: '广州新闻资讯广播台' },
+    { id: 8, freq: 97.4, freqX10: 974, name: '广东珠江经济台' },
+    { id: 9, freq: 99.3, freqX10: 993, name: '广东音乐之声' },
+    { id: 10, freq: 100.5, freqX10: 1005, name: '广州花都广播' },
+    { id: 11, freq: 102.7, freqX10: 1027, name: '广州汽车音乐电台金曲音乐广播' },
+    { id: 12, freq: 103.6, freqX10: 1036, name: '广东城市之声' },
+    { id: 13, freq: 105.2, freqX10: 1052, name: '广东羊城交通广播' },
+    { id: 14, freq: 105.7, freqX10: 1057, name: '广东优悦广播(南粤)' },
+    { id: 15, freq: 107.7, freqX10: 1077, name: '广东文体广播' }
+  ] },
+  { id: 20, name: '广西', stations: [
+    { id: 0, freq: 87.6, freqX10: 876, name: '百色音乐广播' },
+    { id: 1, freq: 88.3, freqX10: 883, name: '桂林旅游音乐广播' },
+    { id: 2, freq: 91.0, freqX10: 910, name: '广西新闻910' },
+    { id: 3, freq: 93.0, freqX10: 930, name: '广西私家车930' },
+    { id: 4, freq: 93.5, freqX10: 935, name: '北海新闻广播' },
+    { id: 5, freq: 95.0, freqX10: 950, name: '广西音乐台' },
+    { id: 6, freq: 96.4, freqX10: 964, name: '广西北部湾之声(广西对外广播)' },
+    { id: 7, freq: 97.0, freqX10: 970, name: '广西女主播电台' },
+    { id: 8, freq: 97.7, freqX10: 977, name: '桂林新闻综合广播 真爱调频' },
+    { id: 9, freq: 99.1, freqX10: 991, name: '北海交通音乐广播 BTR' },
+    { id: 10, freq: 100.3, freqX10: 1003, name: '广西交通台' },
+    { id: 11, freq: 101.9, freqX10: 1019, name: '贵港综合广播 金曲1019' },
+    { id: 12, freq: 105.2, freqX10: 1052, name: '百色综合广播' },
+    { id: 13, freq: 107.4, freqX10: 1074, name: '南宁交通音乐广播' }
+  ] },
+  { id: 21, name: '海南', stations: [
+    { id: 0, freq: 88.6, freqX10: 886, name: '海南新闻广播' },
+    { id: 1, freq: 94.5, freqX10: 945, name: '海南音乐广播' },
+    { id: 2, freq: 100.6, freqX10: 1006, name: '海南交通广播' },
+    { id: 3, freq: 101.8, freqX10: 1018, name: '海口综合广播' },
+    { id: 4, freq: 103.8, freqX10: 1038, name: '海南国际旅游之声' },
+    { id: 5, freq: 104.4, freqX10: 1044, name: '海口生活广播' },
+    { id: 6, freq: 104.6, freqX10: 1046, name: '三亚天涯之声' }
+  ] },
+  { id: 22, name: '重庆', stations: [
+    { id: 0, freq: 88.1, freqX10: 881, name: '重庆音乐广播' },
+    { id: 1, freq: 88.7, freqX10: 887, name: '北碚综合广播·重庆嘉陵之声' },
+    { id: 2, freq: 89.0, freqX10: 890, name: '开州之声' },
+    { id: 3, freq: 93.8, freqX10: 938, name: '重庆都市广播' },
+    { id: 4, freq: 95.5, freqX10: 955, name: '重庆交通广播' },
+    { id: 5, freq: 96.8, freqX10: 968, name: '重庆新闻广播' },
+    { id: 6, freq: 107.0, freqX10: 1070, name: '南川人民广播电台' }
+  ] },
+  { id: 23, name: '四川', stations: [
+    { id: 0, freq: 88.2, freqX10: 882, name: '成都故事广播' },
+    { id: 1, freq: 90.8, freqX10: 908, name: '自贡文化旅游广播' },
+    { id: 2, freq: 91.4, freqX10: 914, name: '成都交通文艺广播' },
+    { id: 3, freq: 94.6, freqX10: 946, name: '成都文化休闲广播' },
+    { id: 4, freq: 95.4, freqX10: 954, name: '四川民族广播' },
+    { id: 5, freq: 97.7, freqX10: 977, name: '自贡综合广播' },
+    { id: 6, freq: 98.0, freqX10: 980, name: '安岳柠都之声' },
+    { id: 7, freq: 98.1, freqX10: 981, name: '四川综合广播' },
+    { id: 8, freq: 99.8, freqX10: 998, name: '成都新闻广播' },
+    { id: 9, freq: 100.5, freqX10: 1005, name: '乐山音乐交通广播' },
+    { id: 10, freq: 101.7, freqX10: 1017, name: '四川交通广播' },
+    { id: 11, freq: 102.2, freqX10: 1022, name: '达州综合广播' },
+    { id: 12, freq: 102.6, freqX10: 1026, name: '四川城市之音' },
+    { id: 13, freq: 102.7, freqX10: 1027, name: '广元新闻综合广播' },
+    { id: 14, freq: 103.8, freqX10: 1038, name: '泸州音乐广播' },
+    { id: 15, freq: 105.6, freqX10: 1056, name: '成都经济广播' }
+  ] },
+  { id: 24, name: '贵州', stations: [
+    { id: 0, freq: 88.3, freqX10: 883, name: '黔西南交通旅游广播' },
+    { id: 1, freq: 88.9, freqX10: 889, name: '贵阳新闻广播' },
+    { id: 2, freq: 91.6, freqX10: 916, name: '贵州音乐广播' },
+    { id: 3, freq: 94.6, freqX10: 946, name: '贵州综合广播' },
+    { id: 4, freq: 95.2, freqX10: 952, name: '贵州交通广播' },
+    { id: 5, freq: 98.9, freqX10: 989, name: '贵州经济广播' },
+    { id: 6, freq: 107.9, freqX10: 1079, name: '黔西南金州之声' }
+  ] },
+  { id: 25, name: '云南', stations: [
+    { id: 0, freq: 88.7, freqX10: 887, name: '云南经济广播' },
+    { id: 1, freq: 91.8, freqX10: 918, name: '云南交通广播' },
+    { id: 2, freq: 95.4, freqX10: 954, name: '昆明汽车广播' },
+    { id: 3, freq: 97.0, freqX10: 970, name: '云南音乐广播' },
+    { id: 4, freq: 98.7, freqX10: 987, name: '保山综合广播' },
+    { id: 5, freq: 100.8, freqX10: 1008, name: '昆明阳光频率' },
+    { id: 6, freq: 105.8, freqX10: 1058, name: '云南新闻广播' }
+  ] },
+  { id: 26, name: '西藏', stations: [
+    { id: 0, freq: 91.4, freqX10: 914, name: '拉萨人民广播电台' },
+    { id: 1, freq: 93.3, freqX10: 933, name: '西藏汉语广播' },
+    { id: 2, freq: 101.6, freqX10: 1016, name: '西藏藏语广播' },
+    { id: 3, freq: 103.0, freqX10: 1030, name: '西藏康巴话广播' }
+  ] },
+  { id: 27, name: '陕西', stations: [
+    { id: 0, freq: 89.6, freqX10: 896, name: '陕西汽车调频' },
+    { id: 1, freq: 90.0, freqX10: 900, name: '陕西农村广播' },
+    { id: 2, freq: 91.6, freqX10: 916, name: '陕西交通广播' },
+    { id: 3, freq: 93.1, freqX10: 931, name: '西安音乐广播' },
+    { id: 4, freq: 95.0, freqX10: 950, name: '西安新闻广播' },
+    { id: 5, freq: 98.8, freqX10: 988, name: '陕西音乐广播' },
+    { id: 6, freq: 100.7, freqX10: 1007, name: '咸阳城市之声' },
+    { id: 7, freq: 102.4, freqX10: 1024, name: '西安综艺广播' },
+    { id: 8, freq: 104.3, freqX10: 1043, name: '西安交通广播' },
+    { id: 9, freq: 105.5, freqX10: 1055, name: '陕西青少广播' },
+    { id: 10, freq: 106.6, freqX10: 1066, name: '陕西新闻广播' }
+  ] },
+  { id: 28, name: '甘肃', stations: [
+    { id: 0, freq: 89.9, freqX10: 899, name: '武威新闻综合广播' },
+    { id: 1, freq: 92.2, freqX10: 922, name: '甘肃农村广播' },
+    { id: 2, freq: 95.2, freqX10: 952, name: '庆阳新闻综合广播' },
+    { id: 3, freq: 96.1, freqX10: 961, name: '甘肃新闻综合广播' },
+    { id: 4, freq: 99.5, freqX10: 995, name: '兰州交通音乐广播' },
+    { id: 5, freq: 100.8, freqX10: 1008, name: '兰州生活文艺广播' },
+    { id: 6, freq: 101.5, freqX10: 1015, name: '酒泉综合广播' },
+    { id: 7, freq: 103.5, freqX10: 1035, name: '甘肃交通广播' }
+  ] },
+  { id: 29, name: '青海', stations: [
+    { id: 0, freq: 90.3, freqX10: 903, name: '青海经济生活广播' },
+    { id: 1, freq: 95.6, freqX10: 956, name: '西宁新闻综合广播' },
+    { id: 2, freq: 97.2, freqX10: 972, name: '青海交通音乐广播' },
+    { id: 3, freq: 98.9, freqX10: 989, name: '青海新闻综合广播' },
+    { id: 4, freq: 104.3, freqX10: 1043, name: '西宁交通文艺广播' }
+  ] },
+  { id: 30, name: '宁夏', stations: [
+    { id: 0, freq: 95.0, freqX10: 950, name: '银川都市经济广播' },
+    { id: 1, freq: 98.4, freqX10: 984, name: '宁夏交通广播' },
+    { id: 2, freq: 104.7, freqX10: 1047, name: '宁夏音乐广播' },
+    { id: 3, freq: 106.1, freqX10: 1061, name: '宁夏新闻广播' }
+  ] },
+  { id: 31, name: '新疆', stations: [
+    { id: 0, freq: 90.7, freqX10: 907, name: '克拉玛依维吾尔语综合广播' },
+    { id: 1, freq: 92.4, freqX10: 924, name: '新疆民生广播' },
+    { id: 2, freq: 92.6, freqX10: 926, name: '克拉玛依汉语综合广播' },
+    { id: 3, freq: 92.9, freqX10: 929, name: '新疆私家车广播' },
+    { id: 4, freq: 94.9, freqX10: 949, name: '新疆交通广播' },
+    { id: 5, freq: 97.1, freqX10: 971, name: '克拉玛依音乐广播' },
+    { id: 6, freq: 102.8, freqX10: 1028, name: '新疆故事广播' },
+    { id: 7, freq: 103.9, freqX10: 1039, name: '新疆音乐广播' },
+    { id: 8, freq: 105.3, freqX10: 1053, name: 'VOK 库尔勒梨城之声' }
+  ] }
 ];
+// 地区 0（北京）电台表别名，兼容旧引用
+const RADIO_STATION_FALLBACK = RADIO_REGION_FALLBACK[0].stations;
 const RADIO_FREQ_MIN_X10 = 875;
 const RADIO_FREQ_MAX_X10 = 1080;
 // v5.11.0：收音机控制按键动作（固件动作编号 38..42，追加在自定义动作 18..37 之后；旧固件无此动作时不下发）
@@ -1467,8 +1879,11 @@ const state = {
   rgbModes: [],
   games: [],
   // v5.11.0：收音机 FM（设备端 RADIO? 状态 + INFO? 电台表 / 主题列表）
-  radio: { on: false, freqX10: 1061, station: '', style: 0, styleName: '经典调频', volume: 80, pcState: 'stopped', pcMsg: '', wifi: '' },
+  // v5.11.3：地区电台目录（radio.region 当前地区 0..31；radioRegions 为 INFO? 返回的地区列表；radioStations 为 radioStationsRegion 地区的电台表）
+  radio: { on: false, freqX10: 1061, region: 0, regionName: '北京', regionCount: 0, station: '', style: 0, styleName: '经典调频', volume: 80, pcState: 'stopped', pcMsg: '', wifi: '' },
   radioStyles: [],
+  radioRegions: [],
+  radioStationsRegion: 0,
   radioStations: [],
   radioKeyActions: [],
   radioBand: [87.5, 108.0],
@@ -1615,8 +2030,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.11.2';
+const TOOL_VERSION = '5.11.3';
 const UI_VERSIONS = [
+  { id: 'v5.11.3', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.2', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.1', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.0', fwPrefixes: ['5.'], archive: null },
@@ -2245,11 +2661,28 @@ function kvParse(text) {
 }
 
 // v5.11.0：演示模式收音机 FM 状态机（与固件 RADIO / RADIOSTAT / RADIO? 规则一致）
-function demoRadioStation(freqX10) {
-  return RADIO_STATION_FALLBACK.find(s => s.freqX10 === Number(freqX10)) || null;
+// v5.11.3：地区电台目录（region 0..31，默认 0 = 北京；电台查找 / 上下台 / 最近频率均限定在当前地区）
+function demoRadioRegionId(rid) {
+  const n = RADIO_REGION_FALLBACK.length;
+  const v = Math.round(Number(rid));
+  return (Number.isFinite(v) && v >= 0 && v < n) ? v : 0;
 }
-function demoRadioSeekTarget(freqX10, dir) {
-  const list = RADIO_STATION_FALLBACK;
+function demoRadioRegionStations(rid) {
+  return RADIO_REGION_FALLBACK[demoRadioRegionId(rid)].stations;
+}
+function demoRadioRegionNearest(rid, freqX10) {
+  const list = demoRadioRegionStations(rid);
+  const f = Number(freqX10) || 1061;
+  for (let i = 0; i < list.length; i++) if (list[i].freqX10 >= f) return list[i].freqX10;
+  return list[0].freqX10;
+}
+function demoRadioStation(freqX10, rid) {
+  const r = rid === undefined ? demoRadioRegionId(state.radio ? state.radio.region : 0) : rid;
+  return demoRadioRegionStations(r).find(s => s.freqX10 === Number(freqX10)) || null;
+}
+function demoRadioSeekTarget(freqX10, dir, rid) {
+  const r = rid === undefined ? demoRadioRegionId(state.radio ? state.radio.region : 0) : rid;
+  const list = demoRadioRegionStations(r);
   if (dir >= 0) {
     const s = list.find(x => x.freqX10 > freqX10);
     return s ? s.freqX10 : list[0].freqX10;
@@ -2257,10 +2690,23 @@ function demoRadioSeekTarget(freqX10, dir) {
   for (let i = list.length - 1; i >= 0; i--) if (list[i].freqX10 < freqX10) return list[i].freqX10;
   return list[list.length - 1].freqX10;
 }
+function demoRadioSetRegion(rid) {
+  // 与固件 radioSetRegion(region, true) 一致：切换地区并自动调到新地区里最接近当前频率的电台
+  const r = state.radio;
+  const next = demoRadioRegionId(rid);
+  r.region = next;
+  r.regionName = RADIO_REGION_FALLBACK[next].name;
+  r.freqX10 = demoRadioRegionNearest(next, r.freqX10);
+  state.radioStationsRegion = next;
+  state.radioStations = demoRadioRegionStations(next).map(x => Object.assign({}, x));
+}
 function demoRadioSync() {
   const r = state.radio;
+  r.region = demoRadioRegionId(r.region);
+  r.regionName = RADIO_REGION_FALLBACK[r.region].name;
+  r.regionCount = RADIO_REGION_FALLBACK.length;
   r.freqX10 = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10) || 1061)));
-  const st = demoRadioStation(r.freqX10);
+  const st = demoRadioStation(r.freqX10, r.region);
   r.station = st ? st.name : '';
   r.style = Math.max(0, Math.min(RADIO_STYLE_FALLBACK.length - 1, r.style | 0));
   r.styleName = RADIO_STYLE_FALLBACK[r.style].name;
@@ -2351,9 +2797,11 @@ function demoSeed() {
     { id: 0, key: 'dirt', name: 'DiRT 2.0' }, { id: 1, key: 'ets2', name: '欧卡2' },
     { id: 2, key: 'cs2', name: 'CS2' }
   ];
-  state.radio = { on: false, freqX10: 1061, station: '中国之声', style: 0, styleName: '经典调频', volume: 80, pcState: 'stopped', pcMsg: '', wifi: 'connected' };
+  state.radio = { on: false, freqX10: 1061, region: 0, regionName: '北京', regionCount: RADIO_REGION_FALLBACK.length, station: '中国之声', style: 0, styleName: '经典调频', volume: 80, pcState: 'stopped', pcMsg: '', wifi: 'connected' };
   state.radioStyles = RADIO_STYLE_FALLBACK.map(x => Object.assign({}, x));
-  state.radioStations = RADIO_STATION_FALLBACK.map(x => Object.assign({}, x));
+  state.radioRegions = RADIO_REGION_FALLBACK.map(x => ({ id: x.id, name: x.name, count: x.stations.length }));
+  state.radioStationsRegion = 0;
+  state.radioStations = RADIO_REGION_FALLBACK[0].stations.map(x => Object.assign({}, x));
   state.radioKeyActions = RADIO_KEY_ACTION_FALLBACK.map(x => Object.assign({}, x));
   state.radioBand = [87.5, 108.0];
   state.wifi = {
@@ -2380,7 +2828,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.2', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.3', latest: '' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2400,7 +2848,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.11.2-demo', build: 'demo', protocol: 15,
+      version: '5.11.3-demo', build: 'demo', protocol: 16,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2416,7 +2864,7 @@ async function demoCommand(cmd) {
              'quick-settings', 'music-style', 'music-spectrum', 'perf-stats',
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'rgb-led',
+             'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'radio-region', 'rgb-led',
              'anim-source', 'anim-ack'],
       rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       rgbPin: 48,
@@ -2442,8 +2890,12 @@ async function demoCommand(cmd) {
       pcStyle: state.display.pcStyle | 0,
       netStyle: state.display.netStyle | 0,
       // v5.11.0：收音机 FM（主题列表 / 电台表 / 合法频段）
+      // v5.11.3：全国 32 个地区目录——radioRegions 返回全部地区，radioStations 仅返回当前地区电台
       radioStyles: RADIO_STYLE_FALLBACK.map(x => Object.assign({}, x)),
-      radioStations: RADIO_STATION_FALLBACK.map(x => Object.assign({}, x)),
+      radioRegion: demoRadioRegionId(state.radio.region),
+      radioRegionName: RADIO_REGION_FALLBACK[demoRadioRegionId(state.radio.region)].name,
+      radioRegions: RADIO_REGION_FALLBACK.map(x => ({ id: x.id, name: x.name, count: x.stations.length })),
+      radioStations: demoRadioRegionStations(state.radio.region).map(x => Object.assign({}, x)),
       radioKeyActions: RADIO_KEY_ACTION_FALLBACK.map(x => Object.assign({}, x)),
       radioBand: [87.5, 108.0], radioStep: 0.1,
       encActions: 10
@@ -2453,7 +2905,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.11.2-demo', protocol: 15,
+      version: '5.11.3-demo', protocol: 16,
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -2494,12 +2946,16 @@ async function demoCommand(cmd) {
   if (cmd === 'LOCK?') return { lock: demo.lock };
   if (cmd === 'RADIO?') {
     const r = state.radio;
-    const st = demoRadioStation(r.freqX10);
+    const rid = demoRadioRegionId(r.region);
+    const stList = demoRadioRegionStations(rid);
+    const st = stList.find(s => s.freqX10 === Number(r.freqX10)) || null;
     return {
       on: !!r.on, bandMin: 87.5, bandMax: 108.0, step: 0.1,
       freq: r.freqX10 / 10, freqX10: r.freqX10,
+      // v5.11.3：当前地区与地区内局部电台序号 / 数量
+      region: rid, regionName: RADIO_REGION_FALLBACK[rid].name, regionCount: RADIO_REGION_FALLBACK.length,
       station: st ? st.name : '', stationIdx: st ? st.id : -1,
-      stationCount: RADIO_STATION_FALLBACK.length,
+      stationCount: stList.length,
       url: (r.on && st) ? ('https://example.invalid/fm' + st.freqX10 + '.m3u8') : '',
       style: r.style | 0, styleName: RADIO_STYLE_FALLBACK[r.style | 0].name, styleCount: RADIO_STYLE_FALLBACK.length,
       volume: r.volume == null ? 80 : (r.volume | 0),
@@ -2519,12 +2975,15 @@ async function demoCommand(cmd) {
   }
   if (cmd.startsWith('RADIO ')) {
     // v5.11.0：与固件 cmdRadio 一致——合法 FM 广播频段 87.5–108.0MHz（0.1MHz 步进），越界 ERR:bad freq
+    // v5.11.3：支持 region=0..31|next|prev（area 别名）：先切地区（自动调到新地区里最接近当前频率的电台），再处理 freq 动作；
+    // 非法地区 ERR:bad region；on=1 但最终频率在该地区没有电台时 ERR:no station 且整条命令不生效
     const k = kvParse(cmd.slice(6));
     const r = state.radio;
     let newOn = !!r.on, onGiven = false;
     let fAct = '', fSet = r.freqX10;
     let newStyle = r.style | 0, styleGiven = false, styleNext = false, stylePrev = false;
     let newVol = r.volume == null ? 80 : (r.volume | 0), volGiven = false;
+    let regionSel = demoRadioRegionId(r.region), regionGiven = false, regionNext = false, regionPrev = false;
     for (const key of Object.keys(k)) {
       const v = String(k[key]).trim();
       const lv = v.toLowerCase();
@@ -2533,6 +2992,14 @@ async function demoCommand(cmd) {
         else if (['0', 'false', 'off', 'stop'].includes(lv)) newOn = false;
         else throw new Error('bad on');
         onGiven = true;
+      } else if (key === 'region' || key === 'area') {
+        if (lv === 'next') { regionNext = true; regionGiven = true; }
+        else if (lv === 'prev') { regionPrev = true; regionGiven = true; }
+        else {
+          const rv = Number(v);
+          if (!/^-?\d+$/.test(v) || !Number.isInteger(rv) || rv < 0 || rv >= RADIO_REGION_FALLBACK.length) throw new Error('bad region');
+          regionSel = rv; regionGiven = true;
+        }
       } else if (key === 'freq' || key === 'frequency' || key === 'fm') {
         if (['next', 'prev', 'up', 'down'].includes(lv)) fAct = lv;
         else {
@@ -2556,14 +3023,24 @@ async function demoCommand(cmd) {
         newVol = vv; volGiven = true;
       } else throw new Error('unknown field');
     }
-    let eff = r.freqX10;
+    // 生效地区（next / prev 按当前地区循环）
+    let effRegion = demoRadioRegionId(r.region);
+    if (regionGiven) {
+      if (regionNext) effRegion = (effRegion + 1) % RADIO_REGION_FALLBACK.length;
+      else if (regionPrev) effRegion = (effRegion + RADIO_REGION_FALLBACK.length - 1) % RADIO_REGION_FALLBACK.length;
+      else effRegion = regionSel;
+    }
+    const startF = regionGiven ? demoRadioRegionNearest(effRegion, r.freqX10) : r.freqX10;
+    let eff = startF;
     if (fAct === 'set') eff = fSet;
-    else if (fAct === 'up') eff = Math.min(RADIO_FREQ_MAX_X10, r.freqX10 + 1);
-    else if (fAct === 'down') eff = Math.max(RADIO_FREQ_MIN_X10, r.freqX10 - 1);
-    else if (fAct === 'next' || fAct === 'prev') eff = demoRadioSeekTarget(r.freqX10, fAct === 'next' ? 1 : -1);
-    if (onGiven && newOn && !r.on && !demoRadioStation(eff)) throw new Error('no station');
-    if (fAct === 'next') r.freqX10 = demoRadioSeekTarget(r.freqX10, 1);
-    else if (fAct === 'prev') r.freqX10 = demoRadioSeekTarget(r.freqX10, -1);
+    else if (fAct === 'up') eff = Math.min(RADIO_FREQ_MAX_X10, startF + 1);
+    else if (fAct === 'down') eff = Math.max(RADIO_FREQ_MIN_X10, startF - 1);
+    else if (fAct === 'next' || fAct === 'prev') eff = demoRadioSeekTarget(startF, fAct === 'next' ? 1 : -1, effRegion);
+    if (onGiven && newOn && !r.on && !demoRadioStation(eff, effRegion)) throw new Error('no station');
+    // 先切地区，再按切换后的当前频率应用频率动作
+    if (regionGiven) demoRadioSetRegion(effRegion);
+    if (fAct === 'next') r.freqX10 = demoRadioSeekTarget(r.freqX10, 1, r.region);
+    else if (fAct === 'prev') r.freqX10 = demoRadioSeekTarget(r.freqX10, -1, r.region);
     else if (fAct === 'up') r.freqX10 = Math.min(RADIO_FREQ_MAX_X10, r.freqX10 + 1);
     else if (fAct === 'down') r.freqX10 = Math.max(RADIO_FREQ_MIN_X10, r.freqX10 - 1);
     else if (fAct === 'set') r.freqX10 = fSet;
@@ -2599,6 +3076,9 @@ async function demoCommand(cmd) {
       radioStation: (state.radio && state.radio.station) || '', radioStyle: (state.radio && state.radio.style) | 0,
       radioStyleName: (state.radio && state.radio.styleName) || '经典调频', radioVolume: (state.radio && state.radio.volume != null) ? state.radio.volume : 80,
       radioPcState: (state.radio && state.radio.pcState) || 'stopped',
+      // v5.11.3：当前电台地区
+      radioRegion: demoRadioRegionId(state.radio ? state.radio.region : 0),
+      radioRegionName: RADIO_REGION_FALLBACK[demoRadioRegionId(state.radio ? state.radio.region : 0)].name,
       width: 160, height: 128, pages: 9,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
@@ -3306,21 +3786,21 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.2' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.3' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
-      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.2'); o.pending = o.tag || 'v5.11.2'; }
+      if (o.progress >= 100) { o.state = 'done'; o.message = 'updated ' + (o.tag || 'v5.11.3'); o.pending = o.tag || 'v5.11.3'; }
     }
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.11.2', latest: 'v5.11.2', update: false };
+    return { current: '5.11.3', latest: 'v5.11.3', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
-    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.2'; o.message = ''; o._t = Date.now();
+    o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.3'; o.message = ''; o._t = Date.now();
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3381,9 +3861,9 @@ async function demoConnect() {
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
-                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'rgb-led',
+                'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'radio-region', 'rgb-led',
                 'anim-source', 'anim-ack'];
-  state.version = '5.11.2-demo';
+  state.version = '5.11.3-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -4123,12 +4603,16 @@ async function refreshDisplay() {
         time: r.time || ''
       });
       // v5.11.0：收音机 FM 状态（DISP? 同步；旧固件不返回时保持原值）
-      if (r.radioOn !== undefined || r.radioStation !== undefined || r.radioPcState !== undefined) {
+      // v5.11.3：新增 radioRegion / radioRegionName 同步
+      if (r.radioOn !== undefined || r.radioStation !== undefined || r.radioPcState !== undefined || r.radioRegion !== undefined) {
         const rfRaw = Number(r.radioFreq);
         const rfx = Number.isFinite(rfRaw) ? Math.round(rfRaw * 10) : state.radio.freqX10;
+        const rr = r.radioRegion !== undefined ? radioRegionId(r.radioRegion) : radioRegionId(state.radio.region);
         state.radio = Object.assign({}, state.radio, {
           on: r.radioOn !== undefined ? !!r.radioOn : !!state.radio.on,
           freqX10: Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Number.isFinite(rfx) ? rfx : 1061)),
+          region: rr,
+          regionName: r.radioRegionName || radioRegionName(rr),
           station: r.radioStation !== undefined ? (r.radioStation || '') : state.radio.station,
           style: Number.isFinite(Number(r.radioStyle)) ? (Number(r.radioStyle) | 0) : state.radio.style,
           styleName: r.radioStyleName || state.radio.styleName,
@@ -4457,8 +4941,31 @@ async function resetSecondCal() {
 function radioStylesList() {
   return (Array.isArray(state.radioStyles) && state.radioStyles.length) ? state.radioStyles : RADIO_STYLE_FALLBACK;
 }
+// v5.11.3：全国 32 个地区电台目录辅助函数（与固件 radioRegion 语义一致：0..31，默认 0 = 北京）
+function radioRegionList() {
+  return (Array.isArray(state.radioRegions) && state.radioRegions.length)
+    ? state.radioRegions
+    : RADIO_REGION_FALLBACK.map(x => ({ id: x.id, name: x.name, count: x.stations.length }));
+}
+function radioRegionId(rid) {
+  const n = RADIO_REGION_FALLBACK.length;
+  const v = Math.round(Number(rid));
+  return (Number.isFinite(v) && v >= 0 && v < n) ? v : 0;
+}
+function radioRegionName(rid) {
+  const id = radioRegionId(rid);
+  const hit = radioRegionList().find(x => Number(x.id) === id);
+  return hit ? hit.name : ((RADIO_REGION_FALLBACK[id] && RADIO_REGION_FALLBACK[id].name) || '北京');
+}
+// 指定地区（默认当前地区）的电台表：当前地区优先用设备 INFO? / RADIO? 同步到的表，其余地区用内嵌目录（与固件同源）
+function radioStationsForRegion(rid) {
+  const id = radioRegionId(rid === undefined ? (state.radio ? state.radio.region : 0) : rid);
+  if (state.radioStationsRegion === id && Array.isArray(state.radioStations) && state.radioStations.length) return state.radioStations;
+  const fb = RADIO_REGION_FALLBACK[id] || RADIO_REGION_FALLBACK[0];
+  return fb ? fb.stations : [];
+}
 function radioStationsList() {
-  return (Array.isArray(state.radioStations) && state.radioStations.length) ? state.radioStations : RADIO_STATION_FALLBACK;
+  return radioStationsForRegion();
 }
 function radioFreqText(freqX10) {
   return (Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Number(freqX10) || 1061)) / 10).toFixed(1) + ' MHz';
@@ -4474,10 +4981,24 @@ function renderRadio() {
   card.hidden = connected && state.caps.length > 0 && !supported;
   const r = state.radio || {};
   const fx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10) || 1061)));
-  const stList = radioStationsList();
+  // v5.11.3：地区选择（32 个地区；旧固件无 radio-region 能力位时禁用）
+  const curRegion = radioRegionId(r.region);
+  const regionSupported = state.caps.length === 0 || state.caps.includes('radio-region');
+  const regionSel = $('radioRegionSel');
+  if (regionSel) {
+    const regs = radioRegionList();
+    const sigR = regs.map(x => x.id + ':' + x.name + ':' + (x.count || 0)).join('|');
+    if (regionSel.dataset.sig !== sigR) {
+      regionSel.innerHTML = regs.map(x => '<option value="' + (Number(x.id) | 0) + '">' + escHtml(x.name || '') + (x.count ? '（' + (Number(x.count) | 0) + ' 台）' : '') + '</option>').join('');
+      regionSel.dataset.sig = sigR;
+    }
+    regionSel.disabled = (connected && !supported) || (connected && state.caps.length > 0 && !regionSupported);
+    if (document.activeElement !== regionSel) regionSel.value = String(curRegion);
+  }
+  const stList = radioStationsForRegion(curRegion);
   const stationSel = $('radioStationSel');
   if (stationSel) {
-    const sig = stList.map(x => x.freqX10 + ':' + x.name).join('|');
+    const sig = curRegion + '#' + stList.map(x => x.freqX10 + ':' + x.name).join('|');
     if (stationSel.dataset.sig !== sig) {
       stationSel.innerHTML = stList.map(x => '<option value="' + (Number(x.freqX10) | 0) + '">' + (Number(x.freqX10) / 10).toFixed(1) + ' MHz · ' + escHtml(x.name || '') + '</option>').join('');
       stationSel.dataset.sig = sig;
@@ -4530,7 +5051,7 @@ function renderRadio() {
       const styles = radioStylesList();
       const styleName = (styles[r.style | 0] || styles[0]).name;
       const stateTxt = !r.on ? '已关闭' : (r.pcState === 'playing' ? '播放中' : (r.pcState === 'error' ? '播放失败' : (r.pcState === 'connecting' ? '连接中…' : '等待电脑端')));
-      st.textContent = '当前：FM ' + (fx / 10).toFixed(1) + ' MHz · ' + (hit ? hit.name : '无电台') +
+      st.textContent = '当前：' + radioRegionName(curRegion) + ' · FM ' + (fx / 10).toFixed(1) + ' MHz · ' + (hit ? hit.name : '无电台') +
         ' · ' + stateTxt + (r.pcMsg ? '（' + r.pcMsg + '）' : '') +
         ' · 主题「' + styleName + '」 · 音量 ' + (r.volume == null ? 80 : (r.volume | 0)) + '%' +
         ' · 后台状态：' + (r.on ? '已开启（切页 / 菜单不断播）' : '已关闭');
@@ -4543,13 +5064,29 @@ async function refreshRadio() {
   try {
     const r = await send('RADIO?');
     if (r && typeof r === 'object') {
+      const rr = Number.isFinite(Number(r.region)) ? radioRegionId(r.region) : 0;
       state.radio = {
         on: !!r.on,
         freqX10: Number.isFinite(Number(r.freqX10)) ? Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10)))) : 1061,
+        // v5.11.3：当前地区（旧固件无 region 字段时保持 0 = 北京）
+        region: rr, regionName: r.regionName || radioRegionName(rr),
+        regionCount: Number.isFinite(Number(r.regionCount)) ? (Number(r.regionCount) | 0) : 0,
         station: r.station || '', style: Number.isFinite(Number(r.style)) ? (Number(r.style) | 0) : 0,
         styleName: r.styleName || '', volume: Number.isFinite(Number(r.volume)) ? Math.max(0, Math.min(100, Number(r.volume) | 0)) : 80,
         pcState: r.pcState || 'stopped', pcMsg: r.pcMsg || '', wifi: r.wifi || ''
       };
+      // 设备当前地区与本地缓存的电台表所属地区不一致：用 INFO? 同步当前地区的 radioStations / radioRegions
+      if (r.region !== undefined && state.radioStationsRegion !== rr) {
+        try {
+          const info = await send('INFO?');
+          if (info && typeof info === 'object') {
+            if (Array.isArray(info.radioRegions) && info.radioRegions.length) state.radioRegions = info.radioRegions;
+            const ir = Number.isFinite(Number(info.radioRegion)) ? radioRegionId(info.radioRegion) : rr;
+            state.radioStationsRegion = ir;
+            state.radioStations = (Array.isArray(info.radioStations) && info.radioStations.length) ? info.radioStations : [];
+          }
+        } catch (e) { /* 忽略：渲染时退回内嵌 32 地区目录 */ }
+      }
     }
   } catch (e) { /* 静默：不打断当前页 */ }
   renderRadio();
@@ -4565,8 +5102,21 @@ async function applyRadio(extra) {
   const style = Math.max(0, Math.min(styles.length - 1, Number.isInteger(styleRaw) ? styleRaw : 0));
   const volRaw = o.volume !== undefined ? Number(o.volume) : Number($('radioVol').value);
   const vol = Math.max(0, Math.min(100, Math.round(Number.isFinite(volRaw) ? volRaw : 80)));
-  let cmd = 'RADIO freq=' + (fx / 10).toFixed(1) + ';style=' + style + ';vol=' + vol;
-  if (o.on !== undefined) cmd += ';on=' + (o.on ? 1 : 0);
+  // v5.11.3：地区（仅在显式指定 o.region 且与设备当前地区不同 / 支持 radio-region 时附带；不读下拉框，避免与设备实际状态不一致；
+  // o.regionOnly = 只切地区，由固件自动调到新地区里最接近当前频率的电台；地区下拉框 onchange 用 regionOnly 立即生效）
+  const curRegion = radioRegionId(state.radio ? state.radio.region : 0);
+  const region = radioRegionId(o.region !== undefined ? Number(o.region) : curRegion);
+  const regionCap = state.caps.length === 0 || state.caps.includes('radio-region');
+  let cmd;
+  if (o.regionOnly) {
+    if (!regionCap) { toast('需要 v5.11.3+ 固件（电台地区）', true); return; }
+    cmd = 'RADIO region=' + region;
+  } else {
+    cmd = 'RADIO ';
+    if (regionCap && o.region !== undefined && region !== curRegion) cmd += 'region=' + region + ';';
+    cmd += 'freq=' + (fx / 10).toFixed(1) + ';style=' + style + ';vol=' + vol;
+    if (o.on !== undefined) cmd += ';on=' + (o.on ? 1 : 0);
+  }
   try {
     await send(cmd);
     if (o.okMsg) toast(o.okMsg);
@@ -4579,6 +5129,7 @@ async function applyRadio(extra) {
 async function radioQuickCmd(cmd, okMsg) {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (state.caps.length > 0 && !state.caps.includes('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
+  if (/region=/.test(cmd) && state.caps.length > 0 && !state.caps.includes('radio-region')) { toast('需要 v5.11.3+ 固件（电台地区）', true); return; }
   try {
     await send(cmd);
     if (okMsg) toast(okMsg);
@@ -5730,8 +6281,18 @@ async function refreshAll() {
     state.musicStyles = Array.isArray(info.musicStyles) && info.musicStyles.length ? info.musicStyles : [];
     state.rgbModes = Array.isArray(info.rgbModes) && info.rgbModes.length ? info.rgbModes : [];
     // v5.11.0：收音机 FM 主题 / 电台表（INFO? 返回，旧固件没有时用兜底列表）
+    // v5.11.3：全国 32 地区——radioRegions 为全部地区 {id,name,count}，radioStations 仅当前地区（radioRegion 指明所属地区）
     if (Array.isArray(info.radioStyles) && info.radioStyles.length) state.radioStyles = info.radioStyles;
-    if (Array.isArray(info.radioStations) && info.radioStations.length) state.radioStations = info.radioStations;
+    if (Array.isArray(info.radioRegions) && info.radioRegions.length) state.radioRegions = info.radioRegions;
+    if (info.radioRegion !== undefined) {
+      const rr = radioRegionId(info.radioRegion);
+      state.radioStationsRegion = rr;
+      state.radio = Object.assign({}, state.radio, { region: rr, regionName: info.radioRegionName || radioRegionName(rr) });
+    }
+    if (Array.isArray(info.radioStations) && info.radioStations.length) {
+      state.radioStations = info.radioStations;
+      if (info.radioRegion === undefined) state.radioStationsRegion = radioRegionId(state.radio.region);
+    }
     if (Array.isArray(info.radioKeyActions) && info.radioKeyActions.length) state.radioKeyActions = info.radioKeyActions;
     if (Array.isArray(info.radioBand) && info.radioBand.length === 2) state.radioBand = info.radioBand;
     if (info.rgbPin !== undefined) state.display.rgbPin = Number(info.rgbPin);
@@ -6607,8 +7168,10 @@ async function exportConfig() {
           gameVisAll: (state.display.gameVisAll || [15, 127, 127]).slice()
         },
         // v5.11.0：收音机 FM 设置（频率 / 主题 / 音量 / 开关）
+        // v5.11.3：新增 region（地区 0..31）
         radio: {
           on: !!(state.radio && state.radio.on),
+          region: radioRegionId(state.radio ? state.radio.region : 0),
           freqX10: (state.radio && state.radio.freqX10) ? (state.radio.freqX10 | 0) : 1061,
           style: (state.radio && state.radio.style) ? (state.radio.style | 0) : 0,
           volume: (state.radio && state.radio.volume != null) ? (state.radio.volume | 0) : 80
@@ -6734,11 +7297,15 @@ async function applyConfigData(data) {
     // v5.11.0：收音机 FM（旧固件没有 radio 能力位时跳过）
     if (st.radio && state.caps.includes('radio')) {
       const rr = st.radio;
+      const rreg = radioRegionId(rr.region !== undefined ? rr.region : (state.radio ? state.radio.region : 0));
       const rfx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(rr.freqX10) || 1061)));
       const rstyle = Math.max(0, Math.min(RADIO_STYLE_FALLBACK.length - 1, Number(rr.style) | 0));
       const rvol = Math.max(0, Math.min(100, Math.round(Number(rr.volume) || 0)));
-      let rc = 'RADIO freq=' + (rfx / 10).toFixed(1) + ';style=' + rstyle + ';vol=' + rvol;
-      if (rr.on && RADIO_STATION_FALLBACK.some(x => x.freqX10 === rfx)) rc += ';on=1';
+      let rc = 'RADIO ';
+      // v5.11.3：带地区（仅新固件支持 radio-region 时附带；先切地区再设绝对频率，最终频率 = rfx）
+      if (state.caps.includes('radio-region')) rc += 'region=' + rreg + ';';
+      rc += 'freq=' + (rfx / 10).toFixed(1) + ';style=' + rstyle + ';vol=' + rvol;
+      if (rr.on && radioStationsForRegion(rreg).some(x => Number(x.freqX10) === rfx)) rc += ';on=1';
       await tryCmd(rc);
     }
     if (d.wxStyle !== undefined) await tryCmd('WX style=' + (Number(d.wxStyle) | 0));
@@ -7182,6 +7749,11 @@ function init() {
     if (!state.caps.length || state.caps.includes('second-tone')) toast('已刷新副屏校准状态');
   };
   // v5.11.0：收音机 FM（频率滑杆 / 电台列表 / 上下台 / 主题 / 音量 / 播放开关）
+  // v5.11.3：新增电台地区选择（切换地区由固件自动调到新地区里最接近当前频率的电台，随后刷新电台表）
+  if ($('radioRegionSel')) $('radioRegionSel').onchange = () => {
+    const rid = radioRegionId($('radioRegionSel').value);
+    applyRadio({ region: rid, regionOnly: true, okMsg: '已切换电台地区：' + radioRegionName(rid) });
+  };
   if ($('radioFreq')) {
     $('radioFreq').oninput = () => {
       const fx = Number($('radioFreq').value) || 1061;

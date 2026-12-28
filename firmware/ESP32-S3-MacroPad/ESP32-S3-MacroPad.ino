@@ -187,6 +187,26 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
+ * v5.11.3 变更（电台音量 = 电脑系统输出音量；全国电台地区目录；protocol 15→16 / CONFIG_VERSION 5）：
+ *   - 电台音量 = 电脑音量：radioVolume（0..100）语义改为「电脑音量」——Windows 默认播放设备的系统主音量（与任务栏音量滑块 /
+ *     键盘音量键相同），不再是仅调节电台 MediaPlayer 的音量：在收音机页切到音量模式旋转编码器（每格 ±2%）、收音机快捷菜单
+ *     「电脑音量」、配置工具「电脑音量」滑杆调整后，pc-agent 立即把新值写入电脑默认播放设备的系统音量，MediaPlayer 固定 100% 输出；
+ *   - 反向同步：用鼠标 / 键盘 / 其它程序修改电脑系统音量后，pc-agent 轮询时用 RADIO vol=0..100 把实际系统音量写回设备
+ *     （radioVolume / NVS radioVol / 收音机页与菜单显示 / RADIO? 的 volume 跟随电脑音量）；pc-agent 启动时不覆盖电脑当前音量，
+ *     首次同步把电脑实际音量写给设备；pc-agent 写回的回显不会被当成设备端调节；无音频输出设备时自动退回仅调节播放器音量；
+ *   - 全国电台地区目录：电台表由 14 个北京电台扩展为 32 个地区（地区 0 = 北京，保持原有 14 个电台 / 频率与用户设置不变；
+ *     地区 1 = 全国（央广 / 国广 8 台）；地区 2..31 = 天津 / 河北 / 山西 / 内蒙古 / 辽宁 / 吉林 / 黑龙江 / 上海 / 江苏 / 浙江 /
+ *     安徽 / 福建 / 江西 / 山东 / 河南 / 湖北 / 湖南 / 广东 / 广西 / 海南 / 重庆 / 四川 / 贵州 / 云南 / 西藏 / 陕西 /
+ *     甘肃 / 青海 / 宁夏 / 新疆），每个地区 1..16 个经严格校验的公开直播流（总表共约 300 台）；
+ *   - 固件端：`radioRegion`（新 NVS 键 radioRegion，默认 0 = 北京，旧版本升级后保持原北京电台设置）；`RADIO region=0..31|next|prev`
+ *     （可与 on / freq / style / vol 同条组合，先切地区再按地区内电台表处理 freq=next|prev|up|down 或绝对频率；非法地区 ERR:bad region；
+ *     on=1 且最终频率在该地区无电台时 ERR:no station 整条不生效）；`RADIO?` 追加 region / regionName / regionCount，
+ *     stationIdx / stationCount 改为当前地区内的序号与数量；`INFO?` 追加 radioRegion / radioRegionName 与
+ *     radioRegions:[{id,name,count}]，radioStations 仅返回当前地区的电台；`HELP?` 更新；菜单新增「电台地区」（短按循环切换
+ *     地区并自动调到该地区最接近当前频率的电台），收音机页快捷菜单与完整设置菜单均包含；收音机页调谐刻度点只显示当前地区电台；
+ *   - 配置工具「收音机 FM」卡片新增「电台地区」下拉选择（以及内嵌的 32 地区电台目录），切换后刷新当前地区电台名 / 频率；
+ *     pc-agent 无需改动电台协议（仍按设备 RADIO? 的 freq / url 播放）。
+ *
  * v5.11.2 变更（本地时钟：联网 NTP 只做校准，时间保存在本地 NVS，断网 / 重启后继续走时；protocol 15 / CONFIG_VERSION 5）：
  *   - 根因：此前时钟完全依赖 SNTP 设置系统时间，重启后若未连上 WiFi / NTP（或根本不想连 WiFi）`time(nullptr)` 小于
  *     2023-11-15，时钟页一直显示「等待校时...」，断网无法看时间；
@@ -208,7 +228,8 @@
  * v5.11.1 变更（收音机页编码器单击切换「调频段 ↔ 调音量」，protocol 14 / CONFIG_VERSION 5 不变，无新增 NVS 键）：
  *   - 主屏停在收音机页（正常界面）时：默认旋转编码器 = 调频段（每格 ±0.1MHz，87.5–108.0MHz 钳制，与 v5.11.0 相同）；
  *     单击编码器按钮 → 切换为「调音量」模式（旋转每格 ±2%，0..100 钳制，写入 NVS radioVol，pc-agent 自动同步电脑端
- *     MediaPlayer 音量）；再单击编码器按钮 → 切回调频段模式；不执行编码器按键动作（长按仍打开收音机快捷菜单，双击仍切页）；
+ *     音量；v5.11.3 起同步的是电脑默认播放设备系统主音量，不再只是 MediaPlayer 音量）；再单击编码器按钮 → 切回调频段模式；
+ *     不执行编码器按键动作（长按仍打开收音机快捷菜单，双击仍切页）；
  *   - 4 套收音机主题界面都显示当前旋转模式徽标：调频 / 音量（调频时胶囊显示「调频」，音量模式显示「音量」并高亮 VOL 区 /
  *     音量条）；切换模式上报事件 RADIO:ENC=freq|vol；离开收音机页自动恢复默认调频段模式（不持久化，重启默认调频）；
  *   - 播放 / 暂停仍由按键动作 38..42（配置工具「🎛 收音机 播放/暂停」等）或收音机快捷菜单「电台开关」控制。
@@ -351,9 +372,9 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.11.2"
-#define FW_BUILD   "2026-12-27"
-#define FW_PROTOCOL 15
+#define FW_VERSION "5.11.3"
+#define FW_BUILD   "2026-12-28"
+#define FW_PROTOCOL 16
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
 struct AnimStoreHeader;   // v5.10.1/v5.10.12：离线动画文件头前向声明，确保自动生成的函数原型出现在结构体定义之前也能编译
@@ -382,6 +403,9 @@ void cmdRadioQuery();
 void cmdRadio(const String& args);
 void cmdRadioStat(const String& args);
 static void drawRadioPage(uint32_t now);
+// v5.11.3：Arduino 自动原型会提前引用结构体类型，这里显式前置声明（定义在 RadioStation 结构体之后）
+struct RadioStation;
+static const RadioStation* radioStationAt(int idx);
 void cmdTimeQuery();
 void cmdTime(const String& args);
 void timeApplyTz();
@@ -1873,28 +1897,444 @@ struct RadioStation {
   const char* name;        // 中文台名（UTF-8）
   const char* url;         // 公开网络电台流地址（pc-agent 用 Windows MediaPlayer 播放）
 };
+// v5.11.3：全国 32 个地区电台总表（RADIO_REGIONS 按地区顺序记录起始下标与数量；各地区内按频率升序；地区 0 北京 14 台保持不变）
+// 地区顺序：0 北京、1 全国（央广 / 国广）、2..31 天津 / 河北 / 山西 / 内蒙古 / 辽宁 / 吉林 / 黑龙江 / 上海 / 江苏 / 浙江 /
+// 安徽 / 福建 / 江西 / 山东 / 河南 / 湖北 / 湖南 / 广东 / 广西 / 海南 / 重庆 / 四川 / 贵州 / 云南 / 西藏 / 陕西 / 甘肃 / 青海 / 宁夏 / 新疆
 static const RadioStation RADIO_STATIONS[] = {
+  // ---- 0 北京 (14) ----
   {  876, "北京文艺广播", "https://brtv-radiolive.rbc.cn/alive/fm876.m3u8" },
-  {  900, "音乐之声",     "https://ngcdn001.cnr.cn/live/yyzs/index.m3u8" },
+  {  900, "音乐之声", "https://ngcdn001.cnr.cn/live/yyzs/index.m3u8" },
   {  905, "环球资讯广播", "http://sk.cri.cn/905.m3u8" },
   {  945, "北京新闻广播", "https://brtv-radiolive.rbc.cn/alive/fm945.m3u8" },
-  {  966, "经济之声",     "https://ngcdn001.cnr.cn/live/jjzs/index.m3u8" },
+  {  966, "经济之声", "https://ngcdn001.cnr.cn/live/jjzs/index.m3u8" },
   {  974, "北京音乐广播", "https://brtv-radiolive.rbc.cn/alive/fm974.m3u8" },
   {  996, "中国交通广播", "https://ngcdn001.cnr.cn/live/gsgljtgb/index.m3u8" },
-  { 1006, "京津冀之声",   "https://brtv-radiolive.rbc.cn/alive/fm1006.m3u8" },
+  { 1006, "京津冀之声", "https://brtv-radiolive.rbc.cn/alive/fm1006.m3u8" },
   { 1018, "经典音乐广播", "https://ngcdn001.cnr.cn/live/dszs/index.m3u8" },
   { 1039, "北京交通广播", "https://brtv-radiolive.rbc.cn/alive/fm1039.m3u8" },
-  { 1044, "老年之声",     "https://ngcdn001.cnr.cn/live/lnzs/index.m3u8" },
-  { 1061, "中国之声",     "https://ngcdn001.cnr.cn/live/zgzs/index.m3u8" },
-  { 1066, "文艺之声",     "https://ngcdn001.cnr.cn/live/wyzs/index.m3u8" },
+  { 1044, "老年之声", "https://ngcdn001.cnr.cn/live/lnzs/index.m3u8" },
+  { 1061, "中国之声", "https://ngcdn001.cnr.cn/live/zgzs/index.m3u8" },
+  { 1066, "文艺之声", "https://ngcdn001.cnr.cn/live/wyzs/index.m3u8" },
   { 1073, "北京城市广播", "https://brtv-radiolive.rbc.cn/alive/fm1073.m3u8" },
+  // ---- 1 全国 (8) ----
+  {  900, "音乐之声", "https://ngcdn001.cnr.cn/live/yyzs/index.m3u8" },
+  {  905, "环球资讯广播", "https://sk.cri.cn/905.m3u8" },
+  {  966, "经济之声", "https://ngcdn001.cnr.cn/live/jjzs/index.m3u8" },
+  {  996, "中国交通广播", "https://ngcdn001.cnr.cn/live/gsgljtgb/index.m3u8" },
+  { 1018, "经典音乐广播", "https://ngcdn001.cnr.cn/live/dszs/index.m3u8" },
+  { 1044, "老年之声", "https://ngcdn001.cnr.cn/live/lnzs/index.m3u8" },
+  { 1061, "中国之声", "https://ngcdn001.cnr.cn/live/zgzs/index.m3u8" },
+  { 1066, "文艺之声", "https://ngcdn001.cnr.cn/live/wyzs/index.m3u8" },
+  // ---- 2 天津 (5) ----
+  {  972, "天津新闻广播", "https://lhttp.qingting.fm/live/5022134/64k.mp3" },
+  { 1001, "滨海综合广播", "https://traffic.jbh.tjbh.com/live/FM100.1/playlist.m3u8" },
+  { 1005, "滨海音乐广播", "https://traffic.jbh.tjbh.com/live/FM100.5/playlist.m3u8" },
+  { 1014, "天津经济广播", "https://lhttp.qtfm.cn/live/15318227/64k.mp3" },
+  { 1017, "滨海文艺广播", "https://traffic.jbh.tjbh.com/live/FM101.7/playlist.m3u8" },
+  // ---- 3 河北 (16) ----
+  {  882, "石家庄新闻广播", "https://live.xmcdn.com/live/502/64.m3u8" },
+  {  888, "河北生活广播", "https://radio.pull.hebtv.com/live/hebshzx.m3u8" },
+  {  891, "秦皇岛综合广播", "https://live.xmcdn.com/live/1114/64.m3u8" },
+  {  907, "河北文艺广播", "https://radio.pull.hebtv.com/live/hebwy.m3u8" },
+  {  937, "保定新闻广播", "https://live.xmcdn.com/live/516/64.m3u8" },
+  {  946, "石家庄交通广播", "https://live.xmcdn.com/live/505/64.m3u8" },
+  {  961, "衡水文艺广播", "https://ls-hw.qtfm.cn/live/5021857/64k.m3u8" },
+  {  964, "保定经典964", "https://ls.qingting.fm/live/2227017.m3u8" },
+  {  973, "秦皇岛体育音乐广播", "https://live.xmcdn.com/live/522/64.m3u8" },
+  {  981, "河北农民广播", "https://radio.pull.hebtv.com/live/hebnczx.m3u8" },
+  {  986, "张家口986音乐广播", "https://ls-hw.qtfm.cn/live/5021801/64k.m3u8" },
+  {  992, "河北交通广播", "https://ls.qingting.fm/live/1646.m3u8" },
+  { 1003, "河北旅游文化广播", "https://radio.pull.hebtv.com/live/hebly.m3u8" },
+  { 1024, "河北音乐广播", "https://live.xmcdn.com/live/494/64.m3u8" },
+  { 1029, "河北汽车音乐台", "https://radio.pull.hebtv.com/live/hebqcyy.m3u8" },
+  { 1067, "石家庄音乐广播", "https://live.xmcdn.com/live/504/64.m3u8" },
+  // ---- 4 山西 (14) ----
+  {  880, "山西交通频道", "https://live.xmcdn.com/live/885/64.m3u8" },
+  {  886, "山西故事广播", "https://live.xmcdn.com/live/1669/64.m3u8" },
+  {  898, "晋城新闻综合广播", "https://ls.qingting.fm/live/1188.m3u8" },
+  {  904, "山西综合广播", "https://live.xmcdn.com/live/893/64.m3u8" },
+  {  912, "太原新闻广播", "https://live.xmcdn.com/live/888/64.m3u8" },
+  {  932, "运城新闻综合广播", "https://live.xmcdn.com/live/1252/64.m3u8" },
+  {  935, "晋城交通音乐广播", "https://live.xmcdn.com/live/897/64.m3u8" },
+  {  940, "山西音乐广播", "https://live.xmcdn.com/live/886/64.m3u8" },
+  {  949, "长治交通文艺广播", "https://live.xmcdn.com/live/1445/64.m3u8" },
+  {  958, "山西经济广播", "https://live.xmcdn.com/live/891/64.m3u8" },
+  { 1015, "山西文艺广播", "https://live.xmcdn.com/live/887/64.m3u8" },
+  { 1019, "运城交通文艺广播", "https://live.xmcdn.com/live/1251/64.m3u8" },
+  { 1026, "太原音乐广播", "https://ls.qingting.fm/live/1185.m3u8" },
+  { 1044, "太原私家车Radio", "https://ls.qingting.fm/live/4018.m3u8" },
+  // ---- 5 内蒙古 (11) ----
+  {  892, "包头交通广播", "https://ls-hw.qtfm.cn/live/1890.m3u8" },
+  {  929, "呼和浩特新闻综合广播", "https://ls.qingting.fm/live/2218711.m3u8" },
+  {  949, "包头新闻综合广播", "https://ls-hw.qtfm.cn/live/1889.m3u8" },
+  {  950, "内蒙古新闻广播", "https://lhttp.qtfm.cn/live/1883/64k.mp3" },
+  {  963, "内蒙古音乐之声", "http://lhttp.qingting.fm/live/1886/64k.mp3" },
+  { 1001, "包头汽车音乐广播", "https://lhttp.qtfm.cn/live/1892/64k.mp3" },
+  { 1008, "鄂尔多斯文体交通广播", "https://live.xmcdn.com/live/1089/64.m3u8" },
+  { 1050, "内蒙古草原之声", "https://lhttp.qingting.fm/live/20973/64k.mp3" },
+  { 1056, "内蒙古交通之声", "https://lhttp-hw.qtfm.cn/live/1884/64k.mp3" },
+  { 1059, "包头蒙语广播", "https://ls-hw.qtfm.cn/live/1891.m3u8" },
+  { 1074, "呼和浩特交通广播", "https://ls.qingting.fm/live/2218715.m3u8" },
+  // ---- 6 辽宁 (16) ----
+  {  888, "辽宁经济广播", "https://rscdn.ajmide.com/r_1117/nglive_1117.m3u8" },
+  {  917, "大连长海之声", "https://live.ximalaya.com/radio-first-page-app/live/2882/64.m3u8?transcode=ts" },
+  {  921, "沈阳都市广播", "https://ls.qingting.fm/live/1099.m3u8" },
+  {  927, "锦州新闻广播", "https://srs.beijihainews.com.cn/video/FM927/index.m3u8" },
+  {  961, "朝阳新闻综合广播", "https://live.xmcdn.com/live/353/64.m3u8" },
+  {  966, "锦州经济广播", "https://srs.beijihainews.com.cn/video/jjgb/index.m3u8" },
+  {  969, "辽宁乡村广播", "https://ls.qingting.fm/live/23799.m3u8" },
+  {  975, "辽宁交通广播", "https://rscdn.ajmide.com/r_1116/nglive_1116.m3u8" },
+  {  986, "沈阳音乐广播 路上好朋友", "https://live.xmcdn.com/live/329/64.m3u8" },
+  { 1003, "锦州交通广播", "https://srs.beijihainews.com.cn/video/jtgb/index.m3u8" },
+  { 1006, "抚顺音乐广播", "https://rscdn.ajmide.com/r_1801/nglive_1801.m3u8" },
+  { 1008, "大连交通广播", "https://ls-hw.qtfm.cn/live/3997.m3u8" },
+  { 1034, "沈阳生活广播", "https://live.xmcdn.com/live/331/64.m3u8" },
+  { 1045, "沈阳新闻广播", "https://live.xmcdn.com/live/328/64.m3u8" },
+  { 1056, "乐动 Heart", "https://live.xmcdn.com/live/325/64.m3u8" },
+  { 1057, "大连体育广播", "https://ls.qingting.fm/live/1085.m3u8" },
+  // ---- 7 吉林 (16) ----
+  {  880, "长春经济广播", "https://lhttp.qtfm.cn/live/4850/64k.mp3" },
+  {  889, "长春新闻广播", "https://ls.qingting.fm/live/5013.m3u8" },
+  {  913, "吉林市音乐广播", "https://lhttp.qingting.fm/live/20211679/64k.mp3" },
+  {  916, "吉林新闻综合广播", "https://live-jlr.jlntv.cn/live/am738.m3u8" },
+  {  927, "吉林音乐广播", "https://live-jlr.jlntv.cn/live/fm927.m3u8" },
+  {  939, "吉林市交通广播", "http://lhttp.qingting.fm/live/1819/64k.mp3" },
+  {  953, "吉林经济广播", "https://live-jlr.jlntv.cn/live/fm953.m3u8" },
+  {  963, "吉林教育广播", "http://stream10.jlntv.cn/fm963/playlist.m3u8" },
+  {  968, "长春交通之声", "https://ls.qingting.fm/live/4967.m3u8" },
+  {  976, "吉林乡村广播", "https://live-jlr.jlntv.cn/live/fm976.m3u8" },
+  {  983, "延边汉语新闻综合广播", "https://lhttp-hw.qtfm.cn/live/5022488/64k.mp3" },
+  { 1001, "吉林资讯广播", "https://live-jlr.jlntv.cn/live/fm1001.m3u8" },
+  { 1019, "吉林健康娱乐广播", "https://live-jlr.jlntv.cn/live/fm1019.m3u8" },
+  { 1033, "吉林旅游广播", "https://live-jlr.jlntv.cn/live/fm1033.m3u8" },
+  { 1038, "吉林交通广播", "https://live-jlr.jlntv.cn/live/fm1038.m3u8" },
+  { 1063, "长春少儿与老年生活广播", "https://ls.qingting.fm/live/4984.m3u8" },
+  // ---- 8 黑龙江 (10) ----
+  {  909, "大庆音乐广播", "https://ls-hw.qtfm.cn/live/20500212/64k.m3u8?format=aac" },
+  {  946, "黑龙江新闻广播", "https://lhttp-hw.qtfm.cn/live/4974/64k.mp3" },
+  {  950, "大庆交通广播", "http://lhttp.qingting.fm/live/20500061/64k.mp3" },
+  {  958, "黑龙江音乐广播", "https://ls.qingting.fm/live/4969.m3u8" },
+  {  970, "黑龙江爱家频道", "https://live.xmcdn.com/live/380/64.m3u8" },
+  {  975, "大庆综合广播", "https://lhttp-hw.qtfm.cn/live/20500060/64k.mp3" },
+  {  993, "黑龙江高校广播", "https://lhttp-hw.qtfm.cn/live/4976/64k.mp3" },
+  {  998, "黑龙江交通广播", "https://lhttp.qtfm.cn/live/4973/64k.mp3" },
+  { 1021, "黑龙江都市女性广播", "https://live.xmcdn.com/live/378/64.m3u8" },
+  { 1045, "黑龙江生活广播", "https://lhttp-hw.qtfm.cn/live/4970/64k.mp3" },
+  // ---- 9 上海 (13) ----
+  {  899, "上海长三角之声广播", "https://ls-hw.qtfm.cn/live/275.m3u8" },
+  {  909, "上海第一财经广播", "https://ls-hw.qtfm.cn/live/276.m3u8" },
+  {  934, "上海新闻广播", "https://live.xmcdn.com/live/58/64.m3u8" },
+  {  947, "上海经典947", "https://live.xmcdn.com/live/54/64.m3u8" },
+  {  972, "上海戏剧曲艺广播", "https://lhttp-hw.qtfm.cn/live/269/64k.mp3" },
+  {  977, "第一财经广播", "https://live.xmcdn.com/live/56/64.m3u8" },
+  { 1001, "上海城市沸点 MixFM", "https://live.xmcdn.com/live/1236/64.m3u8" },
+  { 1017, "上海流行音乐广播 动感101", "https://ls-hw.qtfm.cn/live/274/64k.m3u8?format=aac" },
+  { 1027, "闵行综合广播", "https://rscdn.ajmide.com/r_1614/nglive_1614.m3u8" },
+  { 1037, "上海经典金曲广播", "https://ls-hw.qtfm.cn/live/273.m3u8" },
+  { 1051, "金山综合广播", "https://live.xmcdn.com/live/2044/64.m3u8" },
+  { 1057, "上海交通广播", "https://live.xmcdn.com/live/59/64.m3u8" },
+  { 1065, "上海浦东", "http://lhttp.qingting.fm/live/21355/64k.mp3" },
+  // ---- 10 江苏 (16) ----
+  {  897, "江苏音乐广播", "https://lzlive.vojs.cn/jAmO6Ng/92/live.m3u8" },
+  {  900, "常州交通广播", "https://ls.qingting.fm/live/2796.m3u8" },
+  {  911, "苏州新闻广播", "https://live.xmcdn.com/live/63/64.m3u8" },
+  {  914, "无锡音乐广播", "https://ls.qingting.fm/live/2779.m3u8" },
+  {  918, "南通音乐广播", "https://live.xmcdn.com/live/742/64.m3u8" },
+  {  926, "无锡梁溪之声广播", "https://ls.qingting.fm/live/2782.m3u8" },
+  {  929, "南通交通广播", "https://live.xmcdn.com/live/741/64.m3u8" },
+  {  935, "常州音乐广播", "https://ls.qingting.fm/live/2799.m3u8" },
+  {  937, "江苏新闻广播", "https://lzlive.vojs.cn/5Fo8mMX/92/live.m3u8" },
+  {  949, "淮安交通文艺", "https://ls-hw.qtfm.cn/live/4586/64k.m3u8?format=aac" },
+  {  952, "江苏财经广播", "https://lzlive.vojs.cn/caijing/92/live.m3u8" },
+  {  965, "苏州生活广播", "https://live.xmcdn.com/live/573/64.m3u8" },
+  {  975, "江苏经典流行音乐", "https://lzlive.vojs.cn/2wtSfrS/92/live.m3u8" },
+  {  997, "江苏金陵之声", "https://lzlive.vojs.cn/Hd2hIgM/92/live.m3u8" },
+  { 1011, "江苏交通广播", "https://lzlive.vojs.cn/4TaHTeL/92/live.m3u8" },
+  { 1053, "江苏文艺广播", "https://lzlive.vojs.cn/pL6NkZo/92/live.m3u8" },
+  // ---- 11 浙江 (16) ----
+  {  880, "浙江之声", "https://live.xmcdn.com/live/633/64.m3u8" },
+  {  882, "嘉兴对农广播", "https://ls-hw.qtfm.cn/live/1136.m3u8" },
+  {  888, "温州经济生活广播", "https://live.xmcdn.com/live/659/64.m3u8" },
+  {  890, "杭州新闻广播", "https://live.xmcdn.com/live/646/64.m3u8" },
+  {  907, "杭州综合广播", "https://live.xmcdn.com/live/1845/64.m3u8" },
+  {  918, "杭州交通广播", "https://live.xmcdn.com/live/632/64.m3u8" },
+  {  922, "嘉兴交通经济广播", "https://ls-hw.qtfm.cn/live/1135.m3u8" },
+  {  930, "浙江交通之声", "https://live.xmcdn.com/live/634/64.m3u8" },
+  {  938, "温州绿色之声", "https://live.xmcdn.com/live/663/64.m3u8" },
+  {  939, "宁波交通广播", "https://ls-hw.qtfm.cn/live/1140.m3u8" },
+  {  950, "浙江经济广播", "https://ls.qingting.fm/live/4519.m3u8" },
+  {  968, "浙江动听968", "https://live.xmcdn.com/live/637/64.m3u8" },
+  {  988, "浙江新闻广播", "https://ali-m-l.cztv.com/channels/lantian/fm988/128k.m3u8" },
+  {  996, "浙江民生", "https://ls.qingting.fm/live/4521.m3u8" },
+  { 1045, "浙江女主播电台", "https://live.xmcdn.com/live/636/64.m3u8" },
+  { 1054, "杭州西湖之声", "https://live.xmcdn.com/live/635/64.m3u8" },
+  // ---- 12 安徽 (14) ----
+  {  876, "合肥文艺广播", "https://ls-hw.qtfm.cn/live/1975.m3u8" },
+  {  908, "安徽交通广播", "https://satellitepull.cnr.cn/live/wxahjtgb/playlist.m3u8" },
+  {  915, "合肥新闻综合广播", "https://live.ximalaya.com/radio-first-page-app/live/148/64.m3u8" },
+  {  951, "安徽音乐广播", "https://lhttp.qingting.fm/live/1947/64k.mp3" },
+  {  963, "芜湖交通经济广播", "https://ls-hw.qtfm.cn/live/5027.m3u8" },
+  {  971, "安徽经济广播", "https://lhttp.qtfm.cn/live/4916/64k.mp3" },
+  {  982, "芜湖音乐故事广播", "https://lhttp.qtfm.cn/live/5028/64k.mp3" },
+  {  983, "滁州南谯之声 经典983电台", "https://lhttp-hw.qtfm.cn/live/20211575/64k.mp3" },
+  {  984, "蚌埠交通文艺广播", "https://ls-hw.qtfm.cn/live/4577.m3u8" },
+  {  988, "合肥故事广播", "https://lhttp.qingting.fm/live/1961/64k.mp3" },
+  { 1004, "芜湖综合广播", "https://lhttp.qingting.fm/live/5029/64k.mp3" },
+  { 1026, "合肥交通广播", "https://lhttp-hw.qtfm.cn/live/1960/64k.mp3" },
+  { 1036, "安徽综合广播", "https://lhttp.qtfm.cn/live/4919/64k.mp3" },
+  { 1079, "蚌埠综合广播", "http://lhttp-hw.qtfm.cn/live/20154/64k.mp3" },
+  // ---- 13 福建 (7) ----
+  {  876, "福州交通之声", "https://live.zohi.tv/audio/s10001-FM876/index.m3u8" },
+  {  901, "福州左海之声", "https://live.zohi.tv/audio/s10001-FM901/index.m3u8" },
+  {  944, "福州新闻调频", "https://live.zohi.tv/audio/s10001-FM944/index.m3u8" },
+  {  961, "福建经济广播", "https://live.xmcdn.com/live/789/64.m3u8" },
+  {  987, "福建都市广播", "https://live.xmcdn.com/live/793/64.m3u8" },
+  { 1007, "福建交通广播", "https://live.xmcdn.com/live/790/64.m3u8" },
+  { 1036, "福建新闻广播", "https://live.xmcdn.com/live/792/64.m3u8" },
+  // ---- 14 江西 (10) ----
+  {  879, "宜春交通音乐广播", "https://liveds-yc.newsyc.com/fmb/sd/live.m3u8" },
+  {  884, "九江交通广播", "https://ls.qingting.fm/live/2785094.m3u8" },
+  {  900, "九江新闻广播", "https://ls.qingting.fm/live/4474799.m3u8" },
+  {  910, "九江柴桑之声910", "https://ls.qingting.fm/live/2785094.m3u8" },
+  {  937, "赣州新闻广播", "https://ls.qingting.fm/live/60286.m3u8" },
+  {  951, "南昌交通广播", "https://ls.qingting.fm/live/1804.m3u8" },
+  {  974, "江西旅游广播", "https://live.ximalaya.com/radio-first-page-app/live/1303/64.m3u8" },
+  {  992, "江西故事广播", "https://live.ximalaya.com/radio-first-page-app/live/613/64.m3u8" },
+  { 1011, "宜春新闻综合广播", "https://liveds-yc.newsyc.com/fmmf/sd/live.m3u8" },
+  { 1017, "九江文化旅游广播", "https://ls-hw.qtfm.cn/live/20212210/64k.m3u8?format=aac" },
+  // ---- 15 山东 (16) ----
+  {  878, "滨州音乐广播", "https://ls.qingting.fm/live/1790837.m3u8" },
+  {  887, "济南音乐广播", "https://ls-hw.qtfm.cn/live/1671/64k.m3u8?format=aac" },
+  {  890, "淄博综合广播", "https://ls-hw.qtfm.cn/live/1678.m3u8" },
+  {  899, "临沂交通广播", "https://m3u8-channel.lytv.tv/nmip-media/audiolive/audio120987/playlist.m3u8" },
+  {  908, "潍坊音乐优生活", "https://ls.qingting.fm/live/4865.m3u8" },
+  {  909, "济南经济广播", "https://live.xmcdn.com/live/800/64.m3u8" },
+  {  915, "青岛音乐体育广播", "https://video11.qtv.com.cn/zhiboytgb-sd/manifest.m3u8" },
+  {  933, "潍坊私家车广播", "https://live.xmcdn.com/live/841/64.m3u8" },
+  {  936, "济南私家车广播", "https://ls.qingting.fm/live/1670.m3u8" },
+  {  950, "山东综合广播", "https://ls-hw.qtfm.cn/live/20234/64k.m3u8" },
+  {  975, "山东文艺广播", "https://ls-hw.qtfm.cn/live/20238/64k.m3u8?format=aac" },
+  {  986, "山东经济广播", "https://ls-hw.qtfm.cn/live/20236/64k.m3u8" },
+  {  991, "山东音乐广播", "https://audiolive302.iqilu.com/sdradioYinyue/sdradio07/playlist.m3u8" },
+  { 1011, "山东交通广播", "https://audiolive302.iqilu.com/sdradioJiaotong/sdradio05/playlist.m3u8" },
+  { 1031, "济南交通广播", "https://ls-hw.qtfm.cn/live/1669.m3u8" },
+  { 1043, "济南故事广播", "https://ls-hw.qtfm.cn/live/1672/64k.m3u8?format=aac" },
+  // ---- 16 河南 (16) ----
+  {  881, "河南音乐广播", "https://stream.hndt.com/live/yinyue/playlist.m3u8" },
+  {  890, "安阳交通广播", "https://ls.qingting.fm/live/2138.m3u8" },
+  {  900, "河南影视广播", "https://stream.hndt.com/live/yingshi/playlist.m3u8" },
+  {  912, "郑州交通广播", "https://live.xmcdn.com/live/474/64.m3u8" },
+  {  918, "郑州文化娱乐广播", "https://ls.qingting.fm/live/1222.m3u8" },
+  {  926, "许昌交通广播", "https://ls.qingting.fm/live/3126629.m3u8" },
+  {  942, "安阳新闻综合广播", "https://ls.qingting.fm/live/4689560.m3u8" },
+  {  944, "郑州音乐广播", "https://ls.qingting.fm/live/4921.m3u8" },
+  {  954, "河南新闻广播", "https://stream.hndt.com/live/xinwen/playlist.m3u8" },
+  {  988, "郑州新闻广播", "https://live.xmcdn.com/live/470/64.m3u8" },
+  {  991, "新乡交通广播", "https://ls.qingting.fm/live/1229.m3u8" },
+  { 1008, "安阳汽车音乐台", "https://ls.qingting.fm/live/2123.m3u8" },
+  { 1032, "河南经济广播", "https://stream.hndt.com/live/jingji/playlist.m3u8" },
+  { 1038, "清丰融媒广播 濮阳经典调频1038", "http://lhttp.qingting.fm/live/5021461/64k.mp3" },
+  { 1041, "河南交通广播", "https://stream.hndt.com/live/jiaotong/playlist.m3u8" },
+  { 1079, "郑州经典广播", "https://ls.qingting.fm/live/1223.m3u8" },
+  // ---- 17 湖北 (8) ----
+  {  890, "襄阳交通广播", "https://ls.qingting.fm/live/1308.m3u8" },
+  {  897, "荆门之声", "https://stream.jmtv.com.cn/aac_xwzhpl/sd/live.m3u8" },
+  {  927, "楚天交通广播", "https://lhttp.qtfm.cn/live/1291/64k.mp3" },
+  {  993, "荆门交通音乐广播", "https://stream.jmtv.com.cn/aac_jtyypl/sd/live.m3u8" },
+  {  998, "湖北经济广播", "https://ls-hw.qtfm.cn/live/1295.m3u8" },
+  { 1026, "公安县广播电台", "https://ls.qingting.fm/live/5063.m3u8" },
+  { 1038, "湖北经典音乐广播", "https://ls-hw.qtfm.cn/live/1296.m3u8" },
+  { 1046, "湖北之声", "https://ls-hw.qtfm.cn/live/1303.m3u8" },
+  // ---- 18 湖南 (12) ----
+  {  881, "益阳交通广播", "https://lhttp-hw.qtfm.cn/live/15318153/64k.mp3" },
+  {  882, "湘潭新闻综合广播 私家车音乐广播", "https://lhttp.qingting.fm/live/15318549/64k.mp3" },
+  {  925, "望城综合广播 长沙925电台", "http://lhttp-hw.qtfm.cn/live/5022076/64k.mp3" },
+  {  955, "湖南金鹰955", "https://rscdn.ajmide.com/r_1700/nglive_1700.m3u8" },
+  {  989, "衡阳新闻广播", "https://live.xmcdn.com/live/1185/64.m3u8" },
+  {  992, "郴州综合广播", "https://ls.qingting.fm/live/76765.m3u8" },
+  { 1017, "长沙城市之声", "https://ls.qingting.fm/live/4237.m3u8" },
+  { 1018, "衡阳交通广播", "https://live.xmcdn.com/live/1181/64.m3u8" },
+  { 1028, "郴州音乐交通广播", "https://ls.qingting.fm/live/86747.m3u8" },
+  { 1050, "长沙新闻广播", "https://ls.qingting.fm/live/4877.m3u8" },
+  { 1056, "衡阳县综合广播", "https://live.ximalaya.com/radio-first-page-app/live/1182/64.m3u8?transcode=ts" },
+  { 1061, "长沙交通音乐广播", "https://ls.qingting.fm/live/3967.m3u8" },
+  // ---- 19 广东 (16) ----
+  {  888, "中山电台快乐888", "https://live.xmcdn.com/live/1191/64.m3u8" },
+  {  904, "五邑旅游频道", "https://ls.qingting.fm/live/3047974.m3u8" },
+  {  907, "惠州音乐广播", "https://ls.qingting.fm/live/2212959.m3u8" },
+  {  914, "广东新闻频道", "https://live.xmcdn.com/live/245/64.m3u8" },
+  {  933, "江门旅游音乐台", "https://ls.qingting.fm/live/1283.m3u8" },
+  {  936, "广东南方生活广播", "https://live.xmcdn.com/live/249/64.m3u8" },
+  {  953, "广东股市广播", "https://ls.qingting.fm/live/4847.m3u8" },
+  {  962, "广州新闻资讯广播台", "https://lhttp.qingting.fm/live/4848/64k.mp3" },
+  {  974, "广东珠江经济台", "https://live.xmcdn.com/live/252/64.m3u8" },
+  {  993, "广东音乐之声", "https://live.xmcdn.com/live/74/64.m3u8" },
+  { 1005, "广州花都广播", "https://ls.qingting.fm/live/1263.m3u8" },
+  { 1027, "广州汽车音乐电台金曲音乐广播", "https://lhttp.qingting.fm/live/20192/64k.mp3" },
+  { 1036, "广东城市之声", "https://ls-hw.qtfm.cn/live/469/64k.m3u8" },
+  { 1052, "广东羊城交通广播", "https://live.xmcdn.com/live/248/64.m3u8" },
+  { 1057, "广东优悦广播(南粤)", "https://live.xmcdn.com/live/255/64.m3u8" },
+  { 1077, "广东文体广播", "https://live.xmcdn.com/live/967/64.m3u8" },
+  // ---- 20 广西 (14) ----
+  {  876, "百色音乐广播", "https://vod.bsyjrb.cn/live/82c95bdd98f2.m3u8" },
+  {  883, "桂林旅游音乐广播", "https://ls-hw.qtfm.cn/live/1760.m3u8" },
+  {  910, "广西新闻910", "http://media.bbrtv.com:1935/live/_definst_/910/playlist.m3u8" },
+  {  930, "广西私家车930", "http://media.bbrtv.com:1935/live/_definst_/930/playlist.m3u8" },
+  {  935, "北海新闻广播", "https://ls.qingting.fm/live/85653.m3u8" },
+  {  950, "广西音乐台", "http://media.bbrtv.com:1935/live/_definst_/950/playlist.m3u8" },
+  {  964, "广西北部湾之声(广西对外广播)", "http://media.bbrtv.com:1935/live/_definst_/bbr/playlist.m3u8" },
+  {  970, "广西女主播电台", "http://media.bbrtv.com:1935/live/_definst_/970/playlist.m3u8" },
+  {  977, "桂林新闻综合广播 真爱调频", "https://ls.qingting.fm/live/1759.m3u8" },
+  {  991, "北海交通音乐广播 BTR", "https://ls-hw.qtfm.cn/live/20211621/64k.m3u8?format=aac" },
+  { 1003, "广西交通台", "http://media.bbrtv.com:1935/live/_definst_/1003/playlist.m3u8" },
+  { 1019, "贵港综合广播 金曲1019", "https://play-a2.quklive.com/live/1763082752100268.m3u8" },
+  { 1052, "百色综合广播", "https://vod.bsyjrb.cn/live/9cb859019bb6.m3u8" },
+  { 1074, "南宁交通音乐广播", "https://ls-hw.qtfm.cn/live/20767/64k.m3u8" },
+  // ---- 21 海南 (7) ----
+  {  886, "海南新闻广播", "https://ls.qingting.fm/live/1861.m3u8" },
+  {  945, "海南音乐广播", "https://ls.qingting.fm/live/4878.m3u8" },
+  { 1006, "海南交通广播", "https://lhttp.qingting.fm/live/4911/64k.mp3" },
+  { 1018, "海口综合广播", "https://live2.hkbtv.cn/live/fm1018.m3u8" },
+  { 1038, "海南国际旅游之声", "https://ls.qingting.fm/live/1862.m3u8" },
+  { 1044, "海口生活广播", "https://live2.hkbtv.cn/live/fm1044.m3u8" },
+  { 1046, "三亚天涯之声", "https://ls.qingting.fm/live/68236.m3u8" },
+  // ---- 22 重庆 (7) ----
+  {  881, "重庆音乐广播", "https://live.xmcdn.com/live/131/64.m3u8" },
+  {  887, "北碚综合广播·重庆嘉陵之声", "https://lhttp-hw.qtfm.cn/live/20211692/64k.mp3" },
+  {  890, "开州之声", "http://183.64.174.171:10124/tlgb.m3u8" },
+  {  938, "重庆都市广播", "https://live.xmcdn.com/live/132/64.m3u8" },
+  {  955, "重庆交通广播", "https://live.xmcdn.com/live/130/64.m3u8" },
+  {  968, "重庆新闻广播", "https://live.xmcdn.com/live/128/64.m3u8" },
+  { 1070, "南川人民广播电台", "https://ls.qingting.fm/live/5116983.m3u8" },
+  // ---- 23 四川 (16) ----
+  {  882, "成都故事广播", "https://livecdn.pull.cdbs.com.cn/live/fm882/playlist.m3u8" },
+  {  908, "自贡文化旅游广播", "https://ls-hw.qtfm.cn/live/20529/64k.m3u8" },
+  {  914, "成都交通文艺广播", "https://livecdn.pull.cdbs.com.cn/live/fm914/playlist.m3u8" },
+  {  946, "成都文化休闲广播", "https://livecdn.pull.cdbs.com.cn/live/fm946/playlist.m3u8" },
+  {  954, "四川民族广播", "https://ls-hw.qtfm.cn/live/1115/64k.m3u8?format=aac" },
+  {  977, "自贡综合广播", "https://ls-hw.qtfm.cn/live/20207784/64k.m3u8" },
+  {  980, "安岳柠都之声", "https://ls.qingting.fm/live/3644391.m3u8" },
+  {  981, "四川综合广播", "https://ls-hw.qtfm.cn/live/4906.m3u8" },
+  {  998, "成都新闻广播", "https://livecdn.pull.cdbs.com.cn/live/fm998/playlist.m3u8" },
+  { 1005, "乐山音乐交通广播", "https://ls-hw.qtfm.cn/live/4864/64k.m3u8?format=aac" },
+  { 1017, "四川交通广播", "https://live.xmcdn.com/live/752/64.m3u8" },
+  { 1022, "达州综合广播", "https://ls-hw.qtfm.cn/live/5022394/64k.m3u8" },
+  { 1026, "四川城市之音", "https://live.xmcdn.com/live/755/64.m3u8" },
+  { 1027, "广元新闻综合广播", "http://3g.dzsm.com/streamer/audio1.m3u8" },
+  { 1038, "泸州音乐广播", "https://live.cms.luzhoubs.com/audio/s10001-fm1038/index.m3u8" },
+  { 1056, "成都经济广播", "https://livecdn.pull.cdbs.com.cn/live/fm1056/playlist.m3u8" },
+  // ---- 24 贵州 (7) ----
+  {  883, "黔西南交通旅游广播", "https://ls.qingting.fm/live/5046.m3u8" },
+  {  889, "贵阳新闻广播", "https://live.xmcdn.com/live/365/64.m3u8" },
+  {  916, "贵州音乐广播", "https://ls.qingting.fm/live/23937.m3u8" },
+  {  946, "贵州综合广播", "https://satellitepull.cnr.cn/live/wx32gzwxwzhgb/playlist.m3u8" },
+  {  952, "贵州交通广播", "https://ls.qingting.fm/live/23927.m3u8" },
+  {  989, "贵州经济广播", "https://ls.qingting.fm/live/23935.m3u8" },
+  { 1079, "黔西南金州之声", "https://ls.qingting.fm/live/5045.m3u8" },
+  // ---- 25 云南 (7) ----
+  {  887, "云南经济广播", "https://gbw.ynradio.cn/radio/jjgb.stream/playlist.m3u8" },
+  {  918, "云南交通广播", "https://gbw.ynradio.cn/radio/jtgb.stream/playlist.m3u8" },
+  {  954, "昆明汽车广播", "https://live.xmcdn.com/live/906/64.m3u8" },
+  {  970, "云南音乐广播", "https://gbw.ynradio.cn/radio/yygb.stream/playlist.m3u8" },
+  {  987, "保山综合广播", "https://ls.qingting.fm/live/3702178.m3u8" },
+  { 1008, "昆明阳光频率", "https://live.xmcdn.com/live/910/64.m3u8" },
+  { 1058, "云南新闻广播", "https://gbw.ynradio.cn/radio/xwgb.stream/playlist.m3u8" },
+  // ---- 26 西藏 (4) ----
+  {  914, "拉萨人民广播电台", "https://ls.qingting.fm/live/3244137.m3u8" },
+  {  933, "西藏汉语广播", "https://satellitepull.cnr.cn/live/wxxzhygb/playlist.m3u8?wsSession=d8b4488aebb72eb396f72a83-174700937926481&wsIPSercert=5bb043949891952939522be8c9bd5410" },
+  { 1016, "西藏藏语广播", "https://satellitepull.cnr.cn/live/wxxzzygb/playlist.m3u8?wsSession=51c2a224185caba966715acd-174700996678387&wsIPSercert=5bb043949891952939522be8c9bd5410" },
+  { 1030, "西藏康巴话广播", "https://satellitepull.cnr.cn/live/wxxzzykbfy/playlist.m3u8?wsSession=6136affdc49091afe49e248f-174701006672980&wsIPSercert=5bb043949891952939522be8c9bd5410" },
+  // ---- 27 陕西 (11) ----
+  {  896, "陕西汽车调频", "https://ls.qingting.fm/live/1603.m3u8" },
+  {  900, "陕西农村广播", "https://ls.qingting.fm/live/1602.m3u8" },
+  {  916, "陕西交通广播", "https://ls.qingting.fm/live/1601.m3u8" },
+  {  931, "西安音乐广播", "https://stream3.xiancity.cn/4/sd/live.m3u8" },
+  {  950, "西安新闻广播", "https://stream3.xiancity.cn/1/sd/live.m3u8" },
+  {  988, "陕西音乐广播", "https://ls.qingting.fm/live/4873.m3u8" },
+  { 1007, "咸阳城市之声", "https://ls.qingting.fm/live/3559664.m3u8" },
+  { 1024, "西安综艺广播", "https://stream3.xiancity.cn/3/sd/live.m3u8" },
+  { 1043, "西安交通广播", "https://stream3.xiancity.cn/5/sd/live.m3u8" },
+  { 1055, "陕西青少广播", "https://live.xmcdn.com/live/870/64.m3u8" },
+  { 1066, "陕西新闻广播", "https://ls.qingting.fm/live/1600.m3u8" },
+  // ---- 28 甘肃 (8) ----
+  {  899, "武威新闻综合广播", "https://play.kankanlive.com/live/1664439917433940.m3u8" },
+  {  922, "甘肃农村广播", "https://rscdn.ajmide.com/r_1246/nglive_1246.m3u8" },
+  {  952, "庆阳新闻综合广播", "https://play.kankanlive.com/live/1712564707088949.m3u8" },
+  {  961, "甘肃新闻综合广播", "https://rscdn.ajmide.com/r_1249/nglive_1249.m3u8" },
+  {  995, "兰州交通音乐广播", "https://liveplus.lzr.com.cn/aac_jtyy/HD/live.m3u8" },
+  { 1008, "兰州生活文艺广播", "https://liveplus.lzr.com.cn/aac_shwy/HD/live.m3u8" },
+  { 1015, "酒泉综合广播", "https://play.kankanlive.com/live/1743389402991299.m3u8" },
+  { 1035, "甘肃交通广播", "https://rscdn.ajmide.com/r_1224/nglive_1224.m3u8" },
+  // ---- 29 青海 (5) ----
+  {  903, "青海经济生活广播", "https://lhttp.qtfm.cn/live/5008/64k.mp3" },
+  {  956, "西宁新闻综合广播", "http://lhttp.qingting.fm/live/5022282/64k.mp3" },
+  {  972, "青海交通音乐广播", "https://ls.qingting.fm/live/5009.m3u8" },
+  {  989, "青海新闻综合广播", "https://lhttp-hw.qtfm.cn/live/20063/64k.mp3" },
+  { 1043, "西宁交通文艺广播", "https://lhttp.qtfm.cn/live/5022283/64k.mp3" },
+  // ---- 30 宁夏 (4) ----
+  {  950, "银川都市经济广播", "https://rscdn.ajmide.com/r_1284/nglive_1284.m3u8" },
+  {  984, "宁夏交通广播", "https://lhttp-hw.qtfm.cn/live/1840/64k.mp3" },
+  { 1047, "宁夏音乐广播", "https://live.xmcdn.com/live/1878/64.m3u8" },
+  { 1061, "宁夏新闻广播", "https://satellitepull.cnr.cn/live/wxnxxwgb/playlist.m3u8?wsSession=d8b4488aebb72eb396f72a83-174701144043039&wsIPSercert=5bb043949891952939522be8c9bd5410" },
+  // ---- 31 新疆 (9) ----
+  {  907, "克拉玛依维吾尔语综合广播", "https://live-news.kelamayi.com.cn/hls/k907/index.m3u8" },
+  {  924, "新疆民生广播", "https://lhttp.qtfm.cn/live/1919/64k.mp3" },
+  {  926, "克拉玛依汉语综合广播", "https://live-news.kelamayi.com.cn/hls/k926/index.m3u8" },
+  {  929, "新疆私家车广播", "https://ls.qingting.fm/live/1909.m3u8" },
+  {  949, "新疆交通广播", "https://live.xmcdn.com/live/987/64.m3u8" },
+  {  971, "克拉玛依音乐广播", "https://live-news.kelamayi.com.cn/hls/k971/index.m3u8" },
+  { 1028, "新疆故事广播", "https://lhttp.qingting.fm/live/20639/64k.mp3" },
+  { 1039, "新疆音乐广播", "https://live.ximalaya.com/radio-first-page-app/live/1364/64.m3u8?transcode=ts" },
+  { 1053, "VOK 库尔勒梨城之声", "https://lhttp-hw.qtfm.cn/live/20212425/64k.mp3" },
 };
-const uint8_t RADIO_STATION_COUNT = (uint8_t)(sizeof(RADIO_STATIONS) / sizeof(RADIO_STATIONS[0]));
+struct RadioRegion {
+  const char* name;   // 地区名（UTF-8）
+  uint16_t first;     // RADIO_STATIONS 起始下标
+  uint16_t count;     // 该地区电台数量
+};
+static const RadioRegion RADIO_REGIONS[] = {
+  { "北京", 0, 14 },
+  { "全国", 14, 8 },
+  { "天津", 22, 5 },
+  { "河北", 27, 16 },
+  { "山西", 43, 14 },
+  { "内蒙古", 57, 11 },
+  { "辽宁", 68, 16 },
+  { "吉林", 84, 16 },
+  { "黑龙江", 100, 10 },
+  { "上海", 110, 13 },
+  { "江苏", 123, 16 },
+  { "浙江", 139, 16 },
+  { "安徽", 155, 14 },
+  { "福建", 169, 7 },
+  { "江西", 176, 10 },
+  { "山东", 186, 16 },
+  { "河南", 202, 16 },
+  { "湖北", 218, 8 },
+  { "湖南", 226, 12 },
+  { "广东", 238, 16 },
+  { "广西", 254, 14 },
+  { "海南", 268, 7 },
+  { "重庆", 275, 7 },
+  { "四川", 282, 16 },
+  { "贵州", 298, 7 },
+  { "云南", 305, 7 },
+  { "西藏", 312, 4 },
+  { "陕西", 316, 11 },
+  { "甘肃", 327, 8 },
+  { "青海", 335, 5 },
+  { "宁夏", 340, 4 },
+  { "新疆", 344, 9 },
+};
+// v5.11.3：总台数可能超过 255，改为 uint16_t；单地区台数 / 序号仍为小整数（uint8_t 范围内的 stationCount）
+const uint16_t RADIO_STATION_COUNT = (uint16_t)(sizeof(RADIO_STATIONS) / sizeof(RADIO_STATIONS[0]));
+const uint8_t RADIO_REGION_COUNT = (uint8_t)(sizeof(RADIO_REGIONS) / sizeof(RADIO_REGIONS[0]));
 
 bool     radioOn = false;                        // NVS radioOn：电台播放总开关（后台保持，切页 / 菜单不停止）
+uint8_t  radioRegion = 0;                        // v5.11.3：NVS radioRegion：当前电台地区 0..RADIO_REGION_COUNT-1（默认 0 = 北京）
 uint16_t radioFreqX10 = RADIO_FREQ_DEFAULT_X10;  // NVS radioFreq：当前频率 ×10（875..1080）
 uint8_t  radioStyle = 0;                         // NVS radioStyle：主题界面 0..RADIO_STYLE_COUNT-1
-uint8_t  radioVolume = RADIO_VOL_DEFAULT;        // NVS radioVol：电脑端电台音量 0..100
+uint8_t  radioVolume = RADIO_VOL_DEFAULT;        // NVS radioVol：电脑音量 = Windows 默认播放设备系统主音量 0..100（pc-agent 双向同步）
 uint8_t  radioPcState = 0;                       // pc-agent 回传：0 空闲/已停止 1 连接中 2 播放中 3 出错
 uint32_t radioPcStateAt = 0;                     // 最近一次状态变化 / 回传时间（millis）
 char     radioPcMsg[48] = "";                    // pc-agent 回传的错误 / 状态说明
@@ -1919,21 +2359,34 @@ const char* radioKeyActionNameCn(int code) {
     default: return "";
   }
 }
+// v5.11.3：地区电台目录辅助函数（radioStationIdx 返回当前地区内的局部序号；自动选台 / 频率匹配均限定在当前地区）
+static int radioRegionCount(uint8_t region) {
+  return (region < RADIO_REGION_COUNT) ? (int)RADIO_REGIONS[region].count : 0;
+}
+static const RadioStation* radioStationAt(int idx) {
+  if (idx < 0 || idx >= radioRegionCount(radioRegion)) return nullptr;
+  return &RADIO_STATIONS[RADIO_REGIONS[radioRegion].first + idx];
+}
 static int radioStationIdx() {
-  for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
-    if (RADIO_STATIONS[i].freqX10 == radioFreqX10) return i;
+  const int cnt = radioRegionCount(radioRegion);
+  const int first = (int)RADIO_REGIONS[radioRegion].first;
+  for (int i = 0; i < cnt; i++) {
+    if (RADIO_STATIONS[first + i].freqX10 == radioFreqX10) return i;
   }
   return -1;
 }
-static bool radioFreqHasStation(uint16_t f) {
-  for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
-    if (RADIO_STATIONS[i].freqX10 == f) return true;
+static bool radioFreqHasStationIn(uint8_t region, uint16_t f) {
+  if (region >= RADIO_REGION_COUNT) return false;
+  const int first = (int)RADIO_REGIONS[region].first;
+  const int cnt = (int)RADIO_REGIONS[region].count;
+  for (int i = 0; i < cnt; i++) {
+    if (RADIO_STATIONS[first + i].freqX10 == f) return true;
   }
   return false;
 }
 static const char* radioStationName() {
-  const int idx = radioStationIdx();
-  return idx >= 0 ? RADIO_STATIONS[idx].name : "无电台";
+  const RadioStation* s = radioStationAt(radioStationIdx());
+  return s ? s->name : "无电台";
 }
 static const char* radioPcStateName(uint8_t st) {
   switch (st) {
@@ -1973,18 +2426,54 @@ void radioApplyFreq(uint16_t f) {
   radioFormatFreq(fb, sizeof(fb));
   txEventf("RADIO:FREQ=%s", fb);
 }
-static uint16_t radioSeekTarget(int dir) {
-  const int n = (int)RADIO_STATION_COUNT;
-  if (n <= 0) return radioFreqX10;
+// v5.11.3：切换电台地区（持久化 NVS radioRegion；autoSeek=true 时自动调到新地区里最接近当前频率的电台）
+static uint16_t radioRegionNearestFreq(uint8_t region, uint16_t f);
+void radioSetRegion(uint8_t region, bool autoSeek) {
+  if (region >= RADIO_REGION_COUNT) region = 0;
+  const bool regionChanged = (region != radioRegion);
+  const uint16_t newF = autoSeek ? radioRegionNearestFreq(region, radioFreqX10) : radioFreqX10;
+  if (!regionChanged && newF == radioFreqX10) return;
+  radioRegion = region;
+  prefs.putUChar("radioRegion", radioRegion);
+  txEventf("RADIO:REGION=%u", (unsigned)radioRegion);
+  if (newF != radioFreqX10) {
+    radioApplyFreq(newF);
+  } else {
+    radioPcState = (radioOn && radioStationIdx() >= 0) ? 1 : 0;
+    radioPcStateAt = millis();
+    radioPcMsg[0] = '\0';
+    radioMarkDirty();
+  }
+}
+// v5.11.3：在指定地区内找下一台 / 上一台（严格大于 / 小于 from，越界回绕到首 / 尾台）
+static uint16_t radioSeekTargetIn(uint8_t region, uint16_t from, int dir) {
+  if (region >= RADIO_REGION_COUNT) return from;
+  const int first = (int)RADIO_REGIONS[region].first;
+  const int n = (int)RADIO_REGIONS[region].count;
+  if (n <= 0) return from;
   int target = -1;
   if (dir >= 0) {
-    for (int i = 0; i < n; i++) { if (RADIO_STATIONS[i].freqX10 > radioFreqX10) { target = i; break; } }
+    for (int i = 0; i < n; i++) { if (RADIO_STATIONS[first + i].freqX10 > from) { target = i; break; } }
     if (target < 0) target = 0;
   } else {
-    for (int i = n - 1; i >= 0; i--) { if (RADIO_STATIONS[i].freqX10 < radioFreqX10) { target = i; break; } }
+    for (int i = n - 1; i >= 0; i--) { if (RADIO_STATIONS[first + i].freqX10 < from) { target = i; break; } }
     if (target < 0) target = n - 1;
   }
-  return RADIO_STATIONS[target].freqX10;
+  return RADIO_STATIONS[first + target].freqX10;
+}
+static uint16_t radioSeekTarget(int dir) {
+  return radioSeekTargetIn(radioRegion, radioFreqX10, dir);
+}
+// v5.11.3：切地区时选台——新地区有当前频率则保持；否则取第一个 ≥ 当前频率的电台；都不满足则回绕到该地区第一个电台
+static uint16_t radioRegionNearestFreq(uint8_t region, uint16_t f) {
+  if (region >= RADIO_REGION_COUNT) return f;
+  const int first = (int)RADIO_REGIONS[region].first;
+  const int n = (int)RADIO_REGIONS[region].count;
+  if (n <= 0) return f;
+  for (int i = 0; i < n; i++) {
+    if (RADIO_STATIONS[first + i].freqX10 >= f) return RADIO_STATIONS[first + i].freqX10;
+  }
+  return RADIO_STATIONS[first].freqX10;
 }
 void radioSeekStation(int dir) {
   radioApplyFreq(radioSeekTarget(dir));
@@ -3731,7 +4220,7 @@ void processEncoderRotation(uint32_t now) {
   if (inClockTool) return;
 
   // v5.11.0 / v5.11.1：收音机页编码器旋转——默认调频段（每格 ±0.1MHz，87.5 / 108.0 钳制，调谐后 pc-agent 自动切台）；
-  // 单击编码器切到「调音量」模式后旋转改为调音量（每格 ±2%，0..100 钳制，写 NVS radioVol，pc-agent 同步电脑端音量），
+  // 单击编码器切到「调音量」模式后旋转改为调音量（每格 ±2%，0..100 钳制，写 NVS radioVol，pc-agent 写入电脑默认播放设备系统主音量），
   // 再单击编码器切回调频段。
   if (radioPageTune) {
     int steps = detents;
@@ -4199,7 +4688,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":9,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"radio-region\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -4296,18 +4785,28 @@ void cmdInfo() {
 #endif
     j += ",\"rgbShare\":\""; j += share; j += "\"";
   }
-  // v5.11.0：收音机 FM（主题列表 / 电台表：频率为北京地区真实 FM 频率，严格位于 87.5–108.0MHz 合法广播频段）
+  // v5.11.0：收音机 FM（主题列表 / 电台表：频率严格位于 87.5–108.0MHz 合法广播频段）
+  // v5.11.3：全国 32 个电台地区——radioRegions 返回全部地区 {id,name,count}，radioStations 仅返回当前地区电台（id 为地区内序号）
   j += ",\"radioStyles\":[";
   for (int i = 0; i < (int)RADIO_STYLE_COUNT; i++) {
     if (i) j += ",";
     j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += radioStyleNameCn(i); j += "\"}";
   }
-  j += "],\"radioStations\":[";
-  for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
+  j += "],\"radioRegion\":"; j += String((int)radioRegion);
+  j += ",\"radioRegionName\":\""; j += RADIO_REGIONS[radioRegion].name; j += "\"";
+  j += ",\"radioRegions\":[";
+  for (int i = 0; i < (int)RADIO_REGION_COUNT; i++) {
     if (i) j += ",";
-    const uint16_t f = RADIO_STATIONS[i].freqX10;
+    j += "{\"id\":"; j += String(i); j += ",\"name\":\""; j += RADIO_REGIONS[i].name; j += "\",\"count\":"; j += String((int)RADIO_REGIONS[i].count); j += "}";
+  }
+  j += "],\"radioStations\":[";
+  for (int i = 0; i < radioRegionCount(radioRegion); i++) {
+    if (i) j += ",";
+    const RadioStation* st = radioStationAt(i);
+    if (!st) continue;
+    const uint16_t f = st->freqX10;
     j += "{\"id\":"; j += String(i); j += ",\"freq\":"; j += String((int)(f / 10)); j += "."; j += String((int)(f % 10));
-    j += ",\"freqX10\":"; j += String((int)f); j += ",\"name\":\""; j += RADIO_STATIONS[i].name; j += "\"}";
+    j += ",\"freqX10\":"; j += String((int)f); j += ",\"name\":\""; j += st->name; j += "\"}";
   }
   j += "],\"radioBand\":[87.5,108.0],\"radioStep\":0.1";
   // v5.11.0：收音机控制动作（按键动作编号 38..42；保持 builtinActions=18 / 自定义动作 18..37 不变）
@@ -4690,7 +5189,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..8|status|pc|weather|anim|net|game|music|clock|radio|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|-1..8|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | TIME? | TIME epoch=1700000000..2500000000 | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..8|status|pc|weather|anim|net|game|music|clock|radio|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|-1..8|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;region=0..31|next|prev;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | TIME? | TIME epoch=1700000000..2500000000 | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -12571,7 +13070,8 @@ static uint16_t radioStatusColor() {
 
 static void drawRadioPage(uint32_t now) {
   const int idx = radioStationIdx();
-  const char* stName = (idx >= 0) ? RADIO_STATIONS[idx].name : "无电台";
+  const RadioStation* stCur = radioStationAt(idx);   // v5.11.3：当前地区内电台
+  const char* stName = stCur ? stCur->name : "无电台";
   const char* stShort = radioStateShortCn();
   const uint16_t stCol = radioStatusColor();
   const bool playing = (radioOn && idx >= 0 && radioPcState == 2);
@@ -12618,9 +13118,12 @@ static void drawRadioPage(uint32_t now) {
       const bool major = (f % 10 == 0);
       ui->fillRect(tx, 78 - (major ? 5 : 2), 1, major ? 6 : 3, major ? cyan : rgb565(42, 74, 110));
     }
-    for (int i = 0; i < (int)RADIO_STATION_COUNT; i++) {
-      const int mx = radioFreqToX(RADIO_STATIONS[i].freqX10, sx, sw - 1);
-      const bool tuned = (RADIO_STATIONS[i].freqX10 == radioFreqX10);
+    // v5.11.3：刻度点只显示当前地区电台
+    for (int i = 0; i < radioRegionCount(radioRegion); i++) {
+      const RadioStation* st = radioStationAt(i);
+      if (!st) continue;
+      const int mx = radioFreqToX(st->freqX10, sx, sw - 1);
+      const bool tuned = (st->freqX10 == radioFreqX10);
       ui->fillRect(mx - 1, 81, 3, tuned ? 4 : 2, tuned ? amber : rgb565(58, 96, 136));
     }
     const int px = radioFreqToX(radioFreqX10, sx, sw - 1);
@@ -16391,8 +16894,9 @@ enum MenuItem : uint8_t {
   MI_RADIOTOGGLE, // v5.11.0：电台开关（播放 / 停止）
   MI_RADIOPREV,   // v5.11.0：上一电台（按电台表循环）
   MI_RADIONEXT,   // v5.11.0：下一电台（按电台表循环）
+  MI_RADIOREGION, // v5.11.3：电台地区（短按循环 32 个地区，自动调到新地区最接近当前频率的电台）
   MI_RADIOSTYLE,  // v5.11.0：电台主题界面（短按循环 4 种）
-  MI_RADIOVOL,    // v5.11.0：电台音量 0..100（编辑模式）
+  MI_RADIOVOL,    // v5.11.0：电脑音量（v5.11.3 起 = 电脑系统输出音量 / 默认播放设备主音量）0..100（编辑模式）
   MI_CLEARANIM,   // 清除自定义动画
   MI_FACTORY,     // 恢复出厂设置（确认框）
   MI_EXIT,        // 退出菜单
@@ -16408,7 +16912,7 @@ static const int MENU_ROW_H = 15;
 static const uint8_t FULL_MENU_ITEMS[] = {
   MI_PAGE, MI_SECOND, MI_AUTO, MI_BRIGHT, MI_WIFI, MI_WEATHER, MI_WXSTYLE, MI_REFRESH, MI_BOOTANIM,
   MI_SOUND, MI_LED, MI_RGBMODE, MI_RGBMUSIC, MI_RGBBRIGHT, MI_RGBCOLOR, MI_ANIM, MI_CLOCKSTYLE, MI_CLOCKBEEP, MI_CDSET, MI_CDSTYLE, MI_SWSTYLE, MI_ALARMSTYLE,
-  MI_ALARM, MI_CLOCKINFO, MI_MUSICSTYLE, MI_PCSTYLE, MI_NETSTYLE, MI_RADIOTOGGLE, MI_RADIOPREV, MI_RADIONEXT, MI_RADIOSTYLE, MI_RADIOVOL,
+  MI_ALARM, MI_CLOCKINFO, MI_MUSICSTYLE, MI_PCSTYLE, MI_NETSTYLE, MI_RADIOTOGGLE, MI_RADIOPREV, MI_RADIONEXT, MI_RADIOREGION, MI_RADIOSTYLE, MI_RADIOVOL,
   MI_CLEARANIM, MI_FACTORY, MI_EXIT
 };
 static const int FULL_MENU_COUNT = (int)(sizeof(FULL_MENU_ITEMS) / sizeof(FULL_MENU_ITEMS[0]));
@@ -16460,8 +16964,9 @@ static const char* menuLabel(int i) {
     case MI_RADIOTOGGLE: return "电台开关";
     case MI_RADIOPREV:   return "上一电台";
     case MI_RADIONEXT:   return "下一电台";
+    case MI_RADIOREGION: return "电台地区";
     case MI_RADIOSTYLE:  return "电台主题";
-    case MI_RADIOVOL:    return "电台音量";
+    case MI_RADIOVOL:    return "电脑音量";
     case MI_CLEARANIM: return "清除自定义动画";
     case MI_FACTORY:   return "恢复出厂设置";
     case MI_MORE:      return "全部设置";
@@ -16558,6 +17063,7 @@ static void menuItemValue(int idx, char* out, size_t n, uint16_t& col) {
       col = C_ORANGE;
       break;
     }
+    case MI_RADIOREGION: strlcpy(out, RADIO_REGIONS[radioRegion].name, n); col = C_ORANGE; break;
     case MI_RADIOSTYLE: strlcpy(out, radioStyleNameCn(radioStyle), n); col = C_ORANGE; break;
     case MI_RADIOVOL:   snprintf(out, n, "%d%%", (int)radioVolume); col = C_CYAN; break;
     case MI_MUSICSTYLE: strlcpy(out, musicStyleNameCn(musicStyle), n); col = rgb565(255, 130, 190); break;
@@ -16823,7 +17329,7 @@ static void drawMenuEdit() {
   // v5.10.6：editTarget 0 = 背光亮度，2 = RGB 亮度；v5.11.0：3 = 电台音量（共用同一亮度编辑界面）
   const bool rgbEdit = (editTarget == 2);
   const bool radioEdit = (editTarget == 3);
-  drawMenuHeader(radioEdit ? "电台音量" : (rgbEdit ? "RGB 亮度" : "背光亮度"), "", C_PURPLE);
+  drawMenuHeader(radioEdit ? "电脑音量" : (rgbEdit ? "RGB 亮度" : "背光亮度"), "", C_PURPLE);
   drawCard(24, 26, 112, 44, C_CARD, C_LINE, 6);
   char vb[16];
   snprintf(vb, sizeof(vb), "%d%%", editValue);
@@ -16843,7 +17349,7 @@ static void drawMenuEdit() {
   drawBar(18, 78, 124, 9, editValue, editValue < 30 ? C_ORANGE : C_CYAN);
   drawCn(20, 91, "0", C_HINT, editBg);
   drawCn(140, 91, "100", C_HINT, editBg, lgfx::textdatum_t::top_right);
-  drawCn(TFT_WIDTH / 2, 101, radioEdit ? "旋转调节电台音量" : (rgbEdit ? "旋转调节 RGB 亮度" : "旋转调节亮度"), C_DIM, editBg, lgfx::textdatum_t::middle_center);
+  drawCn(TFT_WIDTH / 2, 101, radioEdit ? "旋转调节电脑音量" : (rgbEdit ? "旋转调节 RGB 亮度" : "旋转调节亮度"), C_DIM, editBg, lgfx::textdatum_t::middle_center);
   drawHintCenter("短按保存 · 长按取消", C_DIM, C_HEADER);
 }
 
@@ -17110,8 +17616,9 @@ void quickOpen(int page) {
       add(MI_CLOCKBEEP); add(MI_CLOCKINFO); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
       break;
     case DPAGE_RADIO:
-      // v5.11.0：收音机页快捷设置（长按编码器打开）：电台开关 / 上下台 / 主题 / 音量 / 页面 / 副屏常驻 / 全部设置
-      add(MI_RADIOTOGGLE); add(MI_RADIOPREV); add(MI_RADIONEXT); add(MI_RADIOSTYLE); add(MI_RADIOVOL);
+      // v5.11.0：收音机页快捷设置（长按编码器打开）：电台开关 / 上下台 / 地区 / 主题 / 音量 / 页面 / 副屏常驻 / 全部设置
+      // v5.11.3：新增「电台地区」
+      add(MI_RADIOTOGGLE); add(MI_RADIOPREV); add(MI_RADIONEXT); add(MI_RADIOREGION); add(MI_RADIOSTYLE); add(MI_RADIOVOL);
       add(MI_PAGE); add(MI_SECOND); add(MI_MORE); add(MI_EXIT);
       break;
     default:
@@ -17234,7 +17741,7 @@ void menuRotate(int dir) {
         rgbLastOutValid = false;
         rgbNextSendAt = 0;
       } else if (editTarget == 3) {
-        // v5.11.0：电台音量实时预览（立即保存到 NVS，pc-agent 下一次轮询自动应用；长按恢复原值）
+        // v5.11.0/v5.11.3：电脑音量实时预览（立即保存到 NVS，pc-agent 下一次轮询写入电脑系统音量；长按恢复原值）
         editValue = clampInt(editValue + dir * 5, 0, 100);
         radioSetVolume(editValue);
       } else {
@@ -17526,6 +18033,14 @@ static void menuActivate() {
       menuSetToast(tb);
       break;
     }
+    case MI_RADIOREGION: {
+      // v5.11.3：短按循环切换电台地区（自动调到新地区里最接近当前频率的电台）
+      radioSetRegion((uint8_t)(((int)radioRegion + 1) % (int)RADIO_REGION_COUNT), true);
+      char tb[48];
+      snprintf(tb, sizeof(tb), "电台地区: %s", RADIO_REGIONS[radioRegion].name);
+      menuSetToast(tb);
+      break;
+    }
     case MI_RADIOSTYLE: {
       radioSetStyle((int)radioStyle + 1);
       char tb[48];
@@ -17637,7 +18152,7 @@ void menuShortPress() {
         menuSetToast("RGB 亮度已保存");
       } else if (editTarget == 3) {
         radioSetVolume(clampInt(editValue, 0, 100));
-        menuSetToast("电台音量已保存");
+        menuSetToast("电脑音量已保存");
       } else {
         disp.brightness = (uint8_t)clampInt(editValue, 0, 100);
         displayApplyBrightness();
@@ -18023,8 +18538,12 @@ void displayLoadSettings() {
     secondInvert = prefs.getBool("dispInv2", false);
   }
   // v5.11.0：收音机 FM（旧版本无键时默认关闭 / 106.1MHz 中国之声 / 主题 0 / 音量 80）
+  // v5.11.3：新增 NVS radioRegion（地区序号 0..RADIO_REGION_COUNT-1，默认 0 = 北京，旧版本升级后保持原北京电台设置）
   radioOn = prefs.getBool("radioOn", false);
   {
+    uint8_t rr = prefs.getUChar("radioRegion", 0);
+    if (rr >= RADIO_REGION_COUNT) rr = 0;
+    radioRegion = rr;
     uint16_t rf = prefs.getUShort("radioFreq", RADIO_FREQ_DEFAULT_X10);
     if (rf < RADIO_FREQ_MIN_X10 || rf > RADIO_FREQ_MAX_X10) rf = RADIO_FREQ_DEFAULT_X10;
     radioFreqX10 = rf;
@@ -19805,6 +20324,8 @@ void cmdDispQuery() {
   j += ",\"radioOn\":"; j += radioOn ? "true" : "false";
   j += ",\"radioFreq\":"; { char rb[10]; radioFormatFreq(rb, sizeof(rb)); j += rb; }
   j += ",\"radioStation\":\""; j += jsonEscape(radioStationName()); j += "\"";
+  j += ",\"radioRegion\":"; j += String((int)radioRegion);
+  j += ",\"radioRegionName\":\""; j += RADIO_REGIONS[radioRegion].name; j += "\"";
   j += ",\"radioStyle\":"; j += String((int)radioStyle);
   j += ",\"radioStyleName\":\""; j += radioStyleNameCn(radioStyle); j += "\"";
   j += ",\"radioVolume\":"; j += String((int)radioVolume);
@@ -20245,18 +20766,23 @@ void cmdDisp(const String& args) {
 // ================= v5.11.0 收音机 FM 串口命令：RADIO? / RADIO ... / RADIOSTAT ... =================
 void cmdRadioQuery() {
   const int idx = radioStationIdx();
+  const RadioStation* st = radioStationAt(idx);
   String j;
-  j.reserve(1200);
+  j.reserve(1280);
   j = "{\"on\":"; j += radioOn ? "true" : "false";
   j += ",\"bandMin\":87.5,\"bandMax\":108.0,\"step\":0.1";
   char fb[10];
   radioFormatFreq(fb, sizeof(fb));
   j += ",\"freq\":"; j += fb;
   j += ",\"freqX10\":"; j += String((int)radioFreqX10);
-  j += ",\"station\":\""; j += (idx >= 0) ? jsonEscape(RADIO_STATIONS[idx].name) : ""; j += "\"";
+  // v5.11.3：当前地区与地区内电台序号 / 数量（stationIdx / stationCount 均为当前地区内局部值）
+  j += ",\"region\":"; j += String((int)radioRegion);
+  j += ",\"regionName\":\""; j += RADIO_REGIONS[radioRegion].name; j += "\"";
+  j += ",\"regionCount\":"; j += String((int)RADIO_REGION_COUNT);
+  j += ",\"station\":\""; j += st ? jsonEscape(st->name) : ""; j += "\"";
   j += ",\"stationIdx\":"; j += String(idx);
-  j += ",\"stationCount\":"; j += String((int)RADIO_STATION_COUNT);
-  j += ",\"url\":\""; j += (idx >= 0) ? jsonEscape(RADIO_STATIONS[idx].url) : ""; j += "\"";
+  j += ",\"stationCount\":"; j += String(radioRegionCount(radioRegion));
+  j += ",\"url\":\""; j += st ? jsonEscape(st->url) : ""; j += "\"";
   j += ",\"style\":"; j += String((int)radioStyle);
   j += ",\"styleName\":\""; j += radioStyleNameCn(radioStyle); j += "\"";
   j += ",\"styleCount\":"; j += String((int)RADIO_STYLE_COUNT);
@@ -20270,11 +20796,13 @@ void cmdRadioQuery() {
   txJson(j);
 }
 
-// RADIO on=0|1;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100
-// 频率严格限制在合法 FM 广播频段 87.5–108.0MHz（步进 0.1MHz），越界返回 ERR:bad freq；任一字段非法时整条命令不生效
+// RADIO on=0|1;region=0..31|next|prev;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100
+// v5.11.3：新增 region（地区 0..31 / next / prev；可与 on/freq/style/vol 同条组合：先切地区，再按新地区处理频率动作；
+// 只给 region 时自动调到新地区里最接近当前频率的电台）。频率严格限制在合法 FM 广播频段 87.5–108.0MHz（步进 0.1MHz），
+// 越界返回 ERR:bad freq；非法地区 ERR:bad region；on=1 但最终频率在该地区没有电台时 ERR:no station；任一字段非法时整条命令不生效。
 void cmdRadio(const String& args) {
-  KvPair kv[6];
-  const int n = parsePairs(args, kv, 6);
+  KvPair kv[8];
+  const int n = parsePairs(args, kv, 8);
   if (!n) { txErr("empty"); return; }
   bool newOn = radioOn;
   bool onGiven = false;
@@ -20283,6 +20811,8 @@ void cmdRadio(const String& args) {
   bool styleNext = false, stylePrev = false;
   int newVol = (int)radioVolume;
   bool volGiven = false;
+  int regionSel = (int)radioRegion;
+  bool regionGiven = false, regionNext = false, regionPrev = false;
   enum RadioFreqAct { RF_NONE, RF_SET, RF_UP, RF_DOWN, RF_NEXT, RF_PREV };
   RadioFreqAct fAct = RF_NONE;
   uint16_t fSet = radioFreqX10;
@@ -20296,6 +20826,16 @@ void cmdRadio(const String& args) {
       else if (lv == "0" || lv == "false" || lv == "off" || lv == "stop") newOn = false;
       else { txErr("bad on"); return; }
       onGiven = true;
+    } else if (k == "region" || k == "area") {
+      String lv = v; lv.toLowerCase();
+      if (lv == "next") { regionNext = true; regionGiven = true; }
+      else if (lv == "prev") { regionPrev = true; regionGiven = true; }
+      else {
+        int rv = 0;
+        if (!parseIntStrict(v, rv) || rv < 0 || rv >= (int)RADIO_REGION_COUNT) { txErr("bad region"); return; }
+        regionSel = rv;
+        regionGiven = true;
+      }
     } else if (k == "freq" || k == "frequency" || k == "fm") {
       String lv = v; lv.toLowerCase();
       if (lv == "next") { fAct = RF_NEXT; }
@@ -20330,14 +20870,25 @@ void cmdRadio(const String& args) {
       return;
     }
   }
-  // 预判最终频率：on=1 且该频率没有电台时拒绝整条命令（避免“播放中”却无台可播）
-  uint16_t eff = radioFreqX10;
+  // 生效地区（next / prev 按当前地区循环）
+  uint8_t effRegion = radioRegion;
+  if (regionGiven) {
+    int rs = regionSel;
+    if (regionNext) rs = ((int)radioRegion + 1) % (int)RADIO_REGION_COUNT;
+    else if (regionPrev) rs = ((int)radioRegion + (int)RADIO_REGION_COUNT - 1) % (int)RADIO_REGION_COUNT;
+    effRegion = (uint8_t)rs;
+  }
+  // 预判最终频率（先切地区并选最接近电台，再应用 freq 动作）：on=1 且该频率在该地区没有电台时拒绝整条命令（避免“播放中”却无台可播）
+  const uint16_t startF = regionGiven ? radioRegionNearestFreq(effRegion, radioFreqX10) : radioFreqX10;
+  uint16_t eff = startF;
   if (fAct == RF_SET) eff = fSet;
-  else if (fAct == RF_UP) eff = (uint16_t)clampInt((int)radioFreqX10 + 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10);
-  else if (fAct == RF_DOWN) eff = (uint16_t)clampInt((int)radioFreqX10 - 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10);
-  else if (fAct == RF_NEXT || fAct == RF_PREV) eff = radioSeekTarget(fAct == RF_NEXT ? 1 : -1);
-  if (onGiven && newOn && !radioOn && !radioFreqHasStation(eff)) { txErr("no station"); return; }
-  // 全部字段校验通过后统一应用
+  else if (fAct == RF_UP) eff = (uint16_t)clampInt((int)startF + 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10);
+  else if (fAct == RF_DOWN) eff = (uint16_t)clampInt((int)startF - 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10);
+  else if (fAct == RF_NEXT) eff = radioSeekTargetIn(effRegion, startF, 1);
+  else if (fAct == RF_PREV) eff = radioSeekTargetIn(effRegion, startF, -1);
+  if (onGiven && newOn && !radioOn && !radioFreqHasStationIn(effRegion, eff)) { txErr("no station"); return; }
+  // 全部字段校验通过后统一应用：先切地区，再按切换后的当前频率应用频率动作
+  if (regionGiven) radioSetRegion(effRegion, true);
   if (fAct == RF_UP) radioApplyFreq((uint16_t)clampInt((int)radioFreqX10 + 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10));
   else if (fAct == RF_DOWN) radioApplyFreq((uint16_t)clampInt((int)radioFreqX10 - 1, (int)RADIO_FREQ_MIN_X10, (int)RADIO_FREQ_MAX_X10));
   else if (fAct == RF_NEXT) radioSeekStation(1);

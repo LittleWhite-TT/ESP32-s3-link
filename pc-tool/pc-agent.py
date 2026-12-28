@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.11.2 电脑端伴侣程序（pc-agent.py）
+ESP32-S3 MacroPad v5.11.3 电脑端伴侣程序（pc-agent.py）
 
 作用：
   通过 USB 串口（固件自带的 CDC 配置口，115200）向 MacroPad 的 ST7735S 屏幕推送：
@@ -18,6 +18,9 @@ ESP32-S3 MacroPad v5.11.2 电脑端伴侣程序（pc-agent.py）
       按歌名 + 歌手从网易云音乐拉取 LRC 同步歌词（缓存），2Hz 发到设备 UDP 20780；
       v5.5.0 起酷狗音乐（20.1.x，SMTC 时间轴恒为 0）额外通过只读内存时间轴读取播放位置 / 总时长；
       v5.6.0 起通过 WASAPI 回环（soundcard + numpy）采集系统音频，计算 16 段频谱 / 电平 / 节拍脉冲随包发送（15Hz）
+    - 收音机 FM（v5.11.0）：按设备 RADIO? 状态用 Windows MediaPlayer 播放网络电台，WASAPI 回环频谱联动音乐页 / 收音机页；
+      v5.11.3 起设备端「电脑音量」= Windows 默认播放设备系统主音量（Core Audio，纯 ctypes）：设备调节 → 电脑系统音量，
+      鼠标 / 键盘改电脑音量 → 自动 RADIO vol= 写回设备，双向同步；无音频输出设备时退回仅调节播放器音量
       v5.10.7 起音乐模式 SMTC 轮询重构：会话管理器只请求一次并缓存、查询放到独立 smtc-worker 线程（约 3Hz）、
       多会话优先选正在播放的会话、连续失败退避重建；15Hz 发送线程不再被 SMTC 慢查询 / 超时阻塞
 
@@ -90,7 +93,7 @@ try:
 except Exception:  # 非 Windows 平台仅禁用酷狗内存时间轴
     _wt = None
 
-AGENT_VERSION = "5.11.2"
+AGENT_VERSION = "5.11.3"
 BAUDRATE = 115200
 
 # v5.3/v5.4 本地图片 / GIF 文件限制（在线配置工具与 --gif 保持一致，避免超大文件卡死/耗尽内存）
@@ -2672,13 +2675,171 @@ class MusicBridge:
 # ---------------------------------------------------------------------------
 # v5.11.0 收音机 FM：pc-agent 侧播放器（Windows MediaPlayer WinRT → 电脑默认音响）
 # ---------------------------------------------------------------------------
+class SystemVolume:
+    """v5.11.3：Windows 默认输出设备（扬声器 / 耳机）的系统主音量（Core Audio IAudioEndpointVolume，纯 ctypes，无第三方依赖）。
+
+    - get() → 0..100 整数百分比（失败返回 None）；set(percent) → bool；
+    - 控制的是与 Windows 任务栏音量滑块 / 键盘音量键相同的「默认播放设备主音量」——停止 / 关闭电台后其它程序的声音也受它控制；
+    - 自动 CoInitializeEx；默认设备切换或调用失败时丢弃缓存、下次调用重新获取接口；
+    - 非 Windows / 无音频输出设备 / COM 失败时 available=False，active=False，调用安全返回 None / False。
+    """
+
+    def __init__(self):
+        self.available = False
+        self.active = False
+        self.error = ""
+        self._lock = threading.RLock()
+        self._ole32 = None
+        self._ptr = None
+        if os.name != "nt" or _wt is None:
+            self.error = "not windows"
+            return
+        try:
+            self._setup()
+            self.available = True
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    def _setup(self):
+        ole32 = ctypes.WinDLL("ole32")
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, _wt.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, _wt.DWORD,
+                                           ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+        self._ole32 = ole32
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", _wt.DWORD), ("Data2", _wt.WORD), ("Data3", _wt.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        def mk_guid(text):
+            import uuid
+            u = uuid.UUID(text)
+            g = GUID()
+            g.Data1, g.Data2, g.Data3 = u.fields[0], u.fields[1], u.fields[2]
+            for i, b in enumerate(u.bytes[8:]):
+                g.Data4[i] = b
+            return g
+
+        self._CLSID_MMDeviceEnumerator = mk_guid("BCDE0395-E52F-467C-8E3D-C4579291692E")
+        self._IID_IMMDeviceEnumerator = mk_guid("A95664D2-9614-4F35-A746-DE8DB63617E6")
+        self._IID_IAudioEndpointVolume = mk_guid("5CDF2C82-841E-4546-9722-0CF74078229A")
+        self._fn_release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+        self._fn_get_default = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, _wt.UINT, _wt.UINT,
+                                                  ctypes.POINTER(ctypes.c_void_p))
+        self._fn_activate = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, _wt.DWORD,
+                                               ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+        self._fn_set_scalar = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_float, ctypes.c_void_p)
+        self._fn_get_scalar = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_float))
+
+    @staticmethod
+    def _vtable(obj):
+        return ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+
+    def _release(self, obj):
+        if obj:
+            try:
+                self._fn_release(self._vtable(obj)[2])(obj)
+            except Exception:
+                pass
+
+    def _thread_init(self):
+        # COINIT_MULTITHREADED；已初始化（S_FALSE）或已是其它套间（RPC_E_CHANGED_MODE）都可继续用 COM
+        try:
+            self._ole32.CoInitializeEx(None, 0)
+        except Exception:
+            pass
+
+    def _open_locked(self):
+        self._close_locked()
+        self._thread_init()
+        enum = ctypes.c_void_p()
+        hr = self._ole32.CoCreateInstance(ctypes.byref(self._CLSID_MMDeviceEnumerator), None, 23,
+                                          ctypes.byref(self._IID_IMMDeviceEnumerator), ctypes.byref(enum))
+        if hr < 0 or not enum.value:
+            raise OSError("CoCreateInstance MMDeviceEnumerator hr=0x%08X" % (hr & 0xFFFFFFFF))
+        dev = ctypes.c_void_p()
+        try:
+            # GetDefaultAudioEndpoint(eRender=0, eConsole=0, &dev)：任务栏音量滑块对应的默认播放设备
+            hr = self._fn_get_default(self._vtable(enum)[4])(enum, 0, 0, ctypes.byref(dev))
+        finally:
+            self._release(enum)
+        if hr < 0 or not dev.value:
+            raise OSError("GetDefaultAudioEndpoint hr=0x%08X" % (hr & 0xFFFFFFFF))
+        vol = ctypes.c_void_p()
+        try:
+            # IMMDevice::Activate(IID_IAudioEndpointVolume, CLSCTX_ALL=23, None, &vol)
+            hr = self._fn_activate(self._vtable(dev)[3])(dev, ctypes.byref(self._IID_IAudioEndpointVolume), 23,
+                                                        None, ctypes.byref(vol))
+        finally:
+            self._release(dev)
+        if hr < 0 or not vol.value:
+            raise OSError("Activate IAudioEndpointVolume hr=0x%08X" % (hr & 0xFFFFFFFF))
+        self._ptr = vol
+
+    def _close_locked(self):
+        if self._ptr:
+            self._release(self._ptr)
+            self._ptr = None
+
+    def get(self):
+        """返回默认播放设备主音量百分比 0..100（整数），失败返回 None。"""
+        if not self.available:
+            return None
+        with self._lock:
+            for _ in range(2):
+                try:
+                    if not self._ptr:
+                        self._open_locked()
+                    val = ctypes.c_float(0.0)
+                    # IAudioEndpointVolume::GetMasterVolumeLevelScalar (vtable 9)
+                    hr = self._fn_get_scalar(self._vtable(self._ptr)[9])(self._ptr, ctypes.byref(val))
+                    if hr < 0:
+                        raise OSError("GetMasterVolumeLevelScalar hr=0x%08X" % (hr & 0xFFFFFFFF))
+                    self.active = True
+                    return int(round(max(0.0, min(1.0, float(val.value))) * 100.0))
+                except Exception as exc:
+                    self.active = False
+                    self._close_locked()
+                    self.error = f"{type(exc).__name__}: {exc}"
+            return None
+
+    def set(self, percent):
+        """设置默认播放设备主音量为 percent%（0..100），成功返回 True。"""
+        if not self.available:
+            return False
+        pct = max(0, min(100, int(round(float(percent)))))
+        with self._lock:
+            for _ in range(2):
+                try:
+                    if not self._ptr:
+                        self._open_locked()
+                    # IAudioEndpointVolume::SetMasterVolumeLevelScalar (vtable 7)
+                    hr = self._fn_set_scalar(self._vtable(self._ptr)[7])(self._ptr, ctypes.c_float(pct / 100.0), None)
+                    if hr < 0:
+                        raise OSError("SetMasterVolumeLevelScalar hr=0x%08X" % (hr & 0xFFFFFFFF))
+                    self.active = True
+                    return True
+                except Exception as exc:
+                    self.active = False
+                    self._close_locked()
+                    self.error = f"{type(exc).__name__}: {exc}"
+            return False
+
+
+SYSVOL = SystemVolume()
+
+
 class RadioPlayer:
     """后台线程：按设备 RADIO? 状态用 Windows MediaPlayer 播放合法公开网络电台流。
 
     - 设备端保存电台开关 / 频率（87.5–108.0MHz 合法 FM 广播频段）/ 主题 / 音量；Agent 轮询 RADIO? 后调用
       update_from_device() 同步：on=True 且该频率有电台 URL → 播放，on=False 或无电台 → 停止；URL 变化自动切台；
-      volume 实时映射到 MediaPlayer.volume；播放状态（connecting / playing / error / stopped）由 Agent 回传
-      RADIOSTAT 给设备显示；
+      v5.11.3：设备端音量（radioVolume）代表 **电脑系统输出音量**：设备端调音量（收音机页编码器音量模式 / 快捷菜单 /
+      配置工具）→ 立即写入 Windows 默认播放设备主音量（SystemVolume），MediaPlayer 固定 100% 输出；用鼠标 / 键盘改了
+      电脑音量 → Agent 每轮询把实际系统音量用 RADIO vol= 写回设备，双向同步；系统音量接口不可用时退回旧行为
+      （仅调节 MediaPlayer.volume）。播放状态（connecting / playing / error / stopped）由 Agent 回传 RADIOSTAT 给设备显示；
     - 线程内自建 asyncio 事件循环（WinRT 异步调用需要）；MediaPlayer 输出到 Windows 默认音频设备，
       AudioSpectrumCapture 的 WASAPI 回环会采集到电台音频，GameBridge 据此发送 16 段频谱（音乐页 / 收音机页律动）；
     - 未安装 winsdk 或线程异常时 available=False、状态 error，不退出主程序。
@@ -2696,6 +2857,13 @@ class RadioPlayer:
         self.available = True
         self.import_error = ""
         self._started = False
+        # v5.11.3：设备音量 ↔ 电脑系统音量双向同步
+        self._dev_vol_seen = None       # 最近一次 RADIO? 上报的设备端音量（首次上报只记录，不覆盖电脑音量）
+        self._expect_dev_vol = None     # Agent 主动 RADIO vol= 推送后的预期回显值（回显不算设备端调节）
+        self._expect_dev_vol_at = 0.0
+        self._last_vol_push = 0.0       # 最近一次向设备推送电脑音量的时间（monotonic）
+        self._last_vol_pushed = None    # 最近一次向设备推送的电脑音量
+        self._pc_volume_warn_at = 0.0
 
     def start(self):
         if self._started:
@@ -2710,7 +2878,12 @@ class RadioPlayer:
         self._wake.set()
 
     def update_from_device(self, info):
-        """由 Agent 轮询 RADIO? 后调用；info 为设备返回的 JSON dict。"""
+        """由 Agent 轮询 RADIO? 后调用；info 为设备返回的 JSON dict。
+
+        v5.11.3：设备端 radioVolume 即电脑系统输出音量——设备端音量变化（收音机页编码器音量模式 / 快捷菜单 /
+        配置工具）时立即写入 Windows 默认播放设备主音量；首次上报只记录（不把电脑音量改成设备保存值，
+        由 push_volume_to_device 把电脑实际音量同步给设备）；Agent 主动写回设备的回显不算设备端变化。
+        """
         try:
             on = bool(info.get("on"))
             url = str(info.get("url") or "").strip()
@@ -2726,14 +2899,65 @@ class RadioPlayer:
         except Exception:
             return
         changed = False
+        apply_pc_vol = None
         with self._lock:
             old = self._desired
             new = {"on": on, "url": url, "station": station, "freq_x10": freq_x10, "volume": volume}
             if new != old:
                 self._desired = new
                 changed = True
+            prev_vol = self._dev_vol_seen
+            self._dev_vol_seen = volume
+            if prev_vol is not None and volume != prev_vol:
+                echo = (self._expect_dev_vol is not None and volume == self._expect_dev_vol
+                        and (time.monotonic() - self._expect_dev_vol_at) <= 2.5)
+                if echo:
+                    self._expect_dev_vol = None
+                else:
+                    apply_pc_vol = volume
+                    self._expect_dev_vol = None
         if changed:
             self._wake.set()
+        if apply_pc_vol is not None and SYSVOL.available:
+            if SYSVOL.set(apply_pc_vol):
+                log("电脑系统音量 → %d%%（设备端调节）" % apply_pc_vol)
+            elif time.monotonic() - self._pc_volume_warn_at >= 10.0:
+                self._pc_volume_warn_at = time.monotonic()
+                warn("设置电脑系统音量失败，暂退回仅调节电台播放器音量: %s" % SYSVOL.error)
+
+    def note_device_volume_push(self, vol):
+        """Agent 即将向设备发送 RADIO vol= 前调用：记录预期回显，避免回显被当成设备端改动再写回电脑音量。"""
+        with self._lock:
+            self._expect_dev_vol = int(vol)
+            self._expect_dev_vol_at = time.monotonic()
+
+    def push_volume_to_device(self, link, dev, now):
+        """v5.11.3：电脑系统音量 → 设备同步。用鼠标 / 键盘 / 其它程序改了电脑音量时，把实际系统音量写回设备
+        （RADIO vol=），让设备显示与 NVS radioVol 跟随电脑音量；设备端刚改过音量（等待写入电脑）时不抢写。"""
+        if not (SYSVOL.available and dev):
+            return
+        pc = SYSVOL.get()
+        if pc is None:
+            return
+        try:
+            dev_vol = int(dev.get("volume", -1))
+        except Exception:
+            return
+        if dev_vol < 0 or abs(pc - dev_vol) <= 1:
+            return
+        if now - self._last_vol_push < 0.6:
+            return
+        if pc == self._last_vol_pushed and now - self._last_vol_push < 3.0:
+            return
+        self._last_vol_push = now
+        self._last_vol_pushed = pc
+        self.note_device_volume_push(pc)
+        try:
+            resp = link.command("RADIO vol=%d" % pc, timeout=1.0)
+        except Exception:
+            resp = None
+        if resp == "OK":
+            log("电脑系统音量 %d%% → 同步设备音量显示" % pc)
 
     def snapshot_desired(self):
         with self._lock:
@@ -2807,13 +3031,13 @@ class RadioPlayer:
             return
         player = None
         cur_url = ""
-        cur_vol = None
+        cur_pvol = None
         err_flag = [0.0]  # 最近一次 media_failed 时间（monotonic，0=无）
         last_log = 0.0
         self._set_state("stopped", "")
 
         def _close():
-            nonlocal player, cur_url, cur_vol
+            nonlocal player, cur_url, cur_pvol
             if player is not None:
                 try:
                     player.pause()
@@ -2825,7 +3049,7 @@ class RadioPlayer:
                     pass
                 player = None
             cur_url = ""
-            cur_vol = None
+            cur_pvol = None
 
         def _on_failed(sender, args):
             err_flag[0] = time.monotonic()
@@ -2842,14 +3066,17 @@ class RadioPlayer:
                 self._wake.clear()
                 continue
             now = time.monotonic()
+            # v5.11.3：电脑系统音量可用时播放器固定 100% 输出（响度由默认播放设备主音量决定，旋钮调的就是电脑音量）；
+            # 系统音量接口不可用（非 Windows / 无音频输出设备）时退回旧行为：播放器音量跟随设备音量。
+            want_pvol = 1.0 if (SYSVOL.available and SYSVOL.active) else max(0.0, min(1.0, d["volume"] / 100.0))
             # 切台：URL 变化 → 关闭旧播放器并重建
             if player is not None and d["url"] != cur_url:
                 _close()
             if player is None:
                 try:
                     player = MediaPlayer()
-                    player.volume = max(0.0, min(1.0, d["volume"] / 100.0))
-                    cur_vol = d["volume"]
+                    player.volume = want_pvol
+                    cur_pvol = want_pvol
                     try:
                         player.add_media_failed(_on_failed)
                     except Exception:
@@ -2868,11 +3095,11 @@ class RadioPlayer:
                         warn(f"电台播放失败: {type(exc).__name__}: {exc}")
                     await asyncio.sleep(1.5)
                     continue
-            # 音量同步
-            if player is not None and d["volume"] != cur_vol:
+            # 音量同步（系统音量可用时固定 100%，系统音量接口失效时自动退回播放器音量跟随设备音量）
+            if player is not None and want_pvol != cur_pvol:
                 try:
-                    player.volume = max(0.0, min(1.0, d["volume"] / 100.0))
-                    cur_vol = d["volume"]
+                    player.volume = want_pvol
+                    cur_pvol = want_pvol
                 except Exception:
                     pass
             # 状态轮询（MediaPlaybackState: 0 none / 1 opening / 2 buffering / 3 playing / 4 paused / 5 stopped）
@@ -3268,6 +3495,7 @@ class Agent:
         except Exception:
             return
         RADIO.update_from_device(dev)
+        RADIO.push_volume_to_device(link, dev, now)   # v5.11.3：电脑系统音量 → 设备 radioVol 双向同步
         st, msg = RADIO.status()
         if (not dev.get("on")) or (not dev.get("url")):
             if st != "stopped":
@@ -3816,6 +4044,11 @@ def main(argv=None):
         try:
             RADIO.start()
             atexit.register(RADIO.stop)
+            # v5.11.3：电台音量 = 电脑系统输出音量（默认播放设备主音量，设备 ↔ 电脑双向同步）
+            if SYSVOL.available and SYSVOL.get() is not None:
+                log("系统音量控制已就绪：电台音量 = 电脑默认播放设备主音量（当前 %d%%，与设备双向同步）" % SYSVOL.get())
+            else:
+                warn("系统音量控制不可用（%s），电台音量仅调节播放器音量" % (SYSVOL.error or "no audio endpoint"))
         except Exception as exc:
             warn(f"启动收音机播放器失败: {exc}")
     env_port = (os.environ.get("MACROPAD_PORT") or "").strip()
