@@ -445,7 +445,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.11.3 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
+      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.12.0 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
       <div class="ui-switch">
         <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
       </div>
@@ -819,6 +819,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="6">6 · 音乐中心</option>
             <option value="7">7 · 时钟中心</option>
             <option value="8">8 · 收音机 FM</option>
+            <option value="9">9 · 终端</option>
           </select>
         </div>
         <div class="grow" style="min-width:200px">
@@ -840,6 +841,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
             <option value="6">6 · 音乐中心</option>
             <option value="7">7 · 时钟中心</option>
             <option value="8">8 · 收音机 FM</option>
+            <option value="9">9 · 终端</option>
           </select>
         </div>
         <div class="grow" id="dispBright2Wrap" style="min-width:200px">
@@ -1112,6 +1114,38 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="btnrow">
         <button class="btn-primary" id="btnApplyRadio">应用地区 / 频率 / 主题 / 音量</button>
       </div>
+    </div>
+
+    <!-- v5.12.0：第 10 页「终端」输出卡片（设备屏幕 8 行 × 26 列，RAM 环形缓冲 64 行；交互式命令行用 pc-term.py） -->
+    <div class="card" id="termCard">
+      <div class="card-head">
+        <h2>终端输出（第 10 页）</h2>
+        <button class="btn-ghost btn-sm" id="btnRefreshTerm">刷新</button>
+      </div>
+      <div class="row">
+        <div class="grow" style="min-width:220px">
+          <label class="field" for="termText">发送一行到设备终端页（串口 TERM add，屏幕按 26 列自动折行）</label>
+          <input type="text" id="termText" maxlength="80" placeholder="例如 Hello MacroPad" autocomplete="off" spellcheck="false" style="width:100%">
+        </div>
+        <div style="display:flex;align-items:flex-end;gap:8px">
+          <div>
+            <label class="field" for="termKind">行类型</label>
+            <select id="termKind" style="width:auto">
+              <option value="0">0 · 普通输出</option>
+              <option value="1">1 · 命令回显</option>
+              <option value="2">2 · 错误</option>
+              <option value="3">3 · 系统提示</option>
+              <option value="4">4 · 成功</option>
+              <option value="5">5 · 警告</option>
+            </select>
+          </div>
+          <button class="btn-primary" id="btnTermSend">发送</button>
+          <button class="btn-ghost" id="btnTermClear">清空</button>
+          <button class="btn-ghost" id="btnTermBottom">回到最新</button>
+        </div>
+      </div>
+      <div class="note" id="termStatus">未读取。</div>
+      <div class="note">终端页（v5.12.0）：设备屏幕作为 PC 终端输出窗口——8 行 × 26 列（ASCII 半角 1 列、中文全角 2 列），RAM 环形缓冲 64 行，按行类型着色（普通输出白 / 命令回显青 / 错误红 / 系统提示灰 / 成功绿 / 警告黄）。交互式输入请在电脑上运行 <code>pc-tool/pc-term.py</code>（PC 键盘输入，Tab 补全 / 上下历史 / PowerShell 执行），命令行与输出经设备 HTTP 接口 <code>/term</code> 实时推送到屏幕；也可用本卡片或串口命令 <code>TERM add 0..5 文本</code> 发送。终端页上旋转编码器可上下翻历史，单击回到最新，长按快捷菜单、双击切页。</div>
     </div>
 
   </section>
@@ -1858,7 +1892,7 @@ const state = {
     present: false, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
     secondToneR: 100, secondToneG: 100, secondToneB: 100, secondSwap: false, secondInvert: false,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
-    width: 160, height: 128, pages: 9, sprite: false, psram: false,
+    width: 160, height: 128, pages: 10, sprite: false, psram: false,
     pc: false, weather: false, anim: false, stream: false, frames: 0, dropped: 0,
     game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
     animPreset: 0, animName: '代码雨 01', animStored: false, animStoredFrames: 0, animStoredFps: 0,
@@ -1887,6 +1921,8 @@ const state = {
   radioStations: [],
   radioKeyActions: [],
   radioBand: [87.5, 108.0],
+  // v5.12.0：终端页（第 10 页）状态（设备端 TERM?：count/cap/visible/cols/scroll/seq/total/page/pageName）
+  term: { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, page: 0, pageName: '' },
   pcStyles: [], netStyles: [], musicStyles: [], clockStyles: [], countdownStyles: [], stopwatchStyles: [], gameGaugeStyles: [], gameSettings: [],
   // WiFi / 在线天气状态（仅 v5.0.0+ 固件有 wifi 能力位；旧固件下卡片隐藏）
   wifi: {
@@ -2030,8 +2066,9 @@ const RGB_SHARE_LABEL = {
 // 在线工具只有一个固定链接：pc-tool/config-tool.html。
 // 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
 // 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.11.3';
+const TOOL_VERSION = '5.12.0';
 const UI_VERSIONS = [
+  { id: 'v5.12.0', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.3', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.2', fwPrefixes: ['5.'], archive: null },
   { id: 'v5.11.1', fwPrefixes: ['5.'], archive: null },
@@ -2762,7 +2799,7 @@ function demoSeed() {
     present: true, page: 0, pageName: 'status', auto: false, bright: 80, secondBright: 50,
     secondToneR: 100, secondToneG: 100, secondToneB: 100, secondSwap: false, secondInvert: false,
     secondPage: -1, secondPageName: 'follow', secondMirror: true,
-    width: 160, height: 128, pages: 9, sprite: true, psram: true,
+    width: 160, height: 128, pages: 10, sprite: true, psram: true,
     pc: true, weather: true, anim: false, stream: false, frames: 0, dropped: 0,
     game: false, gameSel: 0, gameName: 'dirt', gameDirt: false, gameEts2: false, gameCs2: false,
     animPreset: 0, animName: '代码雨 01', animStored: true, animStoredFrames: 6, animStoredFps: 10,
@@ -2828,7 +2865,10 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.3', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.12.0', latest: '' };
+  // v5.12.0：终端页（第 10 页）演示状态（环形缓冲 64 行；kinds 0..5）
+  demo.term = { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, lines: [] };
+  state.term = { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, page: 0, pageName: 'status' };
   demo.profiles = ['default', 'vs'];
   demo.activeProfile = 'default';
   demo.sceneEnabled = true;
@@ -2848,7 +2888,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.11.3-demo', build: 'demo', protocol: 16,
+      version: '5.12.0-demo', build: 'demo', protocol: 17,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2856,7 +2896,7 @@ async function demoCommand(cmd) {
       safeMode: !!state.safeMode, bootAnim: true, bootStyle: state.bootStyle | 0,
       bootStyleName: state.bootStyleName || '经典霓虹',
       fs: true, fsTotal: demo.fs.total, fsUsed: demo.fs.used, assistantPort: 80,
-      display: { driver: 'ST7735S', width: 160, height: 128, pages: 9, second: true },
+      display: { driver: 'ST7735S', width: 160, height: 128, pages: 10, second: true },
       caps: ['lock', 'mouse', 'action-map', 'neutral-advanced', 'gamepad-map', 'enc-extra',
              'display', 'pc-stats', 'weather', 'anim-stream', 'wifi', 'ntp', 'aqi',
              'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
@@ -2865,7 +2905,7 @@ async function demoCommand(cmd) {
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
              'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'radio-region', 'rgb-led',
-             'anim-source', 'anim-ack'],
+             'anim-source', 'anim-ack', 'terminal'],
       rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       rgbPin: 48,
       rgbShare: 'bl',
@@ -2898,6 +2938,8 @@ async function demoCommand(cmd) {
       radioStations: demoRadioRegionStations(state.radio.region).map(x => Object.assign({}, x)),
       radioKeyActions: RADIO_KEY_ACTION_FALLBACK.map(x => Object.assign({}, x)),
       radioBand: [87.5, 108.0], radioStep: 0.1,
+      // v5.12.0：终端页能力描述（与固件 INFO? terminal 一致）
+      terminal: { buffer: 64, visible: 8, cols: 26, kinds: 6, http: '/term' },
       encActions: 10
     };
   }
@@ -2905,7 +2947,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.11.3-demo', protocol: 16,
+      version: '5.12.0-demo', protocol: 17,
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -3057,11 +3099,54 @@ async function demoCommand(cmd) {
     demoRadioSync();
     return 'OK';
   }
+  // v5.12.0：终端页（第 10 页）演示命令——与固件 cmdTermQuery / cmdTerm 语义一致
+  if (cmd === 'TERM?') {
+    const t = demo.term || (demo.term = { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, lines: [] });
+    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio', 'term'];
+    const d = state.display;
+    return { ok: true, count: t.count | 0, cap: 64, visible: 8, cols: 26, scroll: t.scroll | 0,
+      seq: t.seq | 0, total: t.total | 0, page: d.page | 0, pageName: names[d.page | 0] || 'status' };
+  }
+  if (cmd === 'TERM' || cmd.startsWith('TERM ')) {
+    const t = demo.term || (demo.term = { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, lines: [] });
+    const rest = cmd.length > 5 ? cmd.slice(5).trim() : '';
+    if (!rest) throw new Error('empty');
+    const maxScroll = () => Math.max(0, (t.count | 0) - 8);
+    if (rest === 'clear') {
+      t.count = 0; t.scroll = 0; t.seq = (t.seq | 0) + 1; t.lines = [];
+      return 'OK';
+    }
+    if (rest === 'bottom' || rest === 'follow') { t.scroll = 0; return 'OK'; }
+    if (rest.startsWith('scroll ')) {
+      const d = Number(rest.slice(7).trim());
+      if (!Number.isInteger(d) || d === 0) throw new Error('bad scroll');
+      t.scroll = Math.max(0, Math.min(maxScroll(), (t.scroll | 0) + d));
+      return 'OK';
+    }
+    if (rest === 'add' || rest.startsWith('add ')) {
+      let body = rest.length > 3 ? rest.slice(3).trim() : '';
+      let kind = 0;
+      if (/^[0-5]( |$)/.test(body)) { kind = Number(body[0]); body = body.length > 1 ? body.slice(1).trim() : ''; }
+      const d = state.display;
+      d.page = 9;
+      d.pageName = 'term';
+      t.lines = t.lines || [];
+      t.lines.push({ kind, text: body });
+      if (t.lines.length > 64) t.lines.shift();
+      t.count = Math.min(64, (t.count | 0) + 1);
+      if ((t.scroll | 0) > 0) t.scroll = (t.scroll | 0) + 1;
+      t.scroll = Math.max(0, Math.min(maxScroll(), t.scroll | 0));
+      t.seq = (t.seq | 0) + 1;
+      t.total = (t.total | 0) + 1;
+      return 'OK';
+    }
+    throw new Error('unknown field');
+  }
   if (cmd === 'DISP?') {
     const d = state.display;
-    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'];
+    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio', 'term'];
     const sp = (d.secondPage == null || !Number.isFinite(Number(d.secondPage))) ? -1 : Number(d.secondPage);
-    const spOk = Number.isInteger(sp) && sp >= -1 && sp <= 8 ? sp : -1;
+    const spOk = Number.isInteger(sp) && sp >= -1 && sp <= 9 ? sp : -1;
     return {
       present: !!d.present, page: d.page, pageName: names[d.page] || 'status',
       secondPage: spOk, secondPageName: spOk < 0 ? 'follow' : (names[spOk] || 'status'), secondMirror: spOk < 0,
@@ -3079,7 +3164,7 @@ async function demoCommand(cmd) {
       // v5.11.3：当前电台地区
       radioRegion: demoRadioRegionId(state.radio ? state.radio.region : 0),
       radioRegionName: RADIO_REGION_FALLBACK[demoRadioRegionId(state.radio ? state.radio.region : 0)].name,
-      width: 160, height: 128, pages: 9,
+      width: 160, height: 128, pages: 10,
       sprite: !!d.sprite, psram: true,
       pc: !!d.pc, weather: !!d.weather, anim: !!d.anim,
       stream: !!d.stream, frames: d.frames || 0, dropped: d.dropped || 0,
@@ -3307,18 +3392,18 @@ async function demoCommand(cmd) {
     const d = state.display;
     if (k.page !== undefined) {
       const p = String(k.page).trim().toLowerCase();
-      const cur = Number.isInteger(d.page) ? Math.max(0, Math.min(7, d.page)) : 0;
+      const cur = Number.isInteger(d.page) ? Math.max(0, Math.min(9, d.page)) : 0;
       const gameOk = demoModeKey() === 'gamepad';
       const stepPage = (dir) => {
-        for (let i = 1; i <= 8; i++) {
-          const q = (cur + dir * i + 18) % 9;
+        for (let i = 1; i <= 9; i++) {
+          const q = (cur + dir * i + 20) % 10;
           if (q !== 5 || gameOk) return q;
         }
         return cur;
       };
-      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, radio: 8, next: stepPage(1), prev: stepPage(-1) };
+      const named = { status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, radio: 8, term: 9, next: stepPage(1), prev: stepPage(-1) };
       const n = Object.prototype.hasOwnProperty.call(named, p) ? named[p] : Number(p);
-      if (!Number.isInteger(n) || n < 0 || n > 8) throw new Error('bad page');
+      if (!Number.isInteger(n) || n < 0 || n > 9) throw new Error('bad page');
       if (n === 5 && !gameOk) {
         // 演示模式：选择游戏页时模拟把模式开关拨到手柄档位（真实固件只允许手柄模式下显示游戏页，其他模式返回 ERR:game only in gamepad）
         state.mode = 'gamepad';
@@ -3327,14 +3412,15 @@ async function demoCommand(cmd) {
       }
       if (n === 5) d.game = true;
       d.page = n;
-      d.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'][n] || 'status';
+      d.pageName = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio', 'term'][n] || 'status';
+      if (n !== 9 && demo.term) demo.term.scroll = 0;   // v5.12.0：离开终端页恢复跟随最新输出
     }
     if (k.second !== undefined || k.page2 !== undefined) {
       const sv = String(k.second !== undefined ? k.second : k.page2).trim().toLowerCase();
-      const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'];
-      const named = { follow: -1, mirror: -1, main: -1, status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, radio: 8 };
+      const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio', 'term'];
+      const named = { follow: -1, mirror: -1, main: -1, status: 0, pc: 1, weather: 2, anim: 3, net: 4, game: 5, music: 6, clock: 7, radio: 8, term: 9 };
       const n = Object.prototype.hasOwnProperty.call(named, sv) ? named[sv] : Number(sv);
-      if (!Number.isInteger(n) || n < -1 || n > 8) throw new Error('bad second');
+      if (!Number.isInteger(n) || n < -1 || n > 9) throw new Error('bad second');
       d.secondPage = n;
       d.secondPageName = n < 0 ? 'follow' : names[n];
       d.secondMirror = n < 0;
@@ -3786,7 +3872,7 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.11.3' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.12.0' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
@@ -3795,7 +3881,7 @@ async function demoCommand(cmd) {
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.11.3', latest: 'v5.11.3', update: false };
+    return { current: '5.12.0', latest: 'v5.11.3', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
@@ -3863,7 +3949,7 @@ async function demoConnect() {
                 'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
                 'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'radio-region', 'rgb-led',
                 'anim-source', 'anim-ack'];
-  state.version = '5.11.3-demo';
+  state.version = '5.12.0-demo';
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -4403,7 +4489,7 @@ function formatUptime(sec) {
 }
 
 // ===================== v4.0.0 屏幕显示（ST7735S 160x128；v5.0.0 起 5 页中文界面；v5.1.0 新增第 6 页游戏模式） =====================
-const DISP_PAGE_NAMES = ['设备概览', '主机监控', '天气信息', '动态屏保', '网络信息', '游戏中心', '音乐中心', '时钟中心', '收音机 FM'];
+const DISP_PAGE_NAMES = ['设备概览', '主机监控', '天气信息', '动态屏保', '网络信息', '游戏中心', '音乐中心', '时钟中心', '收音机 FM', '终端'];
 
 function renderDisplay() {
   const card = $('displayCard');
@@ -4414,7 +4500,7 @@ function renderDisplay() {
 
   const sel = $('dispPage');
   if (sel) {
-    const cur = Math.max(0, Math.min(7, d.page | 0));
+    const cur = Math.max(0, Math.min(9, d.page | 0));
     if (document.activeElement !== sel || !sel.options.length) sel.value = String(cur);
     const gameOpt = sel.querySelector('option[value="5"]');
     if (gameOpt) {
@@ -4424,6 +4510,12 @@ function renderDisplay() {
         : (state.caps.includes('game-hub')
           ? '5 · 游戏中心（手柄模式）'
           : '5 · 游戏模式（DiRT Rally 2.0）');
+    }
+    // v5.12.0：第 10 页终端（旧固件无 terminal 能力位时禁用）
+    const termOpt = sel.querySelector('option[value="9"]');
+    if (termOpt) {
+      termOpt.disabled = (state.caps.length > 0 && !state.caps.includes('terminal'));
+      termOpt.textContent = termOpt.disabled ? '9 · 终端（需 v5.12.0+ 固件）' : '9 · 终端';
     }
   }
   const br = $('dispBright');
@@ -4436,9 +4528,14 @@ function renderDisplay() {
   const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
   if (secondSel) {
     secondSel.disabled = !secondSupported;
-    const curSecond = Number.isInteger(Number(d.secondPage)) && Number(d.secondPage) >= -1 && Number(d.secondPage) <= 7
+    const curSecond = Number.isInteger(Number(d.secondPage)) && Number(d.secondPage) >= -1 && Number(d.secondPage) <= 9
       ? Number(d.secondPage) : -1;
     if (document.activeElement !== secondSel || !secondSel.options.length) secondSel.value = String(curSecond);
+    const termOpt2 = secondSel.querySelector('option[value="9"]');
+    if (termOpt2) {
+      termOpt2.disabled = (state.caps.length > 0 && !state.caps.includes('terminal'));
+      termOpt2.textContent = termOpt2.disabled ? '9 · 终端（需 v5.12.0+ 固件）' : '9 · 终端';
+    }
   }
   const bright2Supported = secondSupported && (state.caps.length === 0 || state.caps.includes('second-bright'));
   const b2wrap = $('dispBright2Wrap');
@@ -4521,8 +4618,8 @@ function renderDisplay() {
 }
 
 async function refreshDisplay() {
-  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); return; }
+  if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); return; }
   try {
     const r = await send('DISP?');
     if (r && typeof r === 'object') {
@@ -4631,6 +4728,9 @@ async function refreshDisplay() {
     }
     renderSecondCal();
     renderRadio();
+    // v5.12.0：终端页状态（有 terminal 能力位才读取 TERM?）
+    if (state.caps.length === 0 || state.caps.includes('terminal')) await refreshTerm();
+    else renderTerm();
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
 }
 
@@ -4826,7 +4926,7 @@ async function applyDisplay() {
   const secondEl = $('dispSecond');
   const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
   let second = secondEl ? Number(secondEl.value) : -1;
-  if (!Number.isInteger(second) || second < -1 || second > 7) second = -1;
+  if (!Number.isInteger(second) || second < -1 || second > 9) second = -1;
   const bright2El = $('dispBright2');
   const bright2Supported = secondSupported && (state.caps.length === 0 || state.caps.includes('second-bright'));
   const bright2 = bright2El ? Math.max(0, Math.min(100, Math.round(Number(bright2El.value) || 0))) : 50;
@@ -4834,7 +4934,7 @@ async function applyDisplay() {
   if (secondSupported && secondEl) cmd += ';second=' + (second < 0 ? 'follow' : second);
   if (bright2Supported && bright2El) cmd += ';bright2=' + bright2;
   if (await runCmd(cmd, '屏幕设置已应用')) {
-    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio'];
+    const names = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio', 'term'];
     state.display.page = page;
     state.display.pageName = names[page] || 'status';
     state.display.bright = bright;
@@ -5137,6 +5237,79 @@ async function radioQuickCmd(cmd, okMsg) {
     toast(e.message, true);
   }
   await refreshRadio();
+}
+
+// ===================== v5.12.0 终端页（第 10 页：PC 键盘输入 + 设备屏幕输出） =====================
+const TERM_KIND_NAMES = ['普通输出', '命令回显', '错误', '系统提示', '成功', '警告'];
+function termSupported() {
+  return state.caps.length === 0 || state.caps.includes('terminal');
+}
+function renderTerm() {
+  const card = $('termCard');
+  if (!card) return;
+  const connected = !!(serial.port || demo.active);
+  const supported = termSupported();
+  // 已连接旧固件（无 terminal 能力位）时隐藏整张卡片
+  card.hidden = connected && state.caps.length > 0 && !supported;
+  const dis = connected && !supported;
+  ['termText', 'termKind', 'btnTermSend', 'btnTermClear', 'btnTermBottom'].forEach(id => {
+    const el = $(id);
+    if (el) el.disabled = dis;
+  });
+  const st = $('termStatus');
+  if (!st) return;
+  const t = state.term || {};
+  if (!connected) st.textContent = '未连接设备。';
+  else if (state.caps.length > 0 && !supported) st.textContent = '当前固件不支持终端页（需要 v5.12.0+ 固件）。';
+  else {
+    const pg = t.pageName || '';
+    st.textContent = '终端缓冲：' + (t.count | 0) + ' / ' + (t.cap || 64) + ' 行 · 可见 ' + (t.visible || 8) + ' 行 × ' + (t.cols || 26) + ' 列' +
+      ' · 历史滚动 ' + (t.scroll | 0) + ' 行 · 状态序号 ' + (t.seq | 0) +
+      (t.total !== undefined ? (' · 累计 ' + (t.total | 0) + ' 行') : '') +
+      ' · 当前页：' + (pg === 'term' ? '终端（第 10 页）' : (pg || '--'));
+  }
+}
+async function refreshTerm() {
+  if (!serial.port && !demo.active) { renderTerm(); return; }
+  if (state.caps.length > 0 && !state.caps.includes('terminal')) { renderTerm(); return; }
+  try {
+    const r = await send('TERM?');
+    if (r && typeof r === 'object') {
+      state.term = {
+        count: Number(r.count) | 0, cap: Number(r.cap) || 64, visible: Number(r.visible) || 8, cols: Number(r.cols) || 26,
+        scroll: Number(r.scroll) | 0, seq: Number(r.seq) | 0, total: Number(r.total) | 0,
+        page: Number.isFinite(Number(r.page)) ? (Number(r.page) | 0) : (state.display.page | 0),
+        pageName: r.pageName || ''
+      };
+    }
+  } catch (e) { /* 静默 */ }
+  renderTerm();
+}
+async function termQuickCmd(cmd, okMsg) {
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return false; }
+  if (state.caps.length > 0 && !state.caps.includes('terminal')) { toast('需要 v5.12.0+ 固件（终端页）', true); return false; }
+  let ok = false;
+  try {
+    await send(cmd);
+    ok = true;
+    if (okMsg) toast(okMsg);
+  } catch (e) {
+    toast(e.message, true);
+  }
+  await refreshTerm();
+  // TERM add 会自动切到终端页，同步刷新当前页面显示
+  if (state.caps.includes('display')) {
+    try { await refreshDisplay(); } catch (e) {}
+  }
+  return ok;
+}
+async function termSend() {
+  const el = $('termText');
+  const text = el ? String(el.value || '').replace(/[\r\n]+/g, ' ').trim() : '';
+  if (!text) { toast('请输入要发送的文本', true); return; }
+  const kind = Math.max(0, Math.min(5, Number($('termKind') ? $('termKind').value : 0) | 0));
+  const ok = await termQuickCmd('TERM add ' + kind + ' ' + text, '已发送到设备终端页（' + TERM_KIND_NAMES[kind] + '）');
+  if (ok && el) el.value = '';
 }
 
 // ===================== v5.10.6 板载 WS2812 RGB 灯 =====================
@@ -7565,7 +7738,7 @@ function switchTab(name) {
   if (name === 'custom') { renderCustomList(); customPreview(); }
   if (name === 'advanced') renderAdvanced();
   if (name === 'device') { renderLayout(); refreshStatus(); }
-  if (name === 'display') { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderGifCard(); renderStyleCard(); }
+  if (name === 'display') { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); renderGifCard(); renderStyleCard(); }
   if (name === 'network') renderWifi();
   if (name === 'tools') { if (serial.port || demo.active) { if (state.caps.includes('profiles')) refreshProfiles().catch(() => {}); } }
 }
@@ -7794,6 +7967,16 @@ function init() {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshRadio();
     if (!state.caps.length || state.caps.includes('radio')) toast('已刷新收音机状态');
+  };
+  // v5.12.0：终端页（第 10 页）卡片按钮
+  if ($('btnTermSend')) $('btnTermSend').onclick = termSend;
+  if ($('termText')) $('termText').addEventListener('keydown', (e) => { if (e.key === 'Enter') termSend(); });
+  if ($('btnTermClear')) $('btnTermClear').onclick = () => termQuickCmd('TERM clear', '设备终端已清空');
+  if ($('btnTermBottom')) $('btnTermBottom').onclick = () => termQuickCmd('TERM bottom', '已回到最新输出');
+  if ($('btnRefreshTerm')) $('btnRefreshTerm').onclick = async () => {
+    if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+    await refreshTerm();
+    if (!state.caps.length || state.caps.includes('terminal')) toast('已刷新终端状态');
   };
   // v5.10.6：板载 RGB 灯
   if ($('btnApplyRgb')) $('btnApplyRgb').onclick = applyRgb;

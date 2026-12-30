@@ -187,7 +187,23 @@
  *     （2.5 秒节流，不蜂鸣），不再静默无反应让人误以为旋钮 / 按键失灵
  *   - 编码器正交解码表 ENC_QUAD_TABLE 放入 DRAM（ISR 运行期间不再访问 Flash，避免 Flash 擦写时取表异常）
  *
- * v5.11.3 变更（电台音量 = 电脑系统输出音量；全国电台地区目录；protocol 15→16 / CONFIG_VERSION 5）：
+ * v5.12.0 新增（第 10 页「终端」：PC 键盘输入 + 设备屏幕输出终端，protocol 16→17 / CONFIG_VERSION 5）：
+ *   - 新增第 10 页「终端」（DPAGE_TERM=9，DISP page=term，pages 9 -> 10）：设备屏幕作为 PC 终端输出窗口——
+ *     8 行 × 26 列（12px 中文字体，ASCII 半角 1 列 ≈ 6px / 中文全角 2 列 ≈ 12px），深色终端底 + 顶栏「终端」/ LIVE / 行数；
+ *     按行类型着色：0 普通输出（白）/ 1 命令回显（青）/ 2 错误（红）/ 3 系统提示（灰）/ 4 成功（绿）/ 5 警告（黄）；
+ *   - 输出缓冲：RAM 环形缓冲 64 行（不写 Flash），PC 端逐行推送；空屏显示引导提示（运行 pc-term.py / 编码器滚动历史 / 单击回最新）；
+ *   - 交互：PC 键盘输入命令 → 设备屏幕实时显示命令行与输出。设备端 HTTP 接口（复用 assistantWeb 端口 80，无需串口，不与 COM8 抢占）：
+ *     GET /term?text=...&kind=0..5|cmd|err|sys|ok|warn|text&focus=1|0 （支持 %0A 一次推多行，最多 24 行/请求；focus 默认 1 自动切到终端页并清除切页弹窗）；
+ *     GET /term?action=clear 清空；GET /term?action=bottom 回到最新；GET /term?action=state 查询状态 JSON；
+ *     新增电脑端脚本 pc-tool/pc-term.py（仅 Python 标准库）：交互式 PowerShell 命令行（Tab 补全 / 上下历史 / cd / exit），
+ *     命令与输出自动按 26 列折行、ANSI 转义剥离、错误输出标红、退出码提示，支持直通模式 run <命令>、send <文本>、clear、status、--ip；
+ *   - 串口新增 TERM? 查询；TERM add <kind> <text> 追加一行（自动切到终端页）；TERM clear 清空；TERM scroll ±N 滚动历史；TERM bottom 回到最新；
+ *   - 编码器：终端页旋转 = 上下滚动历史（每格 1 行，新输出到达时保持当前查看内容不跳动），单击 = 回到最新（不执行编码器按键动作）；
+ *     长按仍打开快捷菜单、双击仍切页；离开终端页自动恢复跟随最新；
+ *   - DISP? 追加 pages=10 / pageName=term；INFO? 追加 display.pages=10 / caps 追加 terminal / terminal{buffer,visible,cols,kinds,http}；
+ *     内置网页新增「终端」按钮与终端输出卡片（发送一行 / 清空）；配置工具新增第 10 页选项、终端卡片、demo 协议 17 与终端命令仿真；
+ *   - 既有 9 页 / 全部设置 / 收音机 / 协议字段全部保持兼容，无新增 NVS 键（dispPage 允许 9 = 终端页）。
+ *
  *   - 电台音量 = 电脑音量：radioVolume（0..100）语义改为「电脑音量」——Windows 默认播放设备的系统主音量（与任务栏音量滑块 /
  *     键盘音量键相同），不再是仅调节电台 MediaPlayer 的音量：在收音机页切到音量模式旋转编码器（每格 ±2%）、收音机快捷菜单
  *     「电脑音量」、配置工具「电脑音量」滑杆调整后，pc-agent 立即把新值写入电脑默认播放设备的系统音量，MediaPlayer 固定 100% 输出；
@@ -372,9 +388,9 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.11.3"
-#define FW_BUILD   "2026-12-28"
-#define FW_PROTOCOL 16
+#define FW_VERSION "5.12.0"
+#define FW_BUILD   "2026-12-30"
+#define FW_PROTOCOL 17
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
 struct AnimStoreHeader;   // v5.10.1/v5.10.12：离线动画文件头前向声明，确保自动生成的函数原型出现在结构体定义之前也能编译
@@ -403,6 +419,17 @@ void cmdRadioQuery();
 void cmdRadio(const String& args);
 void cmdRadioStat(const String& args);
 static void drawRadioPage(uint32_t now);
+// v5.12.0：终端页（第 10 页）与串口 / HTTP 终端接口显式前置声明
+static void drawTermPage(uint32_t now);
+void cmdTermQuery();
+void cmdTerm(const String& args);
+void termAppendLine(const char* text, uint8_t kind);
+void termClearLines();
+void termScrollBy(int delta);
+void termFollowBottom();
+void termFocusPage();
+String termStatusJson();
+const char* pageKeyName(int page);
 // v5.11.3：Arduino 自动原型会提前引用结构体类型，这里显式前置声明（定义在 RadioStation 结构体之后）
 struct RadioStation;
 static const RadioStation* radioStationAt(int idx);
@@ -758,7 +785,8 @@ enum DisplayPage : uint8_t {
   DPAGE_MUSIC   = 6,   // v5.4 音乐模式：歌名 / 歌手 / 歌词 / 进度（pc-agent UDP 20780）
   DPAGE_CLOCK   = 7,   // v5.4 时钟模式：4 种样式 + 日期 / 星期 / 农历 / 节假日 / 秒表 / 倒计时
   DPAGE_RADIO   = 8,   // v5.11.0 收音机 FM：WiFi 网络电台 + FM 频率刻度（87.5–108.0MHz）+ 4 套主题 + 后台播放
-  DPAGE_COUNT   = 9
+  DPAGE_TERM    = 9,   // v5.12.0 终端：PC 键盘输入 + 设备屏幕输出（8 行 × 26 列，64 行 RAM 环形缓冲）
+  DPAGE_COUNT   = 10
 };
 
 struct PcStats {
@@ -3752,6 +3780,267 @@ void assistantHandleType() {
   assistantWeb.send(200, "application/json", j);
 }
 
+// ================= v5.12.0 终端页（第 10 页）：PC 键盘输入 + 设备屏幕输出 =================
+// PC 端 pc-term.py 通过 /term HTTP 接口（或串口 TERM 命令）把命令行与输出逐行写入 RAM 环形缓冲；
+// 设备屏幕第 10 页显示最近 8 行（每行 26 列，12px 中文字体），编码器旋转滚动历史、单击回最新。
+const uint8_t  TERM_CAP = 64;            // 环形缓冲行数（仅 RAM，不写 Flash）
+const uint8_t  TERM_VISIBLE = 8;         // 屏幕可见行数
+const uint8_t  TERM_COLS = 26;           // 每行列数（ASCII 半角 1 列 ≈ 6px，中文 2 列 ≈ 12px，26 列 ≈ 156px）
+const uint8_t  TERM_LINE_LEN = 128;      // 单行 UTF-8 字节上限（26 列全 4 字节 emoji ≈ 104B）
+const uint8_t  TERM_KIND_COUNT = 6;      // 0 普通 / 1 命令 / 2 错误 / 3 系统 / 4 成功 / 5 警告
+char    termLines[TERM_CAP][TERM_LINE_LEN];
+uint8_t termKinds[TERM_CAP];
+uint8_t termHead = 0;                    // 下一条写入位置
+uint8_t termCount = 0;                   // 当前有效行数（<= TERM_CAP）
+uint8_t termScroll = 0;                  // 向上滚动的行数（0 = 跟随最新行）
+uint32_t termSeq = 0;                    // 每次追加 / 清空递增（状态查询 / 验证用）
+uint32_t termTotal = 0;                  // 生命周期内累计追加行数
+uint32_t termLastAt = 0;                 // 最近一次追加时间
+
+// 页面英文键名（DISP? / api/status / 终端状态 / INFO 等共用）
+const char* pageKeyName(int page) {
+  switch (page) {
+    case DPAGE_PC:      return "pc";
+    case DPAGE_WEATHER: return "weather";
+    case DPAGE_ANIM:    return "anim";
+    case DPAGE_NET:     return "net";
+    case DPAGE_GAME:    return "game";
+    case DPAGE_MUSIC:   return "music";
+    case DPAGE_CLOCK:   return "clock";
+    case DPAGE_RADIO:   return "radio";
+    case DPAGE_TERM:    return "term";
+    case DPAGE_STATUS:
+    default:            return "status";
+  }
+}
+
+// 追加一行到环形缓冲：UTF-8 安全复制（不切断多字节序列、控制字符替空格、超长截断）
+void termAppendLine(const char* text, uint8_t kind) {
+  const uint8_t idx = termHead;
+  char* dst = termLines[idx];
+  size_t j = 0;
+  const uint8_t* p = (const uint8_t*)(text ? text : "");
+  while (*p && j + 1 < TERM_LINE_LEN) {
+    const uint8_t c = *p;
+    size_t n = 1;
+    if (c >= 0xF0 && c < 0xF8) n = 4;
+    else if (c >= 0xE0) n = 3;
+    else if (c >= 0xC0) n = 2;
+    if ((c & 0xC0) == 0x80) { p++; continue; }   // 孤立续字节：跳过
+    bool ok = true;
+    for (size_t k = 1; k < n; k++) {
+      if ((p[k] & 0xC0) != 0x80) { ok = false; break; }
+    }
+    if (!ok) { p++; continue; }
+    if (j + n >= TERM_LINE_LEN) break;
+    if (n == 1 && (c < 0x20 || c == 0x7F)) { dst[j++] = ' '; p++; continue; }
+    memcpy(dst + j, p, n);
+    j += n;
+    p += n;
+  }
+  dst[j] = '\0';
+  termKinds[idx] = (kind < TERM_KIND_COUNT) ? kind : 0;
+  termHead = (uint8_t)((termHead + 1) % TERM_CAP);
+  if (termCount < TERM_CAP) termCount++;
+  // 滚动位置：新行到达时保持当前查看的历史内容不跳动（相对底部偏移 +1），再钳制到最旧一页
+  if (termScroll > 0) termScroll++;
+  const uint8_t maxScroll = (termCount > TERM_VISIBLE) ? (uint8_t)(termCount - TERM_VISIBLE) : 0;
+  if (termScroll > maxScroll) termScroll = maxScroll;
+  termSeq++;
+  termTotal++;
+  termLastAt = millis();
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  secondDirty = true;
+  secondLastDraw = 0;
+}
+
+void termClearLines() {
+  termHead = 0;
+  termCount = 0;
+  termScroll = 0;
+  termSeq++;
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  secondDirty = true;
+  secondLastDraw = 0;
+}
+
+void termScrollBy(int delta) {
+  const int maxScroll = (termCount > TERM_VISIBLE) ? (int)(termCount - TERM_VISIBLE) : 0;
+  int ns = (int)termScroll + delta;
+  if (ns < 0) ns = 0;
+  if (ns > maxScroll) ns = maxScroll;
+  if (ns == (int)termScroll) return;
+  termScroll = (uint8_t)ns;
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  secondDirty = true;
+  secondLastDraw = 0;
+}
+
+void termFollowBottom() {
+  if (termScroll == 0) return;
+  termScroll = 0;
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  secondDirty = true;
+  secondLastDraw = 0;
+}
+
+// 自动切到终端页并立即显示内容（清掉切页弹窗，避免遮挡首批输出）
+void termFocusPage() {
+  if (disp.page == DPAGE_TERM) return;
+  displaySetPage(DPAGE_TERM, true, true);
+  pageToastPage = -1;
+  pageToastUntil = 0;
+  modeToastMode = MODE_NONE;
+  modeToastUntil = 0;
+  disp.dirty = true;
+  disp.lastDraw = 0;
+  secondDirty = true;
+  secondLastDraw = 0;
+}
+
+String termStatusJson() {
+  String j;
+  j.reserve(200);
+  j = "{\"ok\":true,\"count\":";
+  j += String((int)termCount);
+  j += ",\"cap\":";
+  j += String((int)TERM_CAP);
+  j += ",\"visible\":";
+  j += String((int)TERM_VISIBLE);
+  j += ",\"cols\":";
+  j += String((int)TERM_COLS);
+  j += ",\"scroll\":";
+  j += String((int)termScroll);
+  j += ",\"seq\":";
+  j += String((unsigned long)termSeq);
+  j += ",\"total\":";
+  j += String((unsigned long)termTotal);
+  j += ",\"page\":";
+  j += String((int)disp.page);
+  j += ",\"pageName\":\"";
+  j += pageKeyName((int)disp.page);
+  j += "\"}";
+  return j;
+}
+
+// HTTP GET /term：text=... &kind=... 追加（支持 %0A 多行，focus=1 自动切页）；action=clear|bottom|state
+void assistantHandleTerm() {
+  String action = assistantWeb.hasArg("action") ? assistantWeb.arg("action") : "add";
+  action.toLowerCase();
+  if (action == "clear") {
+    termClearLines();
+    assistantWeb.send(200, "application/json; charset=utf-8", termStatusJson());
+    return;
+  }
+  if (action == "bottom" || action == "follow") {
+    termFollowBottom();
+    assistantWeb.send(200, "application/json; charset=utf-8", termStatusJson());
+    return;
+  }
+  if (action == "state" || action == "status" || action == "query") {
+    assistantWeb.send(200, "application/json; charset=utf-8", termStatusJson());
+    return;
+  }
+  if (action != "add") {
+    assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"bad action\"}");
+    return;
+  }
+  String text = assistantWeb.hasArg("text") ? assistantWeb.arg("text") : "";
+  if (!text.length()) {
+    assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"missing text\"}");
+    return;
+  }
+  uint8_t kind = 0;
+  if (assistantWeb.hasArg("kind")) {
+    String k = assistantWeb.arg("kind");
+    k.toLowerCase();
+    if (k == "cmd" || k == "1") kind = 1;
+    else if (k == "err" || k == "error" || k == "stderr" || k == "2") kind = 2;
+    else if (k == "sys" || k == "system" || k == "3") kind = 3;
+    else if (k == "ok" || k == "success" || k == "4") kind = 4;
+    else if (k == "warn" || k == "warning" || k == "5") kind = 5;
+    else kind = 0;
+  }
+  const bool focus = !(assistantWeb.hasArg("focus") && assistantWeb.arg("focus") == "0");
+  if (focus) termFocusPage();
+  int added = 0;
+  const int total = (int)text.length();
+  int start = 0;
+  while (start < total && added < 24) {
+    int nl = text.indexOf('\n', start);
+    String ln = (nl < 0) ? text.substring(start) : text.substring(start, nl);
+    ln.replace("\r", "");
+    termAppendLine(ln.c_str(), kind);
+    added++;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  String j;
+  j.reserve(160);
+  j = "{\"ok\":true,\"added\":";
+  j += String(added);
+  j += ",\"count\":";
+  j += String((int)termCount);
+  j += ",\"seq\":";
+  j += String((unsigned long)termSeq);
+  j += ",\"page\":";
+  j += String((int)disp.page);
+  j += ",\"pageName\":\"";
+  j += pageKeyName((int)disp.page);
+  j += "\"}";
+  assistantWeb.send(200, "application/json; charset=utf-8", j);
+}
+
+void cmdTermQuery() {
+  txJson(termStatusJson());
+}
+
+// 串口：TERM add <kind 0..5> <text>（省略 kind 时默认 0）；TERM clear；TERM scroll ±N；TERM bottom
+void cmdTerm(const String& args) {
+  String a = args;
+  a.trim();
+  if (!a.length()) { txErr("empty"); return; }
+  if (a == "clear") {
+    termClearLines();
+    txOk();
+    return;
+  }
+  if (a == "bottom" || a == "follow") {
+    termFollowBottom();
+    txOk();
+    return;
+  }
+  if (a.startsWith("scroll ")) {
+    int d = a.substring(7).toInt();
+    if (d == 0) { txErr("bad scroll"); return; }
+    termScrollBy(d);
+    txOk();
+    return;
+  }
+  if (a.startsWith("add")) {
+    String rest = a.substring(3);
+    if (rest.length() && rest[0] == ' ') rest = rest.substring(1);
+    uint8_t kind = 0;
+    String text = rest;
+    if (rest.length() >= 2 && rest[0] >= '0' && rest[0] <= '5' && rest[1] == ' ') {
+      kind = (uint8_t)(rest[0] - '0');
+      text = rest.substring(2);
+    } else if (rest.length() == 1 && rest[0] >= '0' && rest[0] <= '5') {
+      kind = (uint8_t)(rest[0] - '0');
+      text = "";
+    }
+    termFocusPage();
+    termAppendLine(text.c_str(), kind);
+    txOk();
+    return;
+  }
+  txErr("unknown field");
+}
+
 const char ASSISTANT_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESP32-S3 MacroPad 助手</title><style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,"Segoe UI","Microsoft YaHei",sans-serif;background:#0a1020;color:#e8f0ff;padding:14px}
 h1{font-size:17px;margin:4px 0 10px;color:#7dd3fc}.card{background:#121a2f;border:1px solid #263452;border-radius:12px;padding:12px;margin-bottom:12px}
@@ -3763,8 +4052,9 @@ ul{list-style:none;padding:0;margin:6px 0}li{display:flex;gap:8px;align-items:ce
 </style></head><body><h1>ESP32-S3 MacroPad 桌面助手</h1>
 <div class="card"><h2>通知与页面</h2><div class="row"><input id="nt" placeholder="输入要显示在屏幕上的通知…" maxlength="80"><button onclick="notify()">发送通知</button></div>
 <div class="row" style="margin-top:6px"><label class="muted"><input type="checkbox" id="beep" checked style="width:auto"> 蜂鸣提示</label></div>
-<h2 style="margin-top:12px">切换页面</h2><div class="grid"><button class="g" onclick="setPage('status')">状态</button><button class="g" onclick="setPage('pc')">电脑</button><button class="g" onclick="setPage('weather')">天气</button><button class="g" onclick="setPage('anim')">动画</button><button class="g" onclick="setPage('net')">网络</button><button class="g" onclick="setPage('game')">游戏</button><button class="g" onclick="setPage('music')">音乐</button><button class="g" onclick="setPage('clock')">时钟</button></div>
+<h2 style="margin-top:12px">切换页面</h2><div class="grid"><button class="g" onclick="setPage('status')">状态</button><button class="g" onclick="setPage('pc')">电脑</button><button class="g" onclick="setPage('weather')">天气</button><button class="g" onclick="setPage('anim')">动画</button><button class="g" onclick="setPage('net')">网络</button><button class="g" onclick="setPage('game')">游戏</button><button class="g" onclick="setPage('music')">音乐</button><button class="g" onclick="setPage('clock')">时钟</button><button class="g" onclick="setPage('term')">终端</button></div>
 <div class="row" style="margin-top:8px"><span class="muted">亮度</span><input type="range" id="br" min="0" max="100" value="80" onchange="setBright(this.value)" style="flex:1"></div></div>
+<div class="card"><h2>终端输出</h2><div class="row"><input id="tm" placeholder="发送一行到设备终端页…" maxlength="80"><button onclick="termSend()">发送</button><button class="g" onclick="termClear()">清空</button></div><div class="muted" style="margin-top:6px">交互式命令行请在电脑运行 pc-term.py（Tab 补全 / 上下历史 / 命令与输出回显）。</div></div>
 <div class="card"><h2>番茄钟</h2><div class="big" id="pomo">未开始</div>
 <div class="row" style="margin-top:8px"><label class="muted">专注(分)</label><input type="number" id="pw" value="25" min="1" max="180" style="width:70px"><label class="muted">休息(分)</label><input type="number" id="pb" value="5" min="1" max="60" style="width:70px"></div>
 <div class="row" style="margin-top:6px"><button onclick="pomo('start')">开始</button><button class="g" onclick="pomo('pause')">暂停</button><button class="g" onclick="pomo('resume')">继续</button><button class="r" onclick="pomo('stop')">停止</button></div></div>
@@ -3780,6 +4070,8 @@ async function setPage(n){const r=await api('/api/page?n='+encodeURIComponent(n)
 async function setBright(v){await api('/api/bright?p='+v)}
 async function pomo(a){let u='/api/pomodoro?action='+a;if(a==='start'){u+='&work='+$('pw').value+'&break='+$('pb').value}const r=await api(u);refresh()}
 async function typeText(t){if(!t)return;const r=await api('/api/type?text='+encodeURIComponent(t));toast(r&&r.ok?'已输入':'输入失败（需解锁且仅 ASCII）')}
+async function termSend(){const t=$('tm').value;if(!t.length())return;const r=await api('/term?text='+encodeURIComponent(t));$('tm').value='';toast(r&&r.ok?'已发送':'发送失败')}
+async function termClear(){const r=await api('/term?action=clear');toast(r&&r.ok?'已清空':'清空失败')}
 async function loadTodos(){const r=await api('/api/todo?action=list');if(!r||!r.items)return;$('todos').innerHTML=r.items.map(it=>'<li class="'+(it.done?'done':'')+'"><input type="checkbox" style="width:auto" '+(it.done?'checked':'')+' onchange="todoAct(\'toggle\','+it.i+')"><span>'+esc(it.text)+'</span><button class="g" onclick="todoAct(\'del\','+it.i+')">删</button></li>').join('')||'<li class="muted">暂无待办</li>'}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 async function addTodo(){const t=$('td').value.trim();if(!t)return;await api('/api/todo?action=add&text='+encodeURIComponent(t));$('td').value='';loadTodos()}
@@ -3801,7 +4093,7 @@ void assistantStart() {
     j += "\",\"page\":";
     j += String((int)disp.page);
     j += ",\"pageName\":\"";
-    j += (disp.page == DPAGE_PC ? "pc" : disp.page == DPAGE_WEATHER ? "weather" : disp.page == DPAGE_ANIM ? "anim" : disp.page == DPAGE_NET ? "net" : disp.page == DPAGE_GAME ? "game" : disp.page == DPAGE_MUSIC ? "music" : disp.page == DPAGE_CLOCK ? "clock" : disp.page == DPAGE_RADIO ? "radio" : "status");
+    j += pageKeyName((int)disp.page);
     j += "\",\"bright\":";
     j += String((int)disp.brightness);
     j += ",\"pomodoro\":";
@@ -3832,6 +4124,7 @@ void assistantStart() {
     else if (v == "music") page = DPAGE_MUSIC;
     else if (v == "clock") page = DPAGE_CLOCK;
     else if (v == "radio") page = DPAGE_RADIO;
+    else if (v == "term") page = DPAGE_TERM;
     else page = v.toInt();
     if (page < 0 || page >= (int)DPAGE_COUNT || (page == DPAGE_GAME && currentMode != MODE_GAMEPAD)) {
       assistantWeb.send(400, "application/json", "{\"ok\":false,\"error\":\"bad page\"}");
@@ -3924,6 +4217,7 @@ void assistantStart() {
     assistantSendTodo();
   });
   assistantWeb.on("/api/type", HTTP_GET, []() { assistantHandleType(); });
+  assistantWeb.on("/term", HTTP_GET, []() { assistantHandleTerm(); });
   assistantWeb.onNotFound([]() { assistantWeb.send(404, "application/json", "{\"ok\":false,\"error\":\"not found\"}"); });
   assistantRoutesRegistered = true;
   }
@@ -4195,7 +4489,9 @@ void processEncoderRotation(uint32_t now) {
   const bool menuNav = (uiMode != UI_NORMAL);
   // v5.11.0：收音机页旋转编码器 = 手动调频（87.5–108.0MHz，0.1MHz/格），不产生 HID 输出
   const bool radioPageTune = (uiMode == UI_NORMAL && clockToolView == 0 && disp.page == DPAGE_RADIO);
-  if (mIdx < 0 && !menuNav && !inClockTool && !radioPageTune) {
+  // v5.12.0：终端页旋转编码器 = 滚动历史输出（每格 1 行），不产生 HID 输出
+  const bool termPageScroll = (uiMode == UI_NORMAL && clockToolView == 0 && disp.page == DPAGE_TERM);
+  if (mIdx < 0 && !menuNav && !inClockTool && !radioPageTune && !termPageScroll) {
     noInterrupts();
     encTransitionAccum = 0;
     interrupts();
@@ -4218,6 +4514,12 @@ void processEncoderRotation(uint32_t now) {
 
   // 时钟工具全屏界面：吞掉旋转，不做任何动作
   if (inClockTool) return;
+
+  // v5.12.0：终端页编码器旋转——正转（顺时针）向上翻历史行，反转回到较新行；单击编码器直接回到最新
+  if (termPageScroll) {
+    termScrollBy(detents);
+    return;
+  }
 
   // v5.11.0 / v5.11.1：收音机页编码器旋转——默认调频段（每格 ±0.1MHz，87.5 / 108.0 钳制，调谐后 pc-agent 自动切台）；
   // 单击编码器切到「调音量」模式后旋转改为调音量（每格 ±2%，0..100 钳制，写 NVS radioVol，pc-agent 写入电脑默认播放设备系统主音量），
@@ -4686,9 +4988,9 @@ void cmdInfo() {
   j += ",\"bootAnim\":true,\"bootStyle\":"; j += String((int)bootStyle);
   j += ",\"bootStyleName\":\""; j += bootStyleNameCn(bootStyle); j += "\"";
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
-  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":9,\"second\":true}";
+  j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":10,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"radio-region\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"radio-region\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\",\"terminal\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -4816,6 +5118,8 @@ void cmdInfo() {
     j += "{\"id\":"; j += String((int)(RADIO_ACTION_BASE + i)); j += ",\"name\":\""; j += radioKeyActionNameCn(i); j += "\"}";
   }
   j += "]";
+  // v5.12.0：终端页（第 10 页）能力描述
+  j += ",\"terminal\":{\"buffer\":64,\"visible\":8,\"cols\":26,\"kinds\":6,\"http\":\"/term\"}";
   j += ",\"encActions\":10}";
   txJson(j);
 }
@@ -5177,6 +5481,7 @@ void handleCommand(const String& raw) {
   if (line == "INFO?") { cmdInfo(); return; }
   if (line == "LOCK?") { cmdLock(); return; }
   if (line == "DISP?") { cmdDispQuery(); return; }
+  if (line == "TERM?") { cmdTermQuery(); return; }
   if (line == "CLOCK?") { cmdClockQuery(); return; }
   if (line == "MUSIC?") { cmdMusicQuery(); return; }
   if (line == "RGB?") { cmdRgbQuery(); return; }
@@ -5189,7 +5494,7 @@ void handleCommand(const String& raw) {
   if (line == "PERF?") { cmdPerfQuery(); return; }
   if (line == "PERF reset") { perfReset(); txOk(); return; }
   if (line == "HELP?") {
-    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..8|status|pc|weather|anim|net|game|music|clock|radio|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|-1..8|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;region=0..31|next|prev;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | TIME? | TIME epoch=1700000000..2500000000 | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
+    txLine("CMD: MODE? STATUS? BTN? MACRO?<macro|gamepad|neutral> ADV? MAPS? GMAPS? CUSTOMS? SOUND? LOCK? INFO? DISP? TERM? CLOCK? MUSIC? RGB? RADIO? WX? PC? WEA? WIFI? BOOT? | LOCK 1|0 | SAVE ... | SETMAP idx=..;action=.. | SETMAP idx=..;mods=..;key=.. | CLEARMAP idx=.. | RESETMAPS | SETGMAP idx=..;btn=.. | RESETGMAP | RESETCOUNTS | ADVSAVE ... | CUSTOMSAVE ... | CUSTOMDEL ... | SOUND 1|0 | SOUNDTEST | FACTORY | PC cpu=..;mem=..;gpu=..;cputemp=..;gputemp=..;up=..;down=..;clock=.. | WEA city=..;temp=..;desc=..;hum=..;tmin=..;tmax=..;code=..[;wind=..;aqi=..;pm25=..] | DISP page=0..9|status|pc|weather|anim|net|game|music|clock|radio|term|next|prev;auto=0|1;bright=0..100[;bright2=0..100][;toneR2=50..150;toneG2=50..150;toneB2=50..150;swap2=0|1;inv2=0|1][;second=follow|mirror|main|status|pc|weather|anim|net|game|music|clock|radio|term|-1..9|page2=..][;game=dirt|ets2|cs2|next|0..2][;pcstyle=0..8|next|prev;netstyle=0..3|next|prev;gsel=dirt|ets2|cs2|0..2;gstyle=0..2;gvis=0..127] | WIFI on=0|1;ssid=..[;pass=..];city=..;lat=..;lon=..;wx=0|1;wxinterval=5..120;tz=..;refresh=1 (or ssid_hex/pass_hex/city_hex/tz_hex=HEX) | WIFI scan | WIFI connect | WIFI reset | WIFI refresh | BOOT? | BOOT style=0..3|next|prev | WX style=0..3|next|prev | ANIM preset=0..14|next|prev|offline[;source=offline|builtin] | ANIM source=offline|builtin | CLOCK style=0..19|next|prev;beep=0|1;sw=start|pause|reset;cd=start|pause|reset;min=1..180;sec=..;mmss=MM:SS;cdstyle=0..6|next|prev;swstyle=0..3|next|prev;alarm=0..5|next|prev|stop|test;alarm_en=0|1;info=0..4|next|prev;tool=stopwatch|countdown|exit | CLOCK? | MUSIC style=0..22|next|prev[;vis=0..63] | MUSIC? | RGB mode=0..6|off|solid|breath|breathcolor|blink|rainbow|colorblink|next|prev;color=RRGGBB|R,G,B;bright=0..100;music=0|1 | RGB? | RADIO on=0|1;region=0..31|next|prev;freq=87.5..108.0|next|prev|up|down;style=0..3|next|prev;vol=0..100 | RADIO? | TERM add 0..5 text | TERM clear | TERM scroll +-N | TERM bottom | TIME? | TIME epoch=1700000000..2500000000 | ANIMSTREAM [save=1;fps=N;ack=1] | ANIMCLEAR | BOOTLOADER | PERF? | PERF reset");
     return;
   }
   if (line.startsWith("MACRO?")) {
@@ -5224,6 +5529,7 @@ void handleCommand(const String& raw) {
   if (line.startsWith("PC ")) { cmdPcStats(line.substring(3)); return; }
   if (line.startsWith("WEA ")) { cmdWeather(line.substring(4)); return; }
   if (line.startsWith("DISP ")) { cmdDisp(line.substring(5)); return; }
+  if (line.startsWith("TERM ")) { cmdTerm(line.substring(5)); return; }
   if (line.startsWith("CLOCK ")) { cmdClock(line.substring(6)); return; }
   if (line.startsWith("MUSIC ")) { cmdMusic(line.substring(6)); return; }
   if (line.startsWith("RGB ")) { cmdRgb(line.substring(4)); return; }
@@ -5602,7 +5908,9 @@ void processEncoderSwitchPending(uint32_t now) {
   encSwSingleMode = -1;
   if (mIdx >= 0 && mIdx < 3) {
     // v5.11.1：收音机页编码器单击 = 切换旋转模式「调频段 ↔ 调音量」（默认调频段；不执行编码器按键动作，长按仍开快捷菜单、双击仍切页）
-    if (disp.page == DPAGE_RADIO && clockToolView == 0) radioToggleEncVolMode();
+    // v5.12.0：终端页编码器单击 = 回到最新输出（取消历史滚动）；同样不执行编码器按键动作
+    if (disp.page == DPAGE_TERM && clockToolView == 0) termFollowBottom();
+    else if (disp.page == DPAGE_RADIO && clockToolView == 0) radioToggleEncVolMode();
     else executeAction(encSwActionMode[mIdx]);
   }
 }
@@ -6682,6 +6990,7 @@ static const char* pageTitleCn(int page) {
     case DPAGE_MUSIC:   return "音乐中心";
     case DPAGE_CLOCK:   return "时钟中心";
     case DPAGE_RADIO:   return "收音机 FM";
+    case DPAGE_TERM:    return "终端";
     default:            return "设备概览";
   }
 }
@@ -6698,6 +7007,7 @@ static const char* pageQuickTitleCn(int page) {
     case DPAGE_MUSIC:   return "音乐设置";
     case DPAGE_CLOCK:   return "时钟设置";
     case DPAGE_RADIO:   return "收音机设置";
+    case DPAGE_TERM:    return "终端设置";
     default:            return "页面设置";
   }
 }
@@ -6713,6 +7023,7 @@ static uint16_t pageAccentColor(int page) {
     case DPAGE_MUSIC:   return rgb565(255, 96, 170);
     case DPAGE_CLOCK:   return C_YELLOW;
     case DPAGE_RADIO:   return C_ORANGE;
+    case DPAGE_TERM:    return C_GREEN;
     default:            return C_PURPLE;
   }
 }
@@ -16836,6 +17147,65 @@ void clockToolShortPress() {
   disp.lastDraw = 0;
 }
 
+// ================= v5.12.0 第 10 页：终端（PC 键盘输入 + 设备屏幕输出） =================
+// 顶栏 14px（标题「终端」+ LIVE/UPn 滚动指示 + 行数）；正文 8 行 × 14px（12px 中文字体，26 列 ≈ 156px）。
+static void drawTermPage(uint32_t now) {
+  (void)now;
+  const uint16_t bg  = rgb565(6, 9, 18);
+  const uint16_t hdr = rgb565(13, 20, 38);
+  const uint16_t sep = rgb565(28, 42, 72);
+  const uint16_t lineCol[TERM_KIND_COUNT] = {
+    rgb565(228, 236, 250),   // 0 普通输出
+    C_CYAN,                  // 1 命令回显
+    C_RED,                   // 2 错误输出
+    rgb565(132, 148, 182),   // 3 系统提示
+    C_GREEN,                 // 4 成功
+    C_YELLOW                 // 5 警告
+  };
+  ui->fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, bg);
+  ui->fillRect(0, 0, TFT_WIDTH, 14, hdr);
+  ui->fillRect(0, 13, TFT_WIDTH, 1, sep);
+  // 左侧绿色竖条 + 标题
+  ui->fillRoundRect(3, 3, 2, 8, 1, C_GREEN);
+  drawCn(9, 0, "终端", C_GREEN, hdr);
+  // 右侧：行数 + 跟随 / 历史滚动状态
+  if (termCount > 0) {
+    char cb[16];
+    snprintf(cb, sizeof(cb), "%u/%u", (unsigned)termCount, (unsigned)TERM_CAP);
+    drawPxF(120, 3, cb, C_HINT, hdr, 1.0f, lgfx::textdatum_t::top_right);
+  }
+  char sb[16];
+  const bool live = (termScroll == 0);
+  if (live) strlcpy(sb, "LIVE", sizeof(sb));
+  else snprintf(sb, sizeof(sb), "UP%u", (unsigned)termScroll);
+  drawPxF(155, 3, sb, live ? C_GREEN : C_YELLOW, hdr, 1.0f, lgfx::textdatum_t::top_right);
+
+  if (termCount == 0) {
+    // 空屏引导
+    drawCn(8, 24, "等待电脑终端输出…", C_TEXT, bg);
+    drawCn(8, 44, "在电脑运行 pc-term.py", C_CYAN, bg);
+    drawCn(8, 66, "编码器旋转翻历史", C_HINT, bg);
+    drawCn(8, 84, "单击编码器回到最新", C_HINT, bg);
+    return;
+  }
+
+  const int maxScroll = (termCount > TERM_VISIBLE) ? (int)(termCount - TERM_VISIBLE) : 0;
+  int sc = (int)termScroll;
+  if (sc > maxScroll) sc = maxScroll;
+  int start = (int)termCount - (int)TERM_VISIBLE - sc;
+  if (start < 0) start = 0;
+  const int oldest = ((int)termHead + (int)TERM_CAP - (int)termCount) % (int)TERM_CAP;
+  for (int r = 0; r < (int)TERM_VISIBLE; r++) {
+    const int logical = start + r;
+    if (logical >= (int)termCount) break;
+    const int idx = (oldest + logical) % (int)TERM_CAP;
+    char out[TERM_LINE_LEN];
+    fitUtf8(out, sizeof(out), termLines[idx], (int)TERM_COLS, false);
+    const uint8_t k = (termKinds[idx] < TERM_KIND_COUNT) ? termKinds[idx] : 0;
+    drawCn(2, 15 + r * 14, out, lineCol[k], bg);
+  }
+}
+
 void drawCurrentPage(uint32_t now) {
   switch (disp.page) {
     case DPAGE_PC:      drawPcPage(now); break;
@@ -16845,6 +17215,7 @@ void drawCurrentPage(uint32_t now) {
     case DPAGE_GAME:    drawGamePage(now); break;
     case DPAGE_MUSIC:   drawMusicPage(now); break;
     case DPAGE_RADIO:   drawRadioPage(now); break;
+    case DPAGE_TERM:    drawTermPage(now); break;
     case DPAGE_CLOCK:
       if (clockToolView == 1) drawClockStopwatchScreen(now);
       else if (clockToolView == 2) drawClockCountdownScreen(now);
@@ -17211,8 +17582,8 @@ static void drawMenuPageSelect() {
   snprintf(rb, sizeof(rb), "%d/%d", selPos + 1, cnt);
   drawMenuHeader("显示页面", rb, C_PURPLE);
 
-  // 每个页面一个主题色（9 页：新增收音机 FM 橙色）
-  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW, C_ORANGE};
+  // 每个页面一个主题色（10 页：新增终端绿色）
+  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW, C_ORANGE, C_GREEN};
   const int colW = 74;
   for (int r = 0; r < cnt; r++) {
     const int pg = pages[r];
@@ -17258,7 +17629,7 @@ static void drawMenuSecondSelect() {
     drawCn(x + 17, y + 1, lbl, s ? C_TEXT : C_DIM, bg);
     drawCn(x + w - 6, y + 1, "镜像", s ? C_TEAL : C_HINT, bg, lgfx::textdatum_t::top_right);
   }
-  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW, C_ORANGE};
+  static const uint16_t pageAccent[(int)DPAGE_COUNT] = {C_BLUE, C_CYAN, C_SKY, C_GREEN, C_TEAL, C_ORANGE, rgb565(255, 96, 170), C_YELLOW, C_ORANGE, C_GREEN};
   for (int pg = 0; pg < (int)DPAGE_COUNT; pg++) {
     const int opt = pg + 1;
     const int col = pg % 2;
@@ -18398,6 +18769,7 @@ void displaySetPage(int page, bool persist, bool announce) {
   }
   if (disp.page != DPAGE_GAME && uiMode == UI_GAME_SETTINGS) uiMode = UI_NORMAL;
   if (disp.page != DPAGE_RADIO) radioEncVolMode = false;   // v5.11.1：离开收音机页恢复默认编码器调频段模式
+  if (disp.page != DPAGE_TERM) termScroll = 0;   // v5.12.0：离开终端页恢复跟随最新输出
   disp.lastSwitch = millis();
   disp.dirty = true;
   disp.lastDraw = 0;
@@ -18949,6 +19321,7 @@ static void drawFixedPageContent(int page, uint32_t now) {
     case DPAGE_MUSIC:   drawMusicPage(now); break;
     case DPAGE_RADIO:   drawRadioPage(now); break;
     case DPAGE_CLOCK:   drawClockPage(now); break;   // 副屏始终显示表盘，不跟随秒表 / 倒计时全屏界面
+    case DPAGE_TERM:    drawTermPage(now); break;
     case DPAGE_STATUS:
     default:            drawStatusPage(now); break;
   }
@@ -19001,6 +19374,7 @@ static void secondScreenTick(uint32_t now) {
     case DPAGE_MUSIC:   interval = 40; break;
     case DPAGE_RADIO:   interval = 50; break;
     case DPAGE_CLOCK:   interval = 50; break;
+    case DPAGE_TERM:    interval = 1000; break;
     case DPAGE_ANIM:    interval = 1000UL / 15UL; break;
     case DPAGE_STATUS:
     default:            interval = 1000; break;
@@ -19152,6 +19526,7 @@ void displayTick(uint32_t now) {
   else if (disp.page == DPAGE_MUSIC) interval = 40;   // v5.6：频谱 / 歌词 / 黑胶动画约 25fps
   else if (disp.page == DPAGE_RADIO) interval = 50;   // v5.11.0：收音机主题 20fps（刻度指针 / 频谱 / 节拍光环）
   else if (disp.page == DPAGE_CLOCK) interval = (clockToolView != 0) ? 33 : 50;   // v5.8 表盘 20fps（翻页扫光 / 辉光闪烁 / 秒胶囊）；秒表 / 倒计时 30fps
+  else if (disp.page == DPAGE_TERM) interval = 1000;   // v5.12.0：终端页静态文本，新行到达走 disp.dirty 立即重绘
 
   const bool due = (uint32_t)(now - disp.lastDraw) >= interval;
   const bool urgent = disp.dirty && (uint32_t)(now - disp.lastDraw) >= 35;
@@ -20281,6 +20656,7 @@ void cmdDispQuery() {
     case DPAGE_MUSIC:   pn = "music"; break;
     case DPAGE_CLOCK:   pn = "clock"; break;
     case DPAGE_RADIO:   pn = "radio"; break;
+    case DPAGE_TERM:    pn = "term"; break;
     default: break;
   }
   const char* p2n = "follow";
@@ -20294,6 +20670,7 @@ void cmdDispQuery() {
       case DPAGE_MUSIC:   p2n = "music"; break;
       case DPAGE_CLOCK:   p2n = "clock"; break;
       case DPAGE_RADIO:   p2n = "radio"; break;
+      case DPAGE_TERM:    p2n = "term"; break;
       case DPAGE_STATUS:
       default:            p2n = "status"; break;
     }
@@ -20330,7 +20707,7 @@ void cmdDispQuery() {
   j += ",\"radioStyleName\":\""; j += radioStyleNameCn(radioStyle); j += "\"";
   j += ",\"radioVolume\":"; j += String((int)radioVolume);
   j += ",\"radioPcState\":\""; j += radioPcStateName(radioPcState); j += "\"";
-  j += ",\"width\":160,\"height\":128,\"pages\":9";
+  j += ",\"width\":160,\"height\":128,\"pages\":10";
   j += ",\"sprite\":"; j += disp.canvasReady ? "true" : "false";
   j += ",\"psram\":";  j += psramFound() ? "true" : "false";
   j += ",\"pc\":";     j += pcStats.valid ? "true" : "false";
@@ -20585,6 +20962,7 @@ void cmdDisp(const String& args) {
       else if (lv == "music") newPage = (int)DPAGE_MUSIC;
       else if (lv == "clock") newPage = (int)DPAGE_CLOCK;
       else if (lv == "radio") newPage = (int)DPAGE_RADIO;
+      else if (lv == "term") newPage = (int)DPAGE_TERM;
       else {
         int pv = 0;
         if (!parseIntStrict(v, pv) || pv < 0 || pv >= (int)DPAGE_COUNT) { txErr("bad page"); return; }
@@ -20605,6 +20983,7 @@ void cmdDisp(const String& args) {
       else if (lv == "music") newSecond = (int)DPAGE_MUSIC;
       else if (lv == "clock") newSecond = (int)DPAGE_CLOCK;
       else if (lv == "radio") newSecond = (int)DPAGE_RADIO;
+      else if (lv == "term") newSecond = (int)DPAGE_TERM;
       else {
         int sv = 0;
         if (!parseIntStrict(v, sv) || sv < -1 || sv >= (int)DPAGE_COUNT) { txErr("bad second"); return; }

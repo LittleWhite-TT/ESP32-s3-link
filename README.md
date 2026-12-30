@@ -4,6 +4,11 @@
 按键 / 手柄模式只靠 USB；改键时用 Chrome/Edge 打开一个网页即可。
 原生 USB 板免驱；CH340 / CP2102 板需要先装一次 USB 转串口驱动。
 
+**v5.12.0 更新（第 10 页「终端」：PC 键盘输入 + 设备屏幕输出）**：
+① **新增第 10 页「终端」**：设备屏幕成为 PC 终端输出窗口——在电脑上运行新增的 `pc-tool/pc-term.py`（纯 Python 标准库），用 PC 键盘输入命令（本机 PowerShell 执行，Tab 补全 / 上下历史 / 左右编辑，本地同步显示完整输出），命令行回显、stdout、stderr 与退出码逐行实时推送到设备屏幕：8 行 × 26 列（中文占 2 列，`pc-term.py` 自动折行）、按行类型着色（普通白 / 命令青 / 错误红 / 系统灰 / 成功绿 / 警告黄）、64 行 RAM 环形缓冲（重启清空）；终端页旋转编码器上下翻历史、单击回到最新；`pc-term.py` 仅用 HTTP（`GET /term`，端口 80，WiFi 连上即可用），**不占用 USB 串口 COM8**，可与 `pc-agent.py` / 配置工具同时运行。
+② **固件接口（protocol 17）**：`DPAGE_TERM = 9`、`display.pages = 10`；`DISP page=term|9`、`DISP second=term|9`（`DISP?` 的 `pageName / secondPageName` 可为 `term`）；串口新增 `TERM?` / `TERM add <kind 0..5> <text>` / `TERM clear` / `TERM scroll ±N` / `TERM bottom|follow`；HTTP `GET /term?text=...&kind=0..5|cmd|err|sys|ok|warn|text&focus=1|0`（`%0A` 多行，最多 24 行/请求）与 `action=clear|bottom|follow|state|status|query`；`INFO?` 追加 `terminal:{buffer:64,visible:8,cols:26,kinds:6,http:"/term"}`、caps 追加 `terminal`；内置桌面助手网页新增「终端输出」卡片，配置工具「屏幕与动画」新增「终端输出（第 10 页）」卡片（发送一行 / 6 种行类型 / 清空 / 回到最新 / 状态），显示页面与副屏常驻下拉追加 `9 · 终端`；设备菜单 10 页网格（2 列 × 5 行）更新。
+③ **版本**：固件 / 配置工具 / 网页烧录工具 / `pc-agent.py` / 助手开关 / 新增 `pc-term.py` 统一升到 **v5.12.0**；串口 **protocol 17**（16 → 17）、`CONFIG_VERSION 5` 不变，**不新增任何 NVS 键**（终端缓冲只在 RAM，重启清空），其余设备设置、电脑系统音量双向同步、全国 32 地区 353 台电台与已保存的离线动画全部保留。
+
 **v5.11.3 更新（电台音量 = 电脑系统输出音量，双向同步 + 全国 32 个地区电台目录）**：
 ① **音量控制电脑系统音量**：此前收音机音量只调 pc-agent 里电台 MediaPlayer 的音量，电脑其它声音不受影响；v5.11.3 把设备「电脑音量」改为 **Windows 默认播放设备的系统主音量**（与任务栏音量滑块 / 键盘音量键相同，Core Audio 纯 ctypes 实现，无第三方依赖）——收音机页音量模式旋转编码器（每格 ±2%）、快捷菜单「电脑音量」、配置工具滑杆都会直接改电脑系统音量，MediaPlayer 固定 100% 输出；用鼠标 / 键盘 / 其它程序改电脑音量时，pc-agent 自动用 `RADIO vol=` 把实际音量写回设备（`RADIO? volume` / 收音机页显示 / NVS `radioVol` 跟随电脑音量）；pc-agent 启动时不覆盖电脑当前音量，无音频输出设备时自动退回仅调节播放器音量。
 ② **全国 32 个地区电台**：此前只有 14 个北京电台；v5.11.3 扩展为 **32 个地区、353 个经严格校验可访问的公开直播流**——地区 0 北京（原有 14 台不变，升级后保持用户设置）、地区 1 全国（央广 / 国广 8 台）、地区 2..31 天津 / 河北 / 山西 / 内蒙古 / 辽宁 / 吉林 / 黑龙江 / 上海 / 江苏 / 浙江 / 安徽 / 福建 / 江西 / 山东 / 河南 / 湖北 / 湖南 / 广东 / 广西 / 海南 / 重庆 / 四川 / 贵州 / 云南 / 西藏 / 陕西 / 甘肃 / 青海 / 宁夏 / 新疆（每地区 4–16 台）；串口新增 `RADIO region=0..31|next|prev`（别名 `area=`，可与 `on/freq/style/vol` 同条组合：先切地区并自动选新地区最接近当前频率的电台再处理频率动作；`on=1` 但该地区无此频率电台时 `ERR:no station` 整条不生效），`RADIO?` 追加 `region / regionName / regionCount` 且 `stationIdx / stationCount` 为当前地区内局部值，`INFO?` 追加 `radioRegion / radioRegionName / radioRegions[]` 且 `radioStations` 仅当前地区，`DISP?` 追加 `radioRegion / radioRegionName`，caps 追加 `radio-region`；菜单新增「电台地区」（完整菜单与收音机页快捷菜单均可切换）；配置工具「收音机 FM」卡片新增「电台地区」下拉（内嵌 32 地区目录）并同步显示当前地区电台。
@@ -198,13 +203,13 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 [![Display](https://img.shields.io/badge/Display-ST7735S%20160x128-ff69b4)]()
 [![WiFi](https://img.shields.io/badge/WiFi-optional%20online%20data-0aa)](docs/usage.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.11.3-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.12.0-blue)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-informational)](docs/usage.zh-CN.md)
 [![Build](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml/badge.svg)](https://github.com/LittleWhite-TT/ESP32-s3-link/actions/workflows/build.yml)
 
-> **当前版本 v5.11.3** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
+> **当前版本 v5.12.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md) · 旧版本全部保留，见 [docs/VERSIONS.md](docs/VERSIONS.md)
 >
-> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.11.3-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.11.3.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
+> **下载与烧录**：不想装 Arduino IDE？到 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases/latest) 下载 `ESP32-S3-MacroPad-v5.12.0-merged.bin`，用 **Chrome / Edge** 打开 [网页烧录工具 flasher.html](https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html) 选择固件（支持选择历史版本）后点击“连接并烧录”即可（基于 Web Serial + esptool-js，无需安装任何软件；同源镜像不依赖 `api.github.com`，下载后自动校验 SHA-256）；也可下载 `ESP32-S3-MacroPad-v5.12.0.bin` 用 esptool / Arduino IDE 烧录。每次推送 / PR 由 GitHub Actions 自动编译验证。
 >
 > 每个版本都会同时打 git tag 并归档到 `firmware/archive/`、`pc-tool/archive/`，**升级不会覆盖上一版**（v4.0.0 已归档）。
 >
@@ -276,12 +281,14 @@ WiFi 账号密码经配置工具 USB 串口写入 NVS 后每次上电自动重�
 - **换电脑即插即用**：按键映射 / 自定义快捷键 / 宏 / 模式 / WiFi / 显示样式都保存在设备 NVS；原生 USB HID 在新电脑上免驱直接使用，改键只需 Chrome/Edge 打开配置工具；电脑状态、音乐频谱、三款游戏遥测、GIF 推流等电脑侧功能再在新电脑运行 `pc-agent.py` 即可（CS2 / DiRT 配置由 pc-agent 自动写入，ETS2 需要游戏目录已有遥测插件）。
 - **布局总览**：网页里一眼看到当前模式下每个键、编码器的作用，按实体键会实时高亮。
 - **预设模板**：办公 / 媒体 / 游戏三套布局一键应用，也可导出 JSON 分享给别人。
-- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 9 页屏幕状态 / 天气 4 样式 / 音乐 6 样式 / 时钟 7 表盘 / 15 个动态屏保 / 收音机 FM）。
+- **演示模式**：打开 `?demo=1` 就能不接设备预览整套界面（v5 演示含 WiFi / 在线天气 / 10 页屏幕状态（含终端页）/ 天气 4 样式 / 音乐 6 样式 / 时钟 7 表盘 / 15 个动态屏保 / 收音机 FM）。
 - **蜂鸣器反馈**：按键、模式切换、编码器都有提示音，可关闭。
-- **1.8 寸彩色中文屏幕（v5.11.0 共 9 页）**：ST7735S 160×128 横屏，正式模式名称：**设备概览 / 主机监控 / 天气信息 / 动态屏保 / 网络信息 / 游戏中心（仅手柄模式）/ 音乐中心 / 时钟中心 / 收音机 FM（v5.11.0）**；
+- **1.8 寸彩色中文屏幕（v5.12.0 共 10 页）**：ST7735S 160×128 横屏，正式模式名称：**设备概览 / 主机监控 / 天气信息 / 动态屏保 / 网络信息 / 游戏中心（仅手柄模式）/ 音乐中心 / 时钟中心 / 收音机 FM（v5.11.0）/ 终端（v5.12.0）**；
   天气中心 4 套动态界面（晴空卡片 / 动态天空 / 气象仪表 / 雷达回波，25fps 实时动画）；音乐中心 6 种播放器样式（流光唱片 / 沉浸歌词 / 霓虹电台 / 频谱舞台 / 复古磁带 / 声波星球，长按切换）+ **真实 16 段音频频谱律动**（WASAPI 回环）+ 平滑滚动歌词 + 歌名 / 歌手 / 进度（`pc-agent.py` SMTC + 酷狗只读内存时间轴 + 网易云歌词，UDP 20780）；时钟中心 7 套表盘（流光极简 / 霓虹矩阵 / 经典腕表 / 巨幕秒数 / 翻页时钟 / 辉光管 / 世界时钟）+ 日期 / 星期 / 秒级时间 / 农历 / 节假日，秒表与倒计时为独立全屏动画界面（漏斗 + 环形进度，单击暂停 / 长按退回时钟表盘）；
   倒计时 4 种实时动画（经典沙漏 / 霓虹光环 / 翻页大字 / 心跳警报），支持分:秒设定（00:01–180:00）、清空倒计时；倒计时滴答在最后 10 秒 / 3 秒自动加密为双连滴 / 三连急滴，结束报警可选 6 种音效（滴嘟警报 / 警车警报 / 卡农 / 致爱丽丝 / 欢乐颂 / 小星星），任意键手动关闭、最长 60 秒；农历/节假日信息 5 种样式（跟随表盘自动变换 / 经典卡片 / 霓虹胶囊 / 翻页贴纸 / 极简文字）。
   渐变背景、圆角卡片、图标顶栏、渐变进度条；页面标题（如“音乐中心 7/8”“时钟中心”）不再常驻顶栏，改为切页时短暂弹窗显示后自动消失（模式切换同样弹窗）；12px 中文点阵字库（LovyanGFX 内置 `efontCN`），UTF-8 安全截断。
+- **终端页（v5.12.0）**：第 10 页「终端」（`DPAGE_TERM = 9`，`display.pages=10`，`DISP page=term|9`、`DISP second=term|9`）——8 行 × 26 列深色终端界面（中文占 2 列），按行类型着色（0 普通白 / 1 命令青 / 2 错误红 / 3 系统灰 / 4 成功绿 / 5 警告黄），64 行 RAM 环形缓冲（重启清空）；编码器旋转翻历史（每格 1 行，正向 = 更早）、单击回到最新；串口 `TERM?` / `TERM add <kind 0..5> <text>` / `TERM clear` / `TERM scroll ±N` / `TERM bottom|follow`，HTTP `GET /term?text=...&kind=...&focus=1|0`（`%0A` 多行 ≤24 行/请求）与 `action=clear|bottom|follow|state|status|query`，`/api/status` 的 `pageName` 可为 `term`，`/api/page?n=term` 可用；`INFO?` 追加 `terminal:{buffer:64,visible:8,cols:26,kinds:6,http:"/term"}`、caps 追加 `terminal`；桌面助手网页与配置工具新增「终端输出」卡片。
+- **终端伴侣 pc-term.py（v5.12.0）**：`pc-tool/pc-term.py`（仅 Python 标准库，不占用串口 COM8）——PC 键盘输入命令交给本机 PowerShell 执行，命令行回显 / stdout / stderr / 退出码逐行经设备 HTTP `/term` 实时推送到设备终端页（26 列折行、ANSI 转义剥离、UTF-8→GBK / CLIXML 解码）；默认交互式命令行（Tab 补全命令 / 文件路径、↑↓ 历史 `pc-term-history.txt`、←→ / Home / End / Delete 编辑、`cd` / `cls` / `exit` 拦截、`:help :status :clear :send :ip` 元命令），也支持 `run <命令>` / `send --kind ... <文本>` / `clear` / `status`；IP 取 `--ip` → `MACROPAD_IP` → 运行时 `device_ip.txt` → 默认 `192.168.1.247`，`--port` / `--cols` / `--no-focus` / `--no-color` / `--version`。
 - **电脑系统音量双向同步（v5.11.3）**：设备「电脑音量」= Windows 默认播放设备主音量（与任务栏音量滑块 / 键盘音量键相同，pc-agent `SystemVolume` 纯 ctypes Core Audio）；收音机页音量模式 / 快捷菜单「电脑音量」/ 配置工具滑杆直接改电脑系统音量，MediaPlayer 固定 100% 输出；鼠标 / 键盘 / 其它程序改电脑音量时 pc-agent 用 `RADIO vol=` 写回设备（`RADIO? volume` / 显示 / NVS `radioVol` 跟随）；启动不覆盖电脑当前音量，无音频输出设备退回仅调节播放器音量。
 - **全国 32 个地区电台目录（v5.11.3）**：北京 14 台不变 + 全国（央广 / 国广 8 台）+ 30 个省 / 自治区 / 直辖市，共 353 个严格校验可访问的公开直播流（每地区 4–16 台）；`RADIO region=0..31|next|prev`（别名 `area=`，可与 `on/freq/style/vol` 组合；非法 `ERR:bad region`；`on=1` 且新地区无该频率电台 `ERR:no station` 整条不生效），`RADIO?` 追加 `region / regionName / regionCount`、`stationIdx / stationCount` 为当前地区局部值，`INFO?` 追加 `radioRegion / radioRegionName / radioRegions[]`、`radioStations` 仅当前地区，`DISP?` 追加 `radioRegion / radioRegionName`，caps 追加 `radio-region`，NVS `radioRegion`（默认 0 = 北京）；菜单 / 收音机页快捷菜单新增「电台地区」，配置工具新增地区下拉。
 - **本地时钟（v5.11.2）**：NTP 联网只做校准，时间保存在本地 NVS `timeEpoch`（NTP 同步完成立即保存 + 每 60 秒保存 + `BOOTLOADER` / OTA 重启前保存），启动时恢复并应用时区，断网 / 关闭 WiFi / 重启后时钟照常实时走时（掉电最多回退 60 秒）；`WIFI tz=...` 立即生效；串口 `TIME?` / `TIME epoch=1700000000..2500000000`（`set=` 别名）手动校时，`WIFI?` 追加 `timeCalibrated / timeSource / timeSavedEpoch`，`INFO?` caps 追加 `local-time`。
@@ -556,12 +563,12 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 
 | 文件 | 用途 |
 | --- | --- |
-| `ESP32-S3-MacroPad-v5.11.3.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
-| `ESP32-S3-MacroPad-v5.11.3-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
+| `ESP32-S3-MacroPad-v5.12.0.bin` | 应用固件（`arduino-cli` 编译产物，需配合 bootloader / 分区表，或烧录到 `0x10000`） |
+| `ESP32-S3-MacroPad-v5.12.0-merged.bin` | 合并全量镜像（含 bootloader / 分区表 / 应用，从 `0x0` 单文件烧录，推荐） |
 | `SHA256SUMS.txt` | 文件校验和 |
 
 - **网页一键烧录（推荐）**：Chrome / Edge 打开 <https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html>，USB 连接设备后选择 `-merged.bin` 点“连接并烧录”即可（使用 Web Serial + esptool-js，纯浏览器本地完成，不上传任何数据）。原生 USB 板按提示让设备进入下载模式（或使用固件内 `BOOTLOADER` 命令）即可。
-- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.11.3-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
+- **命令行烧录**：`esptool.py --chip esp32s3 write_flash 0x0 ESP32-S3-MacroPad-v5.12.0-merged.bin`（单文件全量镜像；不要烧 `-merged.bin` 到 `0x10000`）。v5.9.0 起使用自定义 8MB 分区表（双 OTA + LittleFS），烧录后可用配置工具“OTA 无线升级”卡片继续升级。
 - 也可以直接下载 Actions 每次构建上传的 artifact（`firmware-v5.8.2`），或从 [Releases](https://github.com/LittleWhite-TT/ESP32-s3-link/releases) 下载。
 
 #### 方式 B：Arduino IDE 编译烧录
@@ -583,7 +590,7 @@ firmware/ESP32-S3-MacroPad/ESP32-S3-MacroPad.ino
 4. 连接成功后即可改键、配置宏、备份/恢复、恢复出厂。
 5. 如果烧录的是旧固件（如 `v4.0.0`、`v3.0.0` 或 `v2.0-usb`），在标题下方 **“界面版本”** 切到对应版本即可使用旧界面；
    用 `v5.8.2` 界面连接旧固件时，页面顶部也会显示不匹配提示和“切换到对应界面”按钮。
-6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面（0–7，第 6 页为仅手柄模式可用的「游戏模式」，第 7 / 8 页为音乐中心 / 时钟中心）、背光亮度（0–100）、8 秒自动轮播与**开机动画样式（v5.8.2，4 种风格，固定播放）**，
+6. “设备 / 备份”页的 **“屏幕显示”** 卡片可设置当前页面（0–9，第 6 页为仅手柄模式可用的「游戏模式」，第 7 / 8 / 9 / 10 页为音乐中心 / 时钟中心 / 收音机 FM / 终端）、背光亮度（0–100）、8 秒自动轮播与**开机动画样式（v5.8.2，4 种风格，固定播放）**，
    并显示屏幕是否初始化成功、WiFi / NTP / 天气来源（含后台获取状态）/ 菜单状态、是否已收到电脑状态 / 天气 / 自定义动画 / 游戏遥测；设备状态区显示重启原因、启动次数、连续异常次数、安全模式与 USB 序列号（v5.8.2）。
 7. 同一页的 **“WiFi 与在线数据”** 卡片（v5.0.0+）可扫描/填写 SSID 与密码、城市 / 经纬度、天气刷新间隔（5–120 分钟）、时区（默认 `CST-8`），
    应用后经 USB 写入设备 NVS（v5.8.2 起对支持的固件自动改用 `ssid_hex` / `pass_hex` / `city_hex` / `tz_hex` 十六进制字段，SSID / 密码可含 `;` `=` 与首尾空格）；还可“重新连接”“立即刷新天气”“清除 WiFi 配置”，并实时查看连接 / IP / 信号 / NTP / 天气来源 / 错误。
@@ -777,11 +784,11 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | `SETGMAP idx=..;btn=..` / `RESETGMAP` | 设置 / 重置手柄按键映射（`btn=-1` 表示不发送） |
 | `CUSTOMSAVE ...` / `CUSTOMDEL ...` | 新建 / 删除自定义快捷键 |
 | `ADVSAVE ...` | 保存双击/长按 |
-| `DISP?` | 读取屏幕状态（是否初始化、当前页 0–7 / 页名 `status\|pc\|weather\|anim\|net\|game\|music\|clock`、自动轮播、亮度、画布/PSRAM、电脑/天气/动画/游戏/音乐遥测、收帧数、WiFi / 在线天气 / 菜单状态、时区与本地时间；v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2`、`animPreset/animName`；v5.4 追加 `music/musicBridge/musicTitle` 与时钟样式 / 计时字段 `clockStyle/clockStyleName/clockBeep/swRunning/swMs/cdRunning/cdRemainSec/cdSetMin`；v5.5 追加 `musicStyle/musicStyleName/clockTool`）。`pages` 为 8 |
+| `DISP?` | 读取屏幕状态（是否初始化、当前页 0–9 / 页名 `status\|pc\|weather\|anim\|net\|game\|music\|clock\|radio\|term`、自动轮播、亮度、画布/PSRAM、电脑/天气/动画/游戏/音乐遥测、收帧数、WiFi / 在线天气 / 菜单状态、时区与本地时间；v5.3 追加 `gameSel/gameName/gameDirt/gameEts2/gameCs2`、`animPreset/animName`；v5.4 追加 `music/musicBridge/musicTitle` 与时钟样式 / 计时字段 `clockStyle/clockStyleName/clockBeep/swRunning/swMs/cdRunning/cdRemainSec/cdSetMin`；v5.5 追加 `musicStyle/musicStyleName/clockTool`）。`pages` 为 10（v5.11.0 起 9、v5.12.0 起 10） |
 | `PC?` / `WEA?` | 读取最近一次电脑状态（`valid/cpu/mem/gpu/cpuTemp/gpuTemp/up/down/clock/age`）/ 天气数据（`valid/city/desc/temp/tmin/tmax/hum/wind/aqi/pm25/code/source/style/styleName/age`） |
 | `WIFI?` | 读取 WiFi / 在线天气 / NTP / 系统开关状态（永不回传密码）（v5.0.0+）；v5.8.2 追加 `bootAnim:true` / `bootStyle` / `bootStyleName` / `wxFetching`（后台天气任务是否正在获取） |
 | `BOOT?` / `BOOT style=0..3\|next\|prev` | v5.8.2：读取 / 设置开机动画风格（0 经典霓虹 / 1 极简脉冲 / 2 终端启动 / 3 像素方块，写入 NVS `bootStyle`，下次启动生效；开机动画固定播放，不可关闭） |
-| `DISP page=0..7\|status\|pc\|weather\|anim\|net\|game\|music\|clock\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|0..2]` | 设置屏幕当前页（0–7）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页；`game=` 选择游戏中心当前游戏（NVS `gameSel`）；切到非时钟页会关闭秒表 / 倒计时全屏界面 |
+| `DISP page=0..9\|status\|pc\|weather\|anim\|net\|game\|music\|clock\|radio\|term\|next\|prev;auto=0\|1;bright=0..100[;game=dirt\|ets2\|cs2\|next\|0..2]` | 设置屏幕当前页（0–9）、8 秒自动轮播、背光亮度（写入 NVS）；`game` / `5` 仅手柄模式可用（其他模式返回 `ERR:game only in gamepad`），`next`/`prev` 自动跳过不可用页；`game=` 选择游戏中心当前游戏（NVS `gameSel`）；切到非时钟页会关闭秒表 / 倒计时全屏界面 |
 | `CLOCK style=0..3\|next\|prev;beep=0\|1;sw=start\|pause\|reset;cd=start\|pause\|reset;min=1..180;tool=stopwatch\|countdown\|exit` / `CLOCK?` | v5.5：设置表盘样式 / 计时蜂鸣 / 秒表 / 倒计时 / 倒计时分钟（写入 NVS）；`tool=` 直接进入秒表 / 倒计时全屏动画界面或退出到时钟表盘；`CLOCK?` 返回样式、计时状态、当前工具、农历与节假日 |
 | `MUSIC style=0..2\|next\|prev` / `MUSIC?` | 切换音乐播放器样式（0 流光唱片 / 1 沉浸歌词 / 2 霓虹电台，写入 NVS `musicStyle`）；`MUSIC?` 返回样式、当前歌曲 / 歌词 / 进度，v5.6 追加 `level` / `beat` / `audioActive` / `spectrum[16]` |
 | `BOOTLOADER` | v5.6：设备回 `OK` 后重启进 ROM 下载模式（原生 USB 切换为下载串口，供免按键烧录脚本使用） |
@@ -880,10 +887,12 @@ TFT 为 3.3V 逻辑与供电；不同批次模块如果出现画面颠倒、颜�
 | 设备反复重启 / 进入安全模式 | 连续 3 次异常重启（panic / 看门狗 / 掉电等）后固件会自动进入安全模式 | `STATUS?` 或配置工具查看 `resetReason` / `crashStreak`；安全模式跳过 WiFi 以保持 HID 可用，在菜单打开 WiFi、`WIFI connect` 或配置工具保存 WiFi 即可解除；稳定运行 60 秒后 `crashStreak` 自动清零。持续出现请检查供电与接线（见 `resetReason`） |
 | 电脑状态 / 动画页不更新 | 没运行 `pc-agent.py`，或串口被其他程序占用 | 关闭配置工具/串口监视器后运行 `python pc-tool/pc-agent.py`（天气加 `--city`，GIF 加 `--gif`） |
 | 天气页显示“电脑推送”而不是“WiFi 在线” | 最后一条 `WEA` 来自 `pc-agent.py`（覆盖了在线天气） | 让设备端再刷新一次在线天气（菜单“立即刷新天气”/ `WIFI refresh`），或停掉带 `--city` 的 `pc-agent.py` |
-| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.11.3）；`INFO?` 需包含 `protocol>=3` 与 `display` |
+| `pc-agent.py` 提示固件过旧并退出 | 设备固件不是 v4.0.0+ | 烧录 v4.0.0+ 固件（当前 v5.12.0）；`INFO?` 需包含 `protocol>=3` 与 `display` |
 | `pc-agent.py` 报串口占用 / `PermissionError` | 配置工具网页或 Arduino 串口监视器仍在占用 COM | 关闭占用程序后重试；也可用 `--port COMx` 指定串口；想同时用配置工具请改用 `--yield-port` |
 | 浏览器视频切到音乐播放时电脑卡顿，或关闭浏览器后设备一直“等待电脑数据” / 切歌不及时 | v5.10.6 及更早的 `pc-agent.py` 每次轮询（15Hz）都重新申请 SMTC 会话管理器（单次 0.2~2.5 秒，无媒体 / 切换媒体时 2.5 秒超时），发送线程被占满、超时线程堆积，切歌时还在发送线程里全量扫描酷狗约 200MB 内存 | 升级到 **v5.10.7** 的 `pc-agent.py`（会话管理器只申请一次并缓存、SMTC 查询放独立线程约 3Hz、多会话优先选正在播放、酷狗扫描移入工作线程并限预算与退避、WASAPI 回环去抖 + 重开限频）；日志不再刷 `TimeoutError`，关闭浏览器 / 开始播放后约 1 秒内切换 |
 | 板载 RGB 灯一直亮白色 / 不灭，或灯效不生效 | v5.10.5 及更早固件没有 RGB 代码，副屏背光在共用引脚 GPIO48 上用 12kHz PWM 调光，会被 WS2812 当成连续的“1”位锁存为全白 | 升级到 **v5.10.6** 固件（`RGB?` 返回 `pin:48,share:"bl"`）。板子 RGB 实际接在 GPIO38（v1.1 板）时把固件头部 `RGB_LED_PIN` 改为 `38` 重新编译；不想用灯可设为 `-1` 或 `RGB_LED_ENABLE 0`。`RGB?` 查询；`RGB mode=...;color=...#RRGGBB;bright=0..100;music=0\|1` 设置 |
+| 终端页一直显示「等待电脑终端输出…」/ 发送命令后设备屏幕没反应（v5.12.0） | 还没运行 `pc-term.py`（只运行 `pc-agent.py` 不会转发命令）；设备未连 WiFi / IP 不对；固件低于 v5.12.0（`INFO?` 无 `terminal` 能力位、`DISP page=term` 报 `ERR:bad page`） | 升级到 **v5.12.0** 固件并确认 `DISP?` 的 `wifi=connected`；在电脑上运行 `python pc-tool/pc-term.py`（默认读运行时 `device_ip.txt` / `MACROPAD_IP` / `--ip 192.168.1.247`，经设备 HTTP 80 端口 `/term` 推送，**不占用 COM8**）；`pc-term.py status` 看行数 / 当前页，`pc-term.py send --kind ok "测试"` 验证；`/api/status` 的 `pageName` 应为 `term` |
+| `pc-term.py` 连接失败 / `status` 报 HTTP 错误或超时（v5.12.0） | 设备 IP 填错、电脑与设备不在同一局域网、被防火墙拦截、固件低于 v5.12.0（没有 `/term` 接口） | `python pc-term.py status` 看是否连上；用 `--ip 192.168.1.247` / 环境变量 `MACROPAD_IP` / `%LOCALAPPDATA%\ESP32-S3-MacroPad\device_ip.txt` 指定设备 IP；浏览器打开 `http://<设备IP>/api/status` 确认可达且 `fw` 为 `5.12.0`；`pc-term.py` 只走 HTTP，不会与 `pc-agent.py` / 配置工具抢串口 |
 | 调节电台音量只改电台播放器音量，电脑其它声音 / 任务栏音量不变（v5.11.3） | v5.11.2 及更早固件 / pc-agent 的 `radioVolume` 只调节 MediaPlayer 的播放音量 | 升级到 **v5.11.3** 固件 + 运行时 `pc-agent.py`（`--version` 显示 `5.11.3`）：设备「电脑音量」= Windows 默认播放设备系统主音量，设备端旋转音量（±2%）/ 菜单 / 配置工具滑杆与电脑系统音量双向同步；Windows 无音频输出设备时自动退回仅调节播放器音量 |
 | 电台只有北京 14 台 / `RADIO region=..` 报 `ERR:unknown field` 或 `ERR:bad region`（v5.11.3） | v5.11.2 及更早固件只有 14 个北京电台，不支持 `region=` 字段 | 升级到 **v5.11.3** 固件：全国 32 个地区 353 台；串口 `RADIO region=0..31|next|prev`（`0` 北京、`1` 全国、`2..31` 各省），设备菜单「电台地区」短按切换，配置工具「收音机 FM → 电台地区」下拉选择；`RADIO?` / `INFO?` 查看 `region / regionName / regionCount / radioRegions[]` |
 | 断网 / 不连 WiFi 时时钟一直显示“等待校时...”（v5.11.2） | v5.11.1 及更早固件只在联网 NTP 校时后才有系统时间，重启后没连上 WiFi / NTP 时 `time(nullptr)` 无效，时钟页只显示等待校时 | 升级到 **v5.11.2** 固件：校时一次后时间保存在 NVS `timeEpoch`，断网 / 关闭 WiFi / 重启都从本地继续走时；`TIME?` 查看 `valid / epoch / local / source / savedEpoch`；从未校时可 `TIME epoch=<Unix秒>` 手动设定，或连 WiFi 自动 NTP 校准；`WIFI?` 看 `timeSource=ntp/local/manual`、`timeCalibrated` |
