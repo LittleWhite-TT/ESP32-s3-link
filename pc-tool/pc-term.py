@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ESP32-S3 MacroPad v5.12.0 终端伴侣脚本（pc-term.py）
+ESP32-S3 MacroPad v5.13.0 终端伴侣脚本（pc-term.py）
 
 作用：
   把电脑键盘输入的命令交给本机 PowerShell 执行，并把「命令行回显 + 命令输出 + 错误输出 + 退出码」
@@ -12,7 +12,7 @@ ESP32-S3 MacroPad v5.12.0 终端伴侣脚本（pc-term.py）
     - 仅使用 Python 标准库（urllib / subprocess / msvcrt / ...），无需 pyserial，也不占用 USB 串口 COM8：
       通过设备内置 HTTP 服务（assistantWeb 端口 80）的 GET /term 接口推送，WiFi 连上即可用。
 
-设备端接口（固件 v5.12.0，protocol 17，INFO? caps 含 terminal）：
+设备端接口（固件 v5.12.0+，protocol 17，INFO? caps 含 terminal）：
   GET /term?text=...&kind=0..5|cmd|err|sys|ok|warn|text&focus=1|0   追加一行 / 多行（%0A 分隔，最多 24 行/请求）
   GET /term?action=clear   清空终端缓冲；GET /term?action=bottom 回到最新；GET /term?action=state 查询状态
   （串口等价命令：TERM add <kind> <text> / TERM clear / TERM scroll ±N / TERM bottom / TERM?）
@@ -52,7 +52,7 @@ import urllib.parse
 import urllib.request
 import xml.sax.saxutils
 
-TERM_VERSION = "5.12.0"
+TERM_VERSION = "5.13.0"
 DEFAULT_IP = "192.168.1.247"
 DEFAULT_PORT = 80
 DEFAULT_COLS = 26

@@ -15,6 +15,12 @@ env:
   FQBN: esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,PartitionScheme=custom,FlashSize=8M
   CORE_VERSION: 3.3.11
   LOVYANGFX_VERSION: 1.2.28
+  # 只有列在这里的标签才会创建正式 Release 并更新网页烧录器 / OTA 镜像；
+  # 其它 v* 标签只是开发测试版：仅做编译校验，不发布（标签保留在仓库里）。
+  # 发布新的正式版本时，把新标签加进来，并把旧的“最新版”从列表里去掉（固定保留 v2.0-usb 与 v4.0.0）。
+  OFFICIAL_TAGS: "v5.13.0"
+  # 固定保留的正式版本（镜像目录不会被清理）
+  KEEP_TAGS: "v2.0-usb v4.0.0"
 
 jobs:
   build:
@@ -60,7 +66,7 @@ jobs:
           (cd dist && sha256sum *.bin > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -lh dist
 
-      - name: Generate firmware manifest (manifest.json + latest.json)
+      - name: Generate firmware manifest (manifest.json)
         run: |
           python3 - <<'PY'
           import datetime, hashlib, json, os
@@ -81,13 +87,12 @@ jobs:
               'sha256sums': tag + '/SHA256SUMS.txt',
           }
           txt = json.dumps(manifest, ensure_ascii=False, indent=2) + '\n'
-          for fn in ('manifest.json', 'latest.json'):
-              open(os.path.join('dist', fn), 'w', encoding='utf-8').write(txt)
+          open(os.path.join('dist', 'manifest.json'), 'w', encoding='utf-8').write(txt)
           print(txt)
           PY
 
-      - name: Publish firmware mirror branch for the web flasher
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish firmware mirror branch for the web flasher (official tags only)
+        if: startsWith(github.ref, 'refs/tags/v') && contains(format(' {0} ', env.OFFICIAL_TAGS), format(' {0} ', github.ref_name))
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -103,6 +108,14 @@ jobs:
           mkdir -p "firmware/${FW_TAG}"
           cp "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}.bin" "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}-merged.bin" "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" "firmware/${FW_TAG}/"
           cp "$GITHUB_WORKSPACE/dist/manifest.json" "firmware/${FW_TAG}/manifest.json"
+          # 只保留三个正式版本：v2.0-usb、v4.0.0 与当前最新版
+          for d in firmware/*/; do
+            name=$(basename "$d")
+            case " ${KEEP_TAGS} ${FW_TAG} " in
+              *" ${name} "*) ;;
+              *) rm -rf "$d" ;;
+            esac
+          done
           python3 - <<'PY'
           import glob, json, os, re
           def key(tag):
@@ -121,12 +134,12 @@ jobs:
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "firmware/${FW_TAG}" firmware/latest.json firmware/versions.json
-          git commit -m "firmware ${FW_TAG}"
+          git add -A firmware
+          git commit -m "firmware ${FW_TAG}" || echo "nothing to commit"
           git push origin HEAD:firmware-dist
 
-      - name: Publish firmware to GitHub Pages mirror (same-origin for web flasher)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish firmware to GitHub Pages mirror (official tags only)
+        if: startsWith(github.ref, 'refs/tags/v') && contains(format(' {0} ', env.OFFICIAL_TAGS), format(' {0} ', github.ref_name))
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -137,6 +150,14 @@ jobs:
           mkdir -p "pc-tool/firmware/${FW_TAG}"
           cp "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}.bin" "$GITHUB_WORKSPACE/dist/ESP32-S3-MacroPad-${FW_TAG}-merged.bin" "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" "pc-tool/firmware/${FW_TAG}/"
           cp "$GITHUB_WORKSPACE/dist/manifest.json" "pc-tool/firmware/${FW_TAG}/manifest.json"
+          # 只保留三个正式版本：v2.0-usb、v4.0.0 与当前最新版
+          for d in pc-tool/firmware/*/; do
+            name=$(basename "$d")
+            case " ${KEEP_TAGS} ${FW_TAG} " in
+              *" ${name} "*) ;;
+              *) rm -rf "$d" ;;
+            esac
+          done
           python3 - <<'PY'
           import glob, json, os, re
           def key(tag):
@@ -156,8 +177,8 @@ jobs:
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f pc-tool/firmware
-          git commit -m "chore(firmware): publish ${FW_TAG} mirror for web flasher"
+          git add -A pc-tool/firmware
+          git commit -m "chore(firmware): publish ${FW_TAG} mirror for web flasher" || echo "nothing to commit"
           git push origin HEAD:main
 
       - name: Prepare release notes
@@ -168,18 +189,20 @@ jobs:
           body = ''
           if tag.startswith('v'):
               txt = open('CHANGELOG.md', encoding='utf-8').read()
-              m = re.search(r'^## ' + re.escape(tag) + r'\b.*?(?=^## |\Z)', txt, re.M | re.S)
+              m = re.search(r'^## ' + re.escape(tag) + r'(?![0-9A-Za-z.-]).*?(?=^## |\Z)', txt, re.M | re.S)
               if m:
                   body = m.group(0).strip()
           if not body:
               body = 'ESP32-S3 MacroPad firmware build (' + (tag or 'dev') + ')'
           body += '\n\n---\n\n'
           body += '**下载文件**\n'
-          body += '- `ESP32-S3-MacroPad-' + os.environ['FW_TAG'] + '-merged.bin`：全量合并镜像（含 bootloader + 分区表 + 应用），网页烧录器或 esptool 从 `0x0` 烧录，推荐。\n'
-          body += '- `ESP32-S3-MacroPad-' + os.environ['FW_TAG'] + '.bin`：单独应用固件（编译产物）。\n'
+          body += '- `ESP32-S3-MacroPad-' + os.environ['FW_TAG'] + '-merged.bin`：全量合并镜像（bootloader + 分区表 + 应用），网页烧录器或 esptool 从 `0x0` 烧录，**USB 烧录用这个**。\n'
+          body += '- `ESP32-S3-MacroPad-' + os.environ['FW_TAG'] + '.bin`：应用固件，**在线工具「固件升级（OTA）→ 本地上传」或设备联网 OTA 用这个**（不是 `.ino` 源码）。\n'
+          body += '- `pc-agent.exe`：Windows 电脑伴侣（推送电脑状态 / 天气 / GIF / 游戏遥测 / 收音机 / 情景切换）。\n'
           body += '- `SHA256SUMS.txt`：SHA-256 校验和。\n\n'
           body += '**网页一键烧录**：https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/flasher.html\n'
-          body += '**配置工具**：https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html\n'
+          body += '**在线配置工具**：https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/config-tool.html\n'
+          body += '**使用说明书**：https://github.com/' + os.environ['GITHUB_REPOSITORY'] + '/blob/main/docs/guide.md\n'
           open('dist/RELEASE_NOTES.md', 'w', encoding='utf-8').write(body)
           print(body[:600])
           PY
@@ -194,8 +217,8 @@ jobs:
             dist/RELEASE_NOTES.md
           if-no-files-found: error
 
-      - name: Create GitHub Release (tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Create GitHub Release (official tags only)
+        if: startsWith(github.ref, 'refs/tags/v') && contains(format(' {0} ', env.OFFICIAL_TAGS), format(' {0} ', github.ref_name))
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}

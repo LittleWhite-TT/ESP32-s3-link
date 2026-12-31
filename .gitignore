@@ -1,10 +1,13 @@
 # Arduino / ESP32 build artifacts
 build/
-*.bin
 *.elf
 *.map
 *.hex
 *.exe
+
+# 正式版本固件镜像（firmware/<版本>/ 与网页烧录器镜像需要入库）
+!firmware/**/*.bin
+!pc-tool/firmware/**/*.bin
 
 # Arduino IDE
 .arduino15/

@@ -1,0 +1,19 @@
+{
+  "tag": "v2.0-usb",
+  "name": "v2.0-usb",
+  "published_at": "2026-12-31T08:12:12Z",
+  "html_url": "https://github.com/LittleWhite-TT/ESP32-s3-link/releases/tag/v2.0-usb",
+  "merged": {
+    "name": "ESP32-S3-MacroPad-v2.0-usb-merged.bin",
+    "path": "v2.0-usb/ESP32-S3-MacroPad-v2.0-usb-merged.bin",
+    "size": 472224,
+    "sha256": "704776757cd1cbb097b679d29cffb726a2ed2ed19269eea91693edc50ed4f37b"
+  },
+  "app": {
+    "name": "ESP32-S3-MacroPad-v2.0-usb.bin",
+    "path": "v2.0-usb/ESP32-S3-MacroPad-v2.0-usb.bin",
+    "size": 406688,
+    "sha256": "a0092dcd45afc076cf1c732b7b10a970ef627c04f19ac1b814b454b8f20196dc"
+  },
+  "sha256sums": "v2.0-usb/SHA256SUMS.txt"
+}

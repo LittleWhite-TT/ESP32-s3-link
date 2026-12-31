@@ -388,9 +388,9 @@
 #include <freertos/semphr.h>
 #include <LovyanGFX.hpp>
 
-#define FW_VERSION "5.12.0"
-#define FW_BUILD   "2026-12-30"
-#define FW_PROTOCOL 17
+#define FW_VERSION "5.13.0"
+#define FW_BUILD   "2026-12-31"
+#define FW_PROTOCOL 18
 
 // 显式前向声明（v5.9.0 起草图包含 WebServer lambda / 原始 HTML 字符串，Arduino 自动原型生成会跳过）
 struct AnimStoreHeader;   // v5.10.1/v5.10.12：离线动画文件头前向声明，确保自动生成的函数原型出现在结构体定义之前也能编译
@@ -445,6 +445,7 @@ void cmdFsQuery();
 void cmdOtaQuery();
 void cmdOtaCheck();
 void cmdOtaUpdate(const String& args);
+void cmdOtaUpload(const String& args);
 void cmdProfileQuery();
 void cmdProfile(const String& args);
 void cmdScene(const String& args);
@@ -1794,6 +1795,13 @@ char otaTargetTag[24] = "";
 TaskHandle_t otaTaskHandle = nullptr;
 uint32_t otaDoneAt = 0;
 uint32_t otaErrorAt = 0;
+// v5.13.0：串口本地上传 OTA（不需要 WiFi：配置工具把应用 .bin 分块经 USB 串口发给设备）
+bool otaUpActive = false;
+size_t otaUpTotal = 0;
+size_t otaUpWritten = 0;
+uint32_t otaUpLastAt = 0;
+const uint32_t OTA_UP_TIMEOUT_MS = 30000;
+const size_t OTA_UP_CHUNK_MAX = 128;   // 单条 OTA upload data 最多 128 字节（256 hex 字符）
 const char* OTA_BASE_PAGES = "https://littlewhite-tt.github.io/ESP32-s3-link/pc-tool/firmware/";
 const char* OTA_BASE_RAW   = "https://raw.githubusercontent.com/LittleWhite-TT/ESP32-s3-link/firmware-dist/firmware/";
 
@@ -2731,9 +2739,13 @@ bool validMap(int mods, int key) {
   return mods >= 0 && mods <= 15 && key >= 0 && key <= 255;
 }
 
-// 手柄按钮位：0..31；-1 表示“这个键在手柄模式下不映射”
+// 手柄按钮位：0..31 为手柄按钮；-1 表示“这个键在手柄模式下不映射”；
+// v5.13.0：<= -2 表示“执行宏动作”（播放/暂停、切歌、系统菜单等），编码为 GAMEPAD_ACTION_BASE - action
+const int16_t GAMEPAD_ACTION_BASE = -2;
 bool validGamepadButton(int value) {
-  return value >= -1 && value <= 31;
+  if (value >= -1 && value <= 31) return true;
+  return value <= GAMEPAD_ACTION_BASE &&
+         value >= GAMEPAD_ACTION_BASE - (int16_t)(ACTION_TOTAL_COUNT - 1);
 }
 
 // ================= 动作执行 =================
@@ -4990,7 +5002,7 @@ void cmdInfo() {
   // 屏幕能力：网页 / 电脑端脚本据此判断是否支持显示相关命令
   j += ",\"display\":{\"driver\":\"ST7735S\",\"width\":160,\"height\":128,\"pages\":10,\"second\":true}";
   // 能力位：网页据此隐藏固件不支持的功能，避免新旧搭配时刷 ERR。
-  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"radio-region\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\",\"terminal\"]";
+  j += ",\"caps\":[\"lock\",\"mouse\",\"action-map\",\"neutral-advanced\",\"gamepad-map\",\"enc-extra\",\"display\",\"pc-stats\",\"weather\",\"anim-stream\",\"wifi\",\"ntp\",\"aqi\",\"screen-menu\",\"utf8\",\"game-mode\",\"enc-dblclick\",\"game-hub\",\"game-ets2\",\"game-cs2\",\"anim-presets\",\"music-mode\",\"clock-mode\",\"lunar\",\"clock-tools\",\"quick-settings\",\"music-style\",\"music-spectrum\",\"perf-stats\",\"boot-styles\",\"wifi-hex\",\"usb-identity\",\"reset-diag\",\"async-weather\",\"ota\",\"littlefs\",\"anim-store\",\"profiles\",\"assistant\",\"game-gauge-styles\",\"game-param-vis\",\"game-triple-click\",\"pc-styles\",\"net-styles\",\"music-vis\",\"music-styles-9\",\"clock-hub\",\"second-screen\",\"second-bright\",\"second-tone\",\"radio\",\"radio-region\",\"local-time\",\"rgb-led\",\"anim-source\",\"anim-ack\",\"terminal\",\"gamepad-action\",\"ota-upload\"]";
   // v5.3：游戏中心预设与内置动画预设列表
   j += ",\"games\":[";
   for (int i = 0; i < (int)GAME_SEL_COUNT; i++) {
@@ -5545,6 +5557,7 @@ void handleCommand(const String& raw) {
   if (line == "OTA?") { cmdOtaQuery(); return; }
   if (line == "OTA check") { cmdOtaCheck(); return; }
   if (line == "OTA update" || line.startsWith("OTA update ")) { cmdOtaUpdate(line.length() > 10 ? line.substring(11) : ""); return; }
+  if (line == "OTA upload" || line.startsWith("OTA upload ")) { cmdOtaUpload(line.length() > 10 ? line.substring(11) : ""); return; }
   if (line == "PROFILE?" || line == "PROFILE list") { cmdProfileQuery(); return; }
   if (line.startsWith("PROFILE ")) { cmdProfile(line.substring(8)); return; }
   if (line == "SCENE?" || line == "SCENE list") { cmdScene(""); return; }
@@ -22415,6 +22428,109 @@ void cmdOtaUpdate(const String& args) {
   txOk();
 }
 
+// ---------- v5.13.0 本地上传 OTA（串口分块写入，不需要 WiFi） ----------
+// 协议：OTA upload begin size=<字节数>  →  OK
+//       OTA upload data <偏移> <hex>   →  OK（每块 ≤ 128 字节，偏移必须连续）
+//       OTA upload end                 →  OK（校验并切换分区，约 2 秒后自动重启）
+//       OTA upload abort               →  OK（取消并丢弃已写入的数据）
+static int otaHexVal(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+void cmdOtaUpload(const String& args) {
+  String a = args;
+  a.trim();
+  if (otaTaskHandle || (otaState == OTA_DOWNLOADING && !otaUpActive)) { txErr("ota busy"); return; }
+  if (a.startsWith("begin")) {
+    if (otaUpActive) { Update.abort(); otaUpActive = false; }
+    KvPair kv[4];
+    int n = parsePairs(a.substring(5), kv, 4);
+    const String* pSize = pairValue(kv, n, "size");
+    if (!pSize) { txErr("missing size"); return; }
+    long size = pSize->toInt();
+    if (size < 4096 || size > 0x290000L) { txErr("bad size"); return; }
+    if (!Update.begin((size_t)size, U_FLASH)) {
+      char m[64]; snprintf(m, sizeof(m), "begin: %s", Update.errorString()); txErr(m); return;
+    }
+    otaUpActive = true;
+    otaUpTotal = (size_t)size;
+    otaUpWritten = 0;
+    otaUpLastAt = millis();
+    otaMsg[0] = '\0';
+    strlcpy(otaTargetTag, "local", sizeof(otaTargetTag));
+    otaProgress = 0;
+    otaState = OTA_DOWNLOADING;
+    assistantLastOtaDraw = 0;
+    txOk();
+    return;
+  }
+  if (a == "abort") {
+    if (otaUpActive) { Update.abort(); otaUpActive = false; }
+    if (otaState == OTA_DOWNLOADING) { otaState = OTA_IDLE; otaProgress = 0; }
+    txOk();
+    return;
+  }
+  if (a == "end") {
+    if (!otaUpActive) { txErr("no upload"); return; }
+    otaUpActive = false;
+    if (otaUpWritten != otaUpTotal) {
+      Update.abort();
+      otaState = OTA_ERROR; otaErrorAt = millis();
+      snprintf(otaMsg, sizeof(otaMsg), "incomplete %lu/%lu", (unsigned long)otaUpWritten, (unsigned long)otaUpTotal);
+      txErr(otaMsg);
+      return;
+    }
+    if (!Update.end(true)) {
+      char m[64]; snprintf(m, sizeof(m), "end: %s", Update.errorString());
+      otaState = OTA_ERROR; otaErrorAt = millis(); snprintf(otaMsg, sizeof(otaMsg), "%s", m);
+      txErr(m);
+      return;
+    }
+    otaProgress = 100;
+    otaState = OTA_DONE;
+    otaDoneAt = millis();
+    snprintf(otaMsg, sizeof(otaMsg), "updated local");
+    prefs.putString("otaPending", "local");
+    txOk();
+    return;
+  }
+  if (a.startsWith("data ")) {
+    if (!otaUpActive) { txErr("no upload"); return; }
+    String rest = a.substring(5);
+    int sp = rest.indexOf(' ');
+    if (sp <= 0) { txErr("bad chunk"); return; }
+    unsigned long off = strtoul(rest.substring(0, sp).c_str(), nullptr, 10);
+    String hex = rest.substring(sp + 1);
+    hex.trim();
+    if (off != (unsigned long)otaUpWritten) { txErr("offset mismatch"); return; }
+    if (!hex.length() || (hex.length() & 1) || hex.length() > OTA_UP_CHUNK_MAX * 2) { txErr("bad chunk"); return; }
+    uint8_t buf[OTA_UP_CHUNK_MAX];
+    size_t blen = hex.length() / 2;
+    for (size_t i = 0; i < blen; i++) {
+      int hi = otaHexVal(hex[i * 2]), lo = otaHexVal(hex[i * 2 + 1]);
+      if (hi < 0 || lo < 0) { txErr("bad hex"); return; }
+      buf[i] = (uint8_t)((hi << 4) | lo);
+    }
+    if (otaUpWritten + blen > otaUpTotal) { txErr("too much data"); return; }
+    size_t w = Update.write(buf, blen);
+    if (w != blen) {
+      char m[64]; snprintf(m, sizeof(m), "write: %s", Update.errorString());
+      Update.abort(); otaUpActive = false;
+      otaState = OTA_ERROR; otaErrorAt = millis(); snprintf(otaMsg, sizeof(otaMsg), "%s", m);
+      txErr(m);
+      return;
+    }
+    otaUpWritten += blen;
+    otaUpLastAt = millis();
+    otaProgress = (int)(otaUpWritten * 100 / otaUpTotal);
+    txOk();
+    return;
+  }
+  txErr("usage: OTA upload begin|data|end|abort");
+}
+
 // ---------- 情景配置 Profiles / Scenes 命令 ----------
 void cmdProfileQuery() {
   String j = "{\"ready\":";
@@ -23284,6 +23400,14 @@ void loop() {
       }
     }
   }
+  // v5.13.0：串口本地上传中途断线 / 页面关闭 → 超时自动放弃，避免一直卡在“升级中”
+  if (otaUpActive && (uint32_t)(now - otaUpLastAt) >= OTA_UP_TIMEOUT_MS) {
+    otaUpActive = false;
+    Update.abort();
+    otaState = OTA_ERROR;
+    otaErrorAt = millis();
+    snprintf(otaMsg, sizeof(otaMsg), "upload timeout");
+  }
   if (otaState == OTA_DONE && (uint32_t)(now - otaDoneAt) >= 1800) {
     timeSaveNow(true);   // v5.11.2：OTA 重启前保存本地时间
     txEvent("[OTA] rebooting into new firmware...");
@@ -23328,6 +23452,17 @@ void loop() {
       // 锁定时按“全部松开”处理：既不会把手柄按键发给电脑，
       // 解锁时也能立刻恢复真实状态。
       const int16_t target = gamepadBtnMap[i];
+      if (target <= GAMEPAD_ACTION_BASE) {
+        // v5.13.0：该键配置为“宏功能”（如播放/暂停、切歌、打开系统菜单）——按下沿执行一次宏动作，不发送手柄按钮
+        if (lastGamepadState[i] && lastGamepadButton[i] >= 0) {
+          Gamepad.releaseButton((uint8_t)lastGamepadButton[i]);
+          lastGamepadButton[i] = -1;
+        }
+        const bool held = hidLocked ? false : btnStates[i].debouncedState;
+        if (held && !lastGamepadState[i]) executeAction((int)(GAMEPAD_ACTION_BASE - target));
+        lastGamepadState[i] = held;
+        continue;
+      }
       bool pressed = hidLocked ? false : (target >= 0 && btnStates[i].debouncedState);
 
       if (pressed) {

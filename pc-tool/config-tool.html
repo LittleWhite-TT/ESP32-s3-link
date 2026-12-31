@@ -53,13 +53,6 @@ header{max-width:1100px;margin:0 auto 18px;display:flex;align-items:center;justi
 .logo-mark svg{width:24px;height:24px}
 .brand-text{min-width:0;flex:1 1 auto}
 .brand small{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400}
-/* 界面版本切换（同一链接内切换对应固件版本的界面，只显示版本号） */
-.ui-switch{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12px;color:var(--muted);min-width:0;max-width:100%}
-.ui-switch label{color:var(--muted);font-weight:600;white-space:nowrap}
-.ui-switch select{width:auto;max-width:100%;min-width:0;min-height:32px;padding:4px 28px 4px 10px;font-size:12px;border-radius:9px}
-body.legacy-mode>header,body.legacy-mode>.wrap{display:none}
-body.legacy-mode{padding-bottom:12px}
-#legacyShell{max-width:1200px;margin:0 auto}
 .legacy-bar{max-width:900px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;
   gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
 .legacy-bar .legacy-title{font-size:12px;color:var(--muted);line-height:1.6}
@@ -396,6 +389,16 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   .custom-layout{grid-template-columns:1fr}
   .statusbar{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+/* ===== 分组子标签 ===== */
+.subtabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px;padding:5px;border-radius:13px;
+  background:rgba(12,19,33,.72);border:1px solid var(--line)}
+.subtabs button{background:transparent;color:var(--muted);min-height:34px;padding:6px 14px;border-radius:9px;font-size:12.5px}
+.subtabs button:hover:not(:disabled){background:rgba(148,163,184,.1);color:var(--text);filter:none}
+.subtabs button.active{background:linear-gradient(135deg,#6366f1,#4f7cff);color:#fff;box-shadow:0 4px 12px rgba(79,124,255,.3)}
+/* ===== 分组容器：同组多个 section 同时显示时只显示当前子页 ===== */
+.tabgroup{display:none}
+.tabgroup.active{display:block}
+.sub-hidden{display:none !important}
 @media(max-width:620px){
   body{padding:12px 10px 32px}
   header{padding:12px 13px;border-radius:16px;gap:12px}
@@ -423,21 +426,6 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 <body>
 <div class="toast" id="toast"></div>
 
-<!-- 旧版界面外壳：?ui=v2.0-usb 时显示，iframe 载入归档的 v2.0 配置工具 -->
-<div id="legacyShell" hidden>
-  <div class="legacy-bar">
-    <div class="legacy-title">
-      <b>ESP32-S3 按键配置工具</b>
-      <span id="legacyInfo"></span>
-    </div>
-    <div class="ui-switch">
-      <select id="legacyUiVersion" aria-label="界面版本" title="界面版本"></select>
-    </div>
-  </div>
-  <iframe class="legacy-frame" id="legacyFrame" title="配置工具界面" allow="serial"></iframe>
-  <div class="legacy-note" id="legacyNote"></div>
-</div>
-
 <header>
   <div class="brand">
     <div class="logo-mark" aria-hidden="true">
@@ -445,10 +433,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
     <div class="brand-text">
       <h1>ESP32-S3 按键配置工具</h1>
-      <small>WiFi / USB 配置<span id="fwVersion"></span> · 工具 v5.12.0 <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
-      <div class="ui-switch">
-        <select id="uiVersion" aria-label="界面版本" title="界面版本"></select>
-      </div>
+      <small>连接设备后自动识别固件与可用功能<span id="fwVersion"></span> <span style="white-space:nowrap">· <a class="demo-link" href="?demo=1">演示 →</a></span></small>
     </div>
   </div>
   <div class="conn">
@@ -467,9 +452,8 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 </header>
 
 <div class="wrap">
-  <div class="banner warn flex" id="fwMismatchWarn" hidden>
-    <span id="fwMismatchText"></span>
-    <button class="btn-ghost btn-sm" id="btnSwitchUi">切换界面</button>
+  <div class="banner info flex" id="fwCapsBanner" hidden>
+    <span id="fwCapsText"></span>
   </div>
   <div class="banner lock" id="lockWarn" hidden>
     <span><b>设备已锁定</b></span>
@@ -506,33 +490,18 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </div>
 
   <nav class="tabs">
-    <button type="button" data-tab="macro" class="active">
+    <button type="button" data-tab="keys" class="active">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-      宏按键</button>
-    <button type="button" data-tab="neutral">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9.5h.01M10 9.5h.01M14 9.5h.01M18 9.5h.01M6 13.5h.01M18 13.5h.01M9.5 13.5h5M7.5 16.5h9"/></svg>
-      键盘映射</button>
-    <button type="button" data-tab="custom">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>
-      自定义快捷键</button>
-    <button type="button" data-tab="advanced">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2" fill="#0c1424"/><circle cx="15" cy="12" r="2.2" fill="#0c1424"/><circle cx="7" cy="18" r="2.2" fill="#0c1424"/></svg>
-      高级触发</button>
-    <button type="button" data-tab="sound">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
-      声音</button>
-    <button type="button" data-tab="device">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg>
-      设备状态</button>
+      按键设置</button>
     <button type="button" data-tab="display">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
       屏幕与动画</button>
     <button type="button" data-tab="network">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg>
       网络与升级</button>
-    <button type="button" data-tab="tools">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 21H3l1.3-9.7a4 4 0 0 0 5-5L12 3z"/></svg>
-      情景与助手</button>
+    <button type="button" data-tab="device">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg>
+      设备</button>
     <button type="button" data-tab="backup">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
       备份与重置</button>
@@ -551,8 +520,16 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     macOS：Win → Command ⌘，Alt → Option ⌥
   </div>
 
+  <div class="subtabs" data-subtabs="keys">
+    <button type="button" data-subtab="macro" class="active">宏按键</button>
+    <button type="button" data-subtab="neutral">键盘映射</button>
+    <button type="button" data-subtab="custom">自定义快捷键</button>
+    <button type="button" data-subtab="advanced">高级触发</button>
+    <button type="button" data-subtab="sound">声音</button>
+  </div>
+
   <!-- ================= 宏按键 ================= -->
-  <section class="tab active" id="tab-macro">
+  <section class="tab" id="tab-macro" data-group="keys" data-sub="macro">
     <div class="card">
       <div class="card-head">
         <h2>宏按键功能分配</h2>
@@ -614,7 +591,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </section>
 
   <!-- ================= 键盘映射 ================= -->
-  <section class="tab" id="tab-neutral">
+  <section class="tab" id="tab-neutral" data-group="keys" data-sub="neutral">
     <div class="card">
       <div class="card-head">
         <h2>键盘映射</h2>
@@ -680,7 +657,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </section>
 
   <!-- ================= 自定义快捷键 ================= -->
-  <section class="tab" id="tab-custom">
+  <section class="tab" id="tab-custom" data-group="keys" data-sub="custom">
     <div class="custom-layout">
       <div class="card">
         <div class="card-head">
@@ -727,7 +704,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </section>
 
   <!-- ================= 高级触发 ================= -->
-  <section class="tab" id="tab-advanced">
+  <section class="tab" id="tab-advanced" data-group="keys" data-sub="advanced">
     <div class="card">
       <div class="card-head">
         <h2>双击 / 长按触发</h2>
@@ -743,7 +720,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </section>
 
   <!-- ================= 声音 ================= -->
-  <section class="tab" id="tab-sound">
+  <section class="tab" id="tab-sound" data-group="keys" data-sub="sound">
     <div class="card">
       <div class="card-head">
         <h2>声音反馈</h2>
@@ -759,7 +736,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </section>
 
   <!-- ================= 设备状态 ================= -->
-  <section class="tab" id="tab-device">
+  <section class="tab" id="tab-device" data-group="device" data-sub="device">
     <div class="card">
       <div class="card-head">
         <h2>按键布局总览</h2>
@@ -799,9 +776,16 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
   </section>
 
+  <div class="subtabs" data-subtabs="display" hidden>
+    <button type="button" data-subtab="display" class="active">屏幕与样式</button>
+    <button type="button" data-subtab="anim">动态屏保</button>
+    <button type="button" data-subtab="radio" id="subtabRadio" hidden>收音机</button>
+    <button type="button" data-subtab="term" id="subtabTerm" hidden>终端</button>
+  </div>
+
   <!-- ================= 屏幕与动画 ================= -->
-  <section class="tab" id="tab-display">
-    <div class="card" id="displayCard">
+  <section class="tab" id="tab-display" data-group="display" data-sub="display">
+    <div class="card" id="displayCard" data-sub="display">
       <div class="card-head">
         <h2>屏幕显示</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshDisplay">刷新</button>
@@ -876,7 +860,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
 
     <!-- v5.10.12：副屏颜色校准（不同批次 ST7735S 面板 / 背光色温差异；只调副屏，主屏不变） -->
-    <div class="card" id="secondCalCard">
+    <div class="card" id="secondCalCard" data-sub="display">
       <div class="card-head">
         <h2>副屏颜色校准</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshCal">刷新</button>
@@ -911,7 +895,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
 
     <!-- v5.10.6：板载 WS2812 RGB 灯 -->
-    <div class="card" id="rgbCard">
+    <div class="card" id="rgbCard" data-sub="display">
       <div class="card-head">
         <h2>板载 RGB 灯</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshRgb">刷新</button>
@@ -954,7 +938,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
 
     <!-- v5.10.0：页面样式与参数显隐 -->
-    <div class="card" id="styleCard">
+    <div class="card" id="styleCard" data-sub="display">
       <div class="card-head">
         <h2>页面样式与参数显隐</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshStyles">刷新</button>
@@ -1014,7 +998,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
       <div class="style-status" id="styleStatus">未读取。</div>
     </div>
 
-    <div class="card" id="gifCard">
+    <div class="card" id="gifCard" data-sub="anim">
       <div class="card-head">
         <h2>动态屏保 · 动画与图片</h2>
       </div>
@@ -1068,7 +1052,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
 
     <!-- v5.11.0：收音机 FM（WiFi 网络电台 + 合法 FM 广播频段 87.5–108.0MHz 调谐刻度） -->
-    <div class="card" id="radioCard">
+    <div class="card" id="radioCard" data-sub="radio">
       <div class="card-head">
         <h2>收音机 FM（WiFi 网络电台）</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshRadio">刷新</button>
@@ -1117,7 +1101,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
     </div>
 
     <!-- v5.12.0：第 10 页「终端」输出卡片（设备屏幕 8 行 × 26 列，RAM 环形缓冲 64 行；交互式命令行用 pc-term.py） -->
-    <div class="card" id="termCard">
+    <div class="card" id="termCard" data-sub="term">
       <div class="card-head">
         <h2>终端输出（第 10 页）</h2>
         <button class="btn-ghost btn-sm" id="btnRefreshTerm">刷新</button>
@@ -1151,7 +1135,7 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
   </section>
 
   <!-- ================= 网络与升级 ================= -->
-  <section class="tab" id="tab-network">
+  <section class="tab" id="tab-network" data-group="network" data-sub="network">
     <div class="card" id="wifiCard">
       <div class="card-head">
         <h2>WiFi 与在线数据</h2>
@@ -1223,26 +1207,55 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
     <div class="card" id="otaCard">
       <div class="card-head">
-        <h2>OTA 无线升级</h2>
+        <h2>固件升级（OTA）</h2>
       </div>
-      <div class="row">
-        <div class="grow" style="min-width:220px">
-          <label class="field" for="otaTag">目标版本</label>
-          <input type="text" id="otaTag" maxlength="23" placeholder="留空即最新" spellcheck="false" style="width:100%">
+      <div class="note" style="margin-top:0">升级包是固件 <code>.bin</code> 文件（<code>releases/</code> 里的 <code>firmware.bin</code>），不是 <code>.ino</code> 源码。工具会自动识别整包镜像并只写入应用部分。</div>
+      <div id="otaUploadBox" hidden>
+        <div class="row" style="margin-top:12px">
+          <div class="grow" style="min-width:240px">
+            <label class="field" for="otaFile">选择固件 .bin 文件</label>
+            <input type="file" id="otaFile" accept=".bin,application/octet-stream">
+          </div>
+        </div>
+        <div class="note" id="otaUploadStatus">未选择文件。</div>
+        <div class="btnrow">
+          <button class="btn-primary" id="btnOtaUpload" disabled>上传并升级</button>
+          <button class="btn-ghost" id="btnOtaUploadAbort" hidden>取消</button>
         </div>
       </div>
-      <div class="note" id="otaStatus">未检查。</div>
-      <div class="btnrow">
-        <button class="btn-ghost" id="btnOtaCheck">检查更新</button>
-        <button class="btn-primary" id="btnOtaUpdate">开始 OTA 升级</button>
-        <button class="btn-ghost" id="btnOtaPoll">刷新进度</button>
+      <div id="otaRemoteBox" hidden>
+        <div class="row" style="margin-top:12px">
+          <div class="grow" style="min-width:220px">
+            <label class="field" for="otaTag">目标版本（留空即最新）</label>
+            <input type="text" id="otaTag" maxlength="23" placeholder="例如 v5.13.0" spellcheck="false" style="width:100%">
+          </div>
+        </div>
+        <div class="note" id="otaStatus">未检查。</div>
+        <div class="btnrow">
+          <button class="btn-ghost" id="btnOtaCheck">检查更新</button>
+          <button class="btn-primary" id="btnOtaUpdate">从网络升级</button>
+          <button class="btn-ghost" id="btnOtaPoll">刷新进度</button>
+        </div>
+        <div class="note">设备通过自身 WiFi 从 GitHub 下载应用固件，需要设备能访问 GitHub；网络受限时请用上方本地上传或 <a class="demo-link" href="flasher.html">网页烧录器</a>。</div>
       </div>
+      <div class="note" id="otaNeedFw" hidden>当前固件不支持 OTA，请先用 <a class="demo-link" href="flasher.html">网页烧录器</a> 通过 USB 升级到最新版。</div>
+    </div>
+
+    <div class="card" id="assistantCard">
+      <div class="card-head">
+        <h2>桌面助手</h2>
+      </div>
+      <div class="note" id="assistInfo">未连接设备。</div>
+      <div class="btnrow">
+        <a class="btn-ghost" id="assistLink" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">打开助手页面</a>
+      </div>
+
     </div>
 
   </section>
 
-  <!-- ================= 情景与助手 ================= -->
-  <section class="tab" id="tab-tools">
+  <!-- ================= 备份与重置 ================= -->
+  <section class="tab" id="tab-backup" data-group="backup" data-sub="backup">
     <div class="card" id="profileCard">
       <div class="card-head">
         <h2>情景配置</h2>
@@ -1282,21 +1295,6 @@ label.field .field-hint{font-weight:400;color:var(--dim);margin-left:6px}
 
     </div>
 
-    <div class="card" id="assistantCard">
-      <div class="card-head">
-        <h2>桌面助手</h2>
-      </div>
-      <div class="note" id="assistInfo">未连接设备。</div>
-      <div class="btnrow">
-        <a class="btn-ghost" id="assistLink" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">打开助手页面</a>
-      </div>
-
-    </div>
-
-  </section>
-
-  <!-- ================= 备份与重置 ================= -->
-  <section class="tab" id="tab-backup">
     <div class="card">
       <div class="card-head">
         <h2>备份与恢复</h2>
@@ -1370,15 +1368,13 @@ const ENC_NAMES = [
 // 避免“选了什么都没发生”。
 const ENC_DISABLED = new Set([1]);
 
-// 手柄按钮名（Linux input event codes 的常见命名，与固件使用的一致）
+// 手柄按钮名（HID 手柄常用按钮 1..15；16..32 主机/游戏基本不用，已从界面移除）
 const GAMEPAD_BUTTON_NAMES = [
   'A', 'B', 'C', 'X', 'Y', 'Z', 'TL', 'TR', 'TL2', 'TR2',
-  'Select', 'Start', 'Mode', 'L3', 'R3',
-  '按钮 15', '按钮 16', '按钮 17', '按钮 18', '按钮 19',
-  '按钮 20', '按钮 21', '按钮 22', '按钮 23', '按钮 24',
-  '按钮 25', '按钮 26', '按钮 27', '按钮 28', '按钮 29',
-  '按钮 30', '按钮 31'
+  'Select', 'Start', 'Mode', 'L3', 'R3'
 ];
+// 手柄模式「宏功能」编码：固件 gamepadBtnMap 存 -(action+2)，<= -2 表示执行宏动作而不是发手柄按钮
+const GAMEPAD_ACTION_BASE = -2;
 
 const COMBO_VALUE = '-1';     // SETMAP action=-1 表示“用组合键”
 const ACTION_NONE_ID = 17;    // 内置动作表最后一项“无动作”
@@ -1863,6 +1859,7 @@ const state = {
   connected: false,
   mode: 'none',
   version: '',
+  protocol: 0,
   device: { serial: '', manufacturer: '', product: '', resetReason: '', bootCount: 0, crashStreak: 0, safeMode: false },
   bootStyle: 0,
   bootStyleName: '经典霓虹',
@@ -2062,149 +2059,114 @@ const RGB_SHARE_LABEL = {
   off: '已关闭'
 };
 
-// ===================== 界面版本切换 =====================
-// 在线工具只有一个固定链接：pc-tool/config-tool.html。
-// 通过 ?ui=<版本> 在同一个链接里切换到归档的旧版界面（iframe 载入 archive/<版本>/config-tool.html），
-// 让烧录了旧固件的设备也能使用对应版本的界面，而不是把在线工具写死成最新版。
-const TOOL_VERSION = '5.12.0';
-const UI_VERSIONS = [
-  { id: 'v5.12.0', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.11.3', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.11.2', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.11.1', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.11.0', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.10.12', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.10.11', fwPrefixes: ['5.'], archive: null },
-  { id: 'v5.8.2', fwPrefixes: ['5.'], archive: 'v5.8.2/config-tool.html' },
-  { id: 'v4.0.0', fwPrefixes: ['4.'], archive: 'v4.0.0/config-tool.html' },
-  { id: 'v3.0.0', fwPrefixes: ['3.'], archive: 'v3.0.0/config-tool.html' },
-  { id: 'v2.0-usb', fwPrefixes: ['2.'], archive: 'v2.0-usb/config-tool.html' }
-];
-const CURRENT_UI = UI_VERSIONS[0];
+// ===================== 固件能力自动识别 =====================
+// 在线工具只有一份：连接设备后读取 INFO?（version / protocol / caps / display.pages），
+// 自动开放固件支持的功能；不支持的卡片 / 页签 / 下拉项从界面隐藏，不再需要手动选择版本。
+const TOOL_VERSION = '5.13.0';
+const PAGE_KEYS = ['status', 'pc', 'weather', 'anim', 'net', 'game', 'music', 'clock', 'radio', 'term'];
+const PAGE_LABELS = ['设备概览', '主机监控', '天气信息', '动态屏保', '网络信息', '游戏中心', '音乐中心', '时钟中心', '收音机 FM', '终端'];
+const activeSub = { keys: 'macro', display: 'display' };
 
-function uiEntryById(id) {
-  return UI_VERSIONS.find(v => v.id === id) || null;
+function hasCap(name) {
+  // 已连接设备：严格按固件 INFO? 返回的 caps 判断；v2.0（protocol 1）没有 caps，只开放基础按键功能
+  if (state.caps.length) return state.caps.includes(name);
+  // 尚未连接 / 离线预览：按最新完整版展示全部设置项，方便先浏览
+  return !serial.port && !state.version;
 }
+function showEl(el, on) { if (el) el.hidden = !on; }
 
-function requestedUiEntry() {
-  const id = new URLSearchParams(location.search).get('ui');
-  if (!id) return CURRENT_UI;
-  const entry = uiEntryById(id);
-  // 未知值或缺省都回到本页（最新）界面
-  if (!entry || !entry.archive) return CURRENT_UI;
-  return entry;
-}
-
-function archiveBasePath() {
-  // 页面在 pc-tool/ 时归档目录是 ./archive/；在 pc-tool/archive/<版本>/ 时归档目录是 ../
-  return /\/archive\/[^/]+\/[^/]*$/.test(location.pathname) ? '../' : 'archive/';
-}
-
-function fillUiSelect(sel, selectedId) {
-  if (!sel) return;
-  sel.innerHTML = '';
-  UI_VERSIONS.forEach(v => {
-    const opt = document.createElement('option');
-    opt.value = v.id;
-    opt.textContent = v.id;
-    sel.appendChild(opt);
-  });
-  sel.value = selectedId;
-}
-
-function renderUiSelect() {
-  const entry = requestedUiEntry();
-  fillUiSelect($('uiVersion'), entry.id);
-  fillUiSelect($('legacyUiVersion'), entry.id);
-}
-
-function uiUrlFor(entry) {
-  const url = new URL(location.href);
-  url.hash = '';
-  if (entry.archive) {
-    url.searchParams.set('ui', entry.id);
-    url.searchParams.delete('demo');   // 归档的旧版界面没有演示模式
-  } else {
-    url.searchParams.delete('ui');
-  }
-  return url.toString();
-}
-
-async function switchUi(id) {
-  const target = uiEntryById(id);
-  if (!target) return;
-  const cur = requestedUiEntry();
-  if (target.id === cur.id) return;
-
-  if (demo.active) {
-    if (!confirm('旧版界面没有演示模式。切换后将离开演示并显示真实的设备连接界面，继续？')) {
-      renderUiSelect();
-      return;
+function applyCapabilities(info) {
+  const proto = Number(state.protocol) || 0;
+  const hasDisplay = hasCap('display');
+  const banner = $('fwCapsBanner'), txt = $('fwCapsText');
+  if (banner && txt) {
+    if (demo.active) {
+      txt.textContent = '演示模式：模拟最新固件，所有功能均已开放（不会连接真实设备）。';
+      banner.hidden = false;
+    } else if (state.version) {
+      const major = String(state.version).split('.')[0];
+      const label = proto <= 1 ? '基础版 · 仅 USB 按键'
+        : (major === '4' ? '单屏版 · ST7735S 屏幕 + 电脑伴侣' : '完整版 · 屏幕 + WiFi + 电脑伴侣');
+      txt.textContent = '已自动识别固件 v' + state.version + ' · ' + label + ' · 协议 ' + proto +
+        ' · 已开放 ' + state.caps.length + ' 项功能（不支持的已自动隐藏）';
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
     }
-  } else if (serial.port || serial.connected) {
-    if (anyDirty() && !confirm('有未保存的修改，切换界面会先断开设备并丢弃这些修改，继续？')) {
-      renderUiSelect();
-      return;
-    }
-    try { await disconnect(true); } catch (e) {}
   }
-  location.href = uiUrlFor(target);
-}
 
-function matchingUiForFirmware(version) {
-  if (!version) return null;
-  return UI_VERSIONS.find(v => v.archive &&
-    v.fwPrefixes.some(p => version.startsWith(p))) || null;
-}
-
-function checkFirmwareUiMatch() {
-  const warn = $('fwMismatchWarn');
-  if (!warn) return;
-  if (demo.active || !state.version) { warn.hidden = true; return; }
-  const expectedMajor = TOOL_VERSION.split('.')[0] + '.';
-  if (state.version.startsWith(expectedMajor)) { warn.hidden = true; return; }
-  const match = matchingUiForFirmware(state.version);
-  $('fwMismatchText').textContent = match
-    ? ('检测到设备固件 v' + state.version + '，与当前界面 v' + TOOL_VERSION +
-       ' 不匹配，建议切换到对应的 ' + match.id + ' 界面。')
-    : ('检测到设备固件 v' + state.version + '，当前界面 v' + TOOL_VERSION +
-       ' 可能不匹配，且没有找到对应版本的界面。');
-  const btn = $('btnSwitchUi');
-  if (match) {
-    btn.dataset.ui = match.id;
-    btn.textContent = '切换到 ' + match.id + ' 界面';
-    btn.hidden = false;
-  } else {
-    delete btn.dataset.ui;
-    btn.hidden = true;
+  // ---- 按键相关 ----
+  showEl($('gamepadMapCard'), hasCap('gamepad-map'));
+  if ($('gamepadMapCard') && $('gamepadMapCard').nextElementSibling) {
+    showEl($('gamepadMapCard').nextElementSibling, hasCap('gamepad-map'));   // 手柄编码器卡片
   }
-  warn.hidden = false;
-}
+  try { renderGamepad(); } catch (e) {}   // 按 gamepad-action 能力重建下拉项（旧固件不显示“宏功能”）
 
-function initUiVersionSelect() {
-  fillUiSelect($('uiVersion'), CURRENT_UI.id);
-  $('uiVersion').onchange = () => switchUi($('uiVersion').value);
-  $('btnSwitchUi').onclick = () => {
-    const id = $('btnSwitchUi').dataset.ui;
-    if (id) switchUi(id);
+  // ---- 屏幕与动画 ----
+  showEl($('displayCard'), hasDisplay);
+  showEl($('styleCard'), hasDisplay && (hasCap('pc-styles') || hasCap('music-mode') || hasCap('clock-mode') || hasCap('game-mode')));
+  showEl($('rgbCard'), hasCap('rgb-led'));
+  showEl($('secondCalCard'), hasCap('second-tone'));
+  showEl($('gifCard'), hasDisplay && hasCap('anim-stream'));
+  showEl($('radioCard'), hasCap('radio'));
+  showEl($('termCard'), hasCap('terminal'));
+  const rowSecond = $('dispSecond') ? $('dispSecond').closest('.row') : null;
+  showEl(rowSecond, hasCap('second-screen'));
+  showEl($('dispBright2Wrap'), hasCap('second-bright'));
+  showEl($('bootStyleRow'), hasCap('boot-styles'));
+
+  const displayTabBtn = document.querySelector('.tabs button[data-tab="display"]');
+  const networkTabBtn = document.querySelector('.tabs button[data-tab="network"]');
+  const displaySubtabs = document.querySelector('.subtabs[data-subtabs="display"]');
+  const hasAnyDisplay = hasDisplay || hasCap('radio') || hasCap('terminal');
+  showEl(displayTabBtn, hasAnyDisplay);
+  showEl(displaySubtabs, hasAnyDisplay);
+  showEl($('subtabRadio'), hasCap('radio'));
+  showEl($('subtabTerm'), hasCap('terminal'));
+
+  // ---- 网络与升级 ----
+  showEl(networkTabBtn, hasCap('wifi') || hasCap('ota'));
+  showEl($('wifiCard'), hasCap('wifi'));
+  const otaCard = $('otaCard');
+  if (otaCard) {
+    const hasOta = hasCap('ota'), hasUpload = hasCap('ota-upload');
+    const offline = !state.version && !demo.active;      // 未连接设备：两种升级方式都先展示
+    otaCard.hidden = !hasOta && !demo.active;
+    showEl($('otaUploadBox'), hasOta && (hasUpload || offline));
+    showEl($('otaRemoteBox'), hasOta && (!hasUpload || offline));
+    showEl($('otaNeedFw'), !hasOta && !demo.active && proto > 0);
+  }
+
+  // ---- 屏幕页面下拉：只保留固件实际拥有的页面 ----
+  const pages = hasDisplay && info && info.display && Number(info.display.pages)
+    ? Number(info.display.pages) : (hasDisplay ? 4 : 0);
+  const allowPage = (i) => {
+    if (i >= pages) return false;
+    if (i === 5) return hasCap('game-mode');
+    if (i === 8) return hasCap('radio');
+    if (i === 9) return hasCap('terminal');
+    return true;
   };
-}
+  ['dispPage', 'dispSecond'].forEach(id => {
+    const sel = $(id);
+    if (!sel) return;
+    Array.from(sel.options).forEach(o => {
+      const v = Number(o.value);
+      if (v < 0) return;                       // -1 = 跟随主屏
+      o.hidden = !allowPage(v);
+      o.disabled = !allowPage(v);
+    });
+    if (Number(sel.value) >= 0 && !allowPage(Number(sel.value))) sel.value = '0';
+  });
 
-function initLegacyUi(entry) {
-  document.body.classList.add('legacy-mode');
-  document.title = 'ESP32-S3 按键配置工具 · ' + entry.id + ' 界面';
-  $('legacyInfo').textContent = '当前界面：' + entry.id + ' · 适配固件 v' + entry.fwPrefixes[0] + 'x';
-  fillUiSelect($('legacyUiVersion'), entry.id);
-  $('legacyUiVersion').onchange = () => switchUi($('legacyUiVersion').value);
-
-  $('legacyFrame').src = archiveBasePath() + entry.archive;
-
-  let note = '归档界面：pc-tool/archive/' + entry.id + '/config-tool.html。固件为 v' + TOOL_VERSION + ' 时请切回 ' + CURRENT_UI.id + '。';
-  if (location.protocol === 'file:') {
-    note += ' 本地打开若无法连接串口，请在 pc-tool 目录运行 python -m http.server 后访问 http://localhost:8000/config-tool.html。';
+  // 当前子页被隐藏时，自动回到第一个可用子页
+  if (displaySubtabs && !displaySubtabs.hidden) {
+    const cur = activeSub.display || 'display';
+    const btn = displaySubtabs.querySelector('button[data-subtab="' + cur + '"]');
+    if (!btn || btn.hidden) switchSub('display', 'display');
   }
-  $('legacyNote').textContent = note;
-  $('legacyShell').hidden = false;
+  const activeTabBtn = document.querySelector('.tabs button.active');
+  if (!activeTabBtn || activeTabBtn.hidden) switchTab('keys');
 }
 
 // 把底层异常翻译成用户能看懂的提示
@@ -2453,7 +2415,7 @@ async function disconnect(silent) {
   // 正在推流动画：先发结束帧并等待设备确认，再释放串口
   if (gif.playing) { try { await stopGifStream(true); } catch (e) {} }
   // v5.4：断开前解除 HID 锁定（否则设备会一直保持 LOCK=1，编码器单击配置动作失效直到重启/掉线）
-  if (serial.port && serial.writer && state.caps.includes('lock')) {
+  if (serial.port && serial.writer && hasCap('lock')) {
     try { await send('LOCK 0', 1200); } catch (e) {}
     state.lock = false;
   }
@@ -2461,7 +2423,11 @@ async function disconnect(silent) {
   state.lock = false;
   renderLock();
   $('modeBadge').hidden = true;
-  if ($('fwMismatchWarn')) $('fwMismatchWarn').hidden = true;
+  if ($('fwCapsBanner')) $('fwCapsBanner').hidden = true;
+  // 断开后回到“离线预览”：清空固件能力，界面重新显示全部设置项
+  state.caps = [];
+  state.version = '';
+  state.protocol = 0;
   try {
     await releaseSerial();
     updateConnUI();
@@ -2475,7 +2441,7 @@ async function disconnect(silent) {
 // ---------- 设备锁定 ----------
 // 连接后自动锁定，这样“按一下试试”不会真的往电脑里打字。
 async function autoLock() {
-  if (!state.caps.includes('lock')) { state.lock = false; renderLock(); return; }
+  if (!hasCap('lock')) { state.lock = false; renderLock(); return; }
   try {
     const r = await send('LOCK 1');
     state.lock = !!(r && r.lock);
@@ -2865,7 +2831,7 @@ function demoSeed() {
     city: '北京', desc: '晴', temp: 5, tmin: 0, tmax: 8, hum: 35, wind: 12,
     aqi: 42, pm25: 18, code: 0, source: 'wifi'
   };
-  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.12.0', latest: '' };
+  demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.13.0', latest: '' };
   // v5.12.0：终端页（第 10 页）演示状态（环形缓冲 64 行；kinds 0..5）
   demo.term = { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, lines: [] };
   state.term = { count: 0, cap: 64, visible: 8, cols: 26, scroll: 0, seq: 0, total: 0, page: 0, pageName: 'status' };
@@ -2888,7 +2854,7 @@ async function demoCommand(cmd) {
   if (cmd === 'PING') return 'PONG';
   if (cmd === 'INFO?') {
     return {
-      version: '5.12.0-demo', build: 'demo', protocol: 17,
+      version: '5.13.0-demo', build: 'demo', protocol: 18,
       builtinActions: 18, customMax: 20, buttons: 10,
       transport: 'demo', wifi: true,
       serial: 'MP-DEMO00000001', manufacturer: 'LittleWhite-TT', product: 'ESP32-S3 MacroPad',
@@ -2905,7 +2871,7 @@ async function demoCommand(cmd) {
              'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
              'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
              'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'radio-region', 'rgb-led',
-             'anim-source', 'anim-ack', 'terminal'],
+             'anim-source', 'anim-ack', 'terminal', 'gamepad-action', 'ota-upload'],
       rgbModes: RGB_MODE_FALLBACK.map(x => ({ id: x.id, name: x.name })),
       rgbPin: 48,
       rgbShare: 'bl',
@@ -2947,7 +2913,7 @@ async function demoCommand(cmd) {
     return {
       mode: demoModeKey(),
       uptime: Math.floor((Date.now() - demo.startedAt) / 1000),
-      version: '5.12.0-demo', protocol: 17,
+      version: '5.13.0-demo', protocol: 18,
       heap: 246000, minHeap: 198000,
       modeChanges: demo.changes,
       pin8: demoModeKey() === 'macro' ? 0 : 1,
@@ -3872,7 +3838,7 @@ async function demoCommand(cmd) {
     };
   }
   if (cmd === 'OTA?') {
-    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.12.0' });
+    const o = demo.ota || (demo.ota = { state: 'idle', progress: 0, tag: '', message: '', pending: '', partition: 'app0', current: '5.13.0' });
     if (o.state === 'downloading' && o._t) {
       const elapsed = Date.now() - o._t;
       o.progress = Math.min(100, Math.round(elapsed / 40));
@@ -3881,12 +3847,34 @@ async function demoCommand(cmd) {
     return { state: o.state, progress: o.progress | 0, tag: o.tag || '', message: o.message || '', pending: o.pending || '', partition: o.partition || 'app0', current: o.current || '5.10.6' };
   }
   if (cmd === 'OTA check') {
-    return { current: '5.12.0', latest: 'v5.11.3', update: false };
+    return { current: '5.13.0', latest: 'v5.13.0', update: false };
   }
   if (cmd === 'OTA update' || cmd.startsWith('OTA update ')) {
     const k = kvParse(cmd.slice(11));
     const o = demo.ota;
     o.state = 'downloading'; o.progress = 0; o.tag = k.tag || 'v5.11.3'; o.message = ''; o._t = Date.now();
+    return 'OK';
+  }
+  // v5.13.0：串口本地上传 OTA（演示模式直接模拟成功）
+  if (cmd.startsWith('OTA upload begin')) {
+    const o = demo.ota || (demo.ota = { partition: 'app0', current: '5.13.0-demo' });
+    o.state = 'downloading'; o.progress = 0; o.tag = 'local'; o.message = ''; o._t = null;
+    demo.otaUpload = { total: Number((cmd.match(/size=(\d+)/) || [])[1]) || 0, rx: 0 };
+    return 'OK';
+  }
+  if (cmd.startsWith('OTA upload data')) {
+    if (demo.otaUpload) demo.otaUpload.rx += 128;
+    return 'OK';
+  }
+  if (cmd === 'OTA upload end') {
+    const o = demo.ota;
+    o.state = 'done'; o.progress = 100; o.message = 'updated local'; o.pending = 'local';
+    demo.otaUpload = null;
+    return 'OK';
+  }
+  if (cmd === 'OTA upload abort') {
+    if (demo.ota) { demo.ota.state = 'idle'; demo.ota.progress = 0; }
+    demo.otaUpload = null;
     return 'OK';
   }
   if (cmd === 'PROFILE?') {
@@ -3946,10 +3934,11 @@ async function demoConnect() {
                 'screen-menu', 'utf8', 'game-mode', 'enc-dblclick',
                 'game-hub', 'game-ets2', 'game-cs2', 'anim-presets', 'music-mode', 'clock-mode', 'lunar', 'clock-tools', 'music-style', 'music-spectrum', 'perf-stats',
                 'boot-styles', 'wifi-hex', 'usb-identity', 'reset-diag', 'async-weather',
-                'ota', 'littlefs', 'anim-store', 'profiles', 'assistant',
+                'ota', 'ota-upload', 'littlefs', 'anim-store', 'profiles', 'assistant',
                 'game-gauge-styles', 'game-param-vis', 'game-triple-click', 'pc-styles', 'net-styles', 'music-vis', 'music-styles-9', 'clock-hub', 'second-screen', 'second-bright', 'second-tone', 'radio', 'radio-region', 'rgb-led',
-                'anim-source', 'anim-ack'];
-  state.version = '5.12.0-demo';
+                'anim-source', 'anim-ack', 'terminal', 'gamepad-action'];
+  state.version = '5.13.0-demo';
+  state.protocol = 18;
   state.lock = false;
 
   $('demoWarn').hidden = false;
@@ -4129,7 +4118,7 @@ function actionItems() {
     items.push({ value: m.action, label: customActionLabel(m) });
   });
   // v5.11.0：收音机控制动作（固件 caps 含 radio 时可用；演示模式同样可用）
-  if (state.caps.length === 0 || state.caps.includes('radio')) {
+  if (hasCap('radio')) {
     const list = (Array.isArray(state.radioKeyActions) && state.radioKeyActions.length) ? state.radioKeyActions : RADIO_KEY_ACTION_FALLBACK;
     list.forEach(a => items.push({ value: Number(a.id), label: '🎛 ' + a.name }));
   }
@@ -4137,22 +4126,35 @@ function actionItems() {
 }
 
 function encItems() {
-  const extra = state.caps.includes('enc-extra');
+  const extra = hasCap('enc-extra');
   return ENC_NAMES
     .map((name, i) => ({ value: i, label: name, disabled: ENC_DISABLED.has(i) }))
     // 旧固件只认 0–6，多出来的选项会让它返回 ERR
     .filter(it => extra || it.value <= 6);
 }
 
+// 手柄按键可选项：不映射 / 手柄按钮 1..15 / 宏功能（播放暂停、音量等）
 function gamepadButtonItems() {
-  return [{ value: -1, label: '不映射' }].concat(
-    GAMEPAD_BUTTON_NAMES.map((name, i) => ({ value: i, label: (i + 1) + ' · ' + name }))
+  const items = [{ value: -1, label: '不映射' }].concat(
+    GAMEPAD_BUTTON_NAMES.map((name, i) => ({ value: i, label: '手柄按钮 ' + (i + 1) + ' · ' + name }))
   );
+  if (hasCap('gamepad-action')) {
+    const acts = actionItems().filter(a => Number(a.value) !== ACTION_NONE_ID);
+    if (acts.length) {
+      items.push({ value: '__sep', label: '── 宏功能（像宏按键一样执行）──', disabled: true });
+      acts.forEach(a => items.push({ value: GAMEPAD_ACTION_BASE - Number(a.value), label: '宏功能 · ' + a.label }));
+    }
+  }
+  return items;
 }
 
 function gamepadButtonLabel(btn) {
+  if (btn <= GAMEPAD_ACTION_BASE) {
+    const action = GAMEPAD_ACTION_BASE - btn;
+    return '宏 · ' + actionLabel(action);
+  }
   if (btn < 0) return '不映射';
-  return GAMEPAD_BUTTON_NAMES[btn] || ('按钮 ' + btn);
+  return GAMEPAD_BUTTON_NAMES[btn] || ('手柄按钮 ' + (btn + 1));
 }
 
 function keyItems() {
@@ -4267,7 +4269,9 @@ function renderGamepad() {
 
     const val = document.createElement('div');
     val.className = 'val';
-    val.textContent = current >= 0 ? ('→ ' + gamepadButtonLabel(current)) : '不发送';
+    val.textContent = current <= GAMEPAD_ACTION_BASE
+      ? ('→ ' + gamepadButtonLabel(current))
+      : (current >= 0 ? ('→ 手柄按钮 ' + (current + 1) + ' · ' + gamepadButtonLabel(current)) : '不发送');
 
     card.append(num, sel, val);
     g.appendChild(card);
@@ -4279,7 +4283,7 @@ function renderGamepad() {
   $('gamepadEncSw').onchange = () => { state.gamepad.encSw = Number($('gamepadEncSw').value); };
 
   const card = $('gamepadMapCard');
-  if (card) card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('gamepad-map');
+  if (card) card.hidden = !hasCap('gamepad-map');
 }
 
 async function setGamepadMap(idx, btn) {
@@ -4496,7 +4500,7 @@ function renderDisplay() {
   if (!card) return;
   const d = state.display || {};
   // 已连接旧固件（v3 及更早，INFO? 能力位里没有 display）时隐藏整张卡片
-  card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('display');
+  card.hidden = !!serial.port && !hasCap('display');
 
   const sel = $('dispPage');
   if (sel) {
@@ -4504,17 +4508,17 @@ function renderDisplay() {
     if (document.activeElement !== sel || !sel.options.length) sel.value = String(cur);
     const gameOpt = sel.querySelector('option[value="5"]');
     if (gameOpt) {
-      gameOpt.disabled = (state.caps.length > 0 && !state.caps.includes('game-mode'));
+      gameOpt.disabled = (!hasCap('game-mode'));
       gameOpt.textContent = gameOpt.disabled
         ? '5 · 游戏中心（需 v5.1.0+ 固件）'
-        : (state.caps.includes('game-hub')
+        : (hasCap('game-hub')
           ? '5 · 游戏中心（手柄模式）'
           : '5 · 游戏模式（DiRT Rally 2.0）');
     }
     // v5.12.0：第 10 页终端（旧固件无 terminal 能力位时禁用）
     const termOpt = sel.querySelector('option[value="9"]');
     if (termOpt) {
-      termOpt.disabled = (state.caps.length > 0 && !state.caps.includes('terminal'));
+      termOpt.disabled = (!hasCap('terminal'));
       termOpt.textContent = termOpt.disabled ? '9 · 终端（需 v5.12.0+ 固件）' : '9 · 终端';
     }
   }
@@ -4525,7 +4529,7 @@ function renderDisplay() {
   const auto = $('dispAuto');
   if (auto) auto.checked = !!d.auto;
   const secondSel = $('dispSecond');
-  const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
+  const secondSupported = hasCap('second-screen');
   if (secondSel) {
     secondSel.disabled = !secondSupported;
     const curSecond = Number.isInteger(Number(d.secondPage)) && Number(d.secondPage) >= -1 && Number(d.secondPage) <= 9
@@ -4533,11 +4537,11 @@ function renderDisplay() {
     if (document.activeElement !== secondSel || !secondSel.options.length) secondSel.value = String(curSecond);
     const termOpt2 = secondSel.querySelector('option[value="9"]');
     if (termOpt2) {
-      termOpt2.disabled = (state.caps.length > 0 && !state.caps.includes('terminal'));
+      termOpt2.disabled = (!hasCap('terminal'));
       termOpt2.textContent = termOpt2.disabled ? '9 · 终端（需 v5.12.0+ 固件）' : '9 · 终端';
     }
   }
-  const bright2Supported = secondSupported && (state.caps.length === 0 || state.caps.includes('second-bright'));
+  const bright2Supported = secondSupported && (hasCap('second-bright'));
   const b2wrap = $('dispBright2Wrap');
   if (b2wrap) b2wrap.hidden = !bright2Supported;
   const b2 = $('dispBright2');
@@ -4553,7 +4557,7 @@ function renderDisplay() {
   if (!st) return;
   if (!serial.port && !demo.active) {
     st.textContent = '未连接设备。';
-  } else if (state.caps.length > 0 && !state.caps.includes('display')) {
+  } else if (!hasCap('display')) {
     st.textContent = '需要 v4.0.0+ 固件。';
   } else if (!d.present) {
     st.textContent = '未检测到屏幕，请检查 TFT 接线与供电。';
@@ -4571,9 +4575,9 @@ function renderDisplay() {
       // v5.10.11：离线动图与内置动画并存——显示当前来源，以及另一来源仍可随时切换
       (() => {
         const builtinTxt = (d.animName || (ANIM_PRESET_FALLBACK[d.animPreset | 0] || ANIM_PRESET_FALLBACK[0]).name) +
-          (state.caps.includes('anim-presets') ? '（# ' + ((d.animPreset | 0) + 1) + '/' + animPresetList().length + '）' : '');
+          (hasCap('anim-presets') ? '（# ' + ((d.animPreset | 0) + 1) + '/' + animPresetList().length + '）' : '');
         const hasStored = !!(d.animStored && (d.animStoredFrames | 0) > 0);
-        const sourceCap = state.caps.includes('anim-source');
+        const sourceCap = hasCap('anim-source');
         if (animOfflineEffective(d)) {
           const offTxt = '离线动图' + (hasStored ? '（' + (d.animStoredFrames | 0) + ' 帧 @ ' + (d.animStoredFps | 0) + ' fps）' : '');
           return '动态屏保：' + offTxt + (d.anim ? '' : (sourceCap ? ' · 内置动画 ' + builtinTxt + ' 可随时切回' : ''));
@@ -4582,7 +4586,7 @@ function renderDisplay() {
       })(),
       '已收动画帧：' + (d.frames || 0)
     ];
-    if (state.caps.includes('second-tone')) {
+    if (hasCap('second-tone')) {
       const cr = secondCalClamp(d.secondToneR == null ? 100 : d.secondToneR);
       const cg = secondCalClamp(d.secondToneG == null ? 100 : d.secondToneG);
       const cb = secondCalClamp(d.secondToneB == null ? 100 : d.secondToneB);
@@ -4595,7 +4599,7 @@ function renderDisplay() {
       const gk = d.gameName || 'dirt';
       const stale = (gk === 'ets2' && d.gameEts2 !== undefined) ? d.gameEts2
         : (gk === 'cs2' && d.gameCs2 !== undefined) ? d.gameCs2 : d.game;
-      if (state.caps.includes('game-hub')) {
+      if (hasCap('game-hub')) {
         parts.push('当前游戏：' + (gnames[gk] || 'DiRT 2.0') + '（' + (stale ? '遥测已收到' : '等待遥测') + '）');
       } else {
         parts.push('游戏遥测：' + (d.game ? '已收到' : '未收到'));
@@ -4619,7 +4623,7 @@ function renderDisplay() {
 
 async function refreshDisplay() {
   if (!serial.port && !demo.active) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); return; }
+  if (!hasCap('display')) { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); return; }
   try {
     const r = await send('DISP?');
     if (r && typeof r === 'object') {
@@ -4721,7 +4725,7 @@ async function refreshDisplay() {
     renderDisplay();
     renderGifCard();
     // v5.10.6：板载 RGB 灯（有 rgb-led 能力位才读取）
-    if (state.caps.length === 0 || state.caps.includes('rgb-led')) {
+    if (hasCap('rgb-led')) {
       try { await refreshRgb(); } catch (e) {}
     } else {
       renderRgb();
@@ -4729,7 +4733,7 @@ async function refreshDisplay() {
     renderSecondCal();
     renderRadio();
     // v5.12.0：终端页状态（有 terminal 能力位才读取 TERM?）
-    if (state.caps.length === 0 || state.caps.includes('terminal')) await refreshTerm();
+    if (hasCap('terminal')) await refreshTerm();
     else renderTerm();
   } catch (e) { /* 静默：和状态轮询一致，不打断当前页 */ }
 }
@@ -4820,9 +4824,9 @@ function renderStyleCard() {
 
 async function refreshStyleCard() {
   if (!serial.port && !demo.active) { renderStyleCard(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) { renderStyleCard(); return; }
+  if (!hasCap('display')) { renderStyleCard(); return; }
   await refreshDisplay();
-  if (state.caps.includes('music-style')) { try { await send('MUSIC?', 3000); } catch (e) {} }
+  if (hasCap('music-style')) { try { await send('MUSIC?', 3000); } catch (e) {} }
   try {
     const cq = await send('CLOCK?', 3000);
     if (cq && typeof cq === 'object') {
@@ -4837,7 +4841,7 @@ async function refreshStyleCard() {
 
 async function applyStyles() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) {
+  if (!hasCap('display')) {
     toast('需要 v5.10.0+ 固件', true);
     return;
   }
@@ -4906,13 +4910,13 @@ async function applyStyles() {
 
 async function applyDisplay() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('display')) {
+  if (!hasCap('display')) {
     toast('需要 v4.0.0+ 固件', true);
     return;
   }
   const page = Number($('dispPage').value) || 0;
   if (page === 5) {
-    if (state.caps.length > 0 && !state.caps.includes('game-mode')) {
+    if (!hasCap('game-mode')) {
       toast('需要 v5.1.0+ 固件', true);
       return;
     }
@@ -4924,11 +4928,11 @@ async function applyDisplay() {
   const bright = Math.max(0, Math.min(100, Math.round(Number($('dispBright').value) || 0)));
   const auto = $('dispAuto').checked ? 1 : 0;
   const secondEl = $('dispSecond');
-  const secondSupported = state.caps.length === 0 || state.caps.includes('second-screen');
+  const secondSupported = hasCap('second-screen');
   let second = secondEl ? Number(secondEl.value) : -1;
   if (!Number.isInteger(second) || second < -1 || second > 9) second = -1;
   const bright2El = $('dispBright2');
-  const bright2Supported = secondSupported && (state.caps.length === 0 || state.caps.includes('second-bright'));
+  const bright2Supported = secondSupported && (hasCap('second-bright'));
   const bright2 = bright2El ? Math.max(0, Math.min(100, Math.round(Number(bright2El.value) || 0))) : 50;
   let cmd = 'DISP page=' + page + ';auto=' + auto + ';bright=' + bright;
   if (secondSupported && secondEl) cmd += ';second=' + (second < 0 ? 'follow' : second);
@@ -4959,9 +4963,9 @@ function renderSecondCal() {
   if (!card) return;
   const d = state.display || {};
   const connected = !!(serial.port || demo.active);
-  const supported = state.caps.length === 0 || state.caps.includes('second-tone');
+  const supported = hasCap('second-tone');
   // 已连接旧固件（无 second-tone 能力位）时隐藏整张卡片
-  card.hidden = connected && state.caps.length > 0 && !supported;
+  card.hidden = connected && !supported;
   const r = secondCalClamp(d.secondToneR == null ? 100 : d.secondToneR);
   const g = secondCalClamp(d.secondToneG == null ? 100 : d.secondToneG);
   const b = secondCalClamp(d.secondToneB == null ? 100 : d.secondToneB);
@@ -4981,7 +4985,7 @@ function renderSecondCal() {
   const st = $('calStatus');
   if (st) {
     if (!connected) st.textContent = '未连接设备。';
-    else if (state.caps.length > 0 && !state.caps.includes('second-tone')) st.textContent = '当前固件不支持副屏颜色校准（需要 v5.10.12+ 固件）。';
+    else if (!hasCap('second-tone')) st.textContent = '当前固件不支持副屏颜色校准（需要 v5.10.12+ 固件）。';
     else {
       const active = (r !== 100 || g !== 100 || b !== 100 || d.secondSwap || d.secondInvert);
       st.textContent = '当前：RGB 增益 ' + r + ' / ' + g + ' / ' + b + '% · 红蓝顺序 ' + (d.secondSwap ? 'BGR（已互换）' : 'RGB') +
@@ -4992,7 +4996,7 @@ function renderSecondCal() {
 }
 async function applySecondCal(silent, override) {
   if (!serial.port && !demo.active) { if (!silent) toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('second-tone')) {
+  if (!hasCap('second-tone')) {
     if (!silent) toast('需要 v5.10.12+ 固件', true);
     return;
   }
@@ -5077,13 +5081,13 @@ function renderRadio() {
   const card = $('radioCard');
   if (!card) return;
   const connected = !!(serial.port || demo.active);
-  const supported = state.caps.length === 0 || state.caps.includes('radio');
-  card.hidden = connected && state.caps.length > 0 && !supported;
+  const supported = hasCap('radio');
+  card.hidden = connected && !supported;
   const r = state.radio || {};
   const fx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(r.freqX10) || 1061)));
   // v5.11.3：地区选择（32 个地区；旧固件无 radio-region 能力位时禁用）
   const curRegion = radioRegionId(r.region);
-  const regionSupported = state.caps.length === 0 || state.caps.includes('radio-region');
+  const regionSupported = hasCap('radio-region');
   const regionSel = $('radioRegionSel');
   if (regionSel) {
     const regs = radioRegionList();
@@ -5092,7 +5096,7 @@ function renderRadio() {
       regionSel.innerHTML = regs.map(x => '<option value="' + (Number(x.id) | 0) + '">' + escHtml(x.name || '') + (x.count ? '（' + (Number(x.count) | 0) + ' 台）' : '') + '</option>').join('');
       regionSel.dataset.sig = sigR;
     }
-    regionSel.disabled = (connected && !supported) || (connected && state.caps.length > 0 && !regionSupported);
+    regionSel.disabled = (connected && !supported) || (connected && !regionSupported);
     if (document.activeElement !== regionSel) regionSel.value = String(curRegion);
   }
   const stList = radioStationsForRegion(curRegion);
@@ -5145,7 +5149,7 @@ function renderRadio() {
   const st = $('radioStatus');
   if (st) {
     if (!connected) st.textContent = '未连接设备。';
-    else if (state.caps.length > 0 && !supported) st.textContent = '当前固件不支持收音机 FM（需要 v5.11.0+ 固件）。';
+    else if (!supported) st.textContent = '当前固件不支持收音机 FM（需要 v5.11.0+ 固件）。';
     else {
       const hit = stList.find(x => Number(x.freqX10) === fx);
       const styles = radioStylesList();
@@ -5160,7 +5164,7 @@ function renderRadio() {
 }
 async function refreshRadio() {
   if (!serial.port && !demo.active) { renderRadio(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('radio')) { renderRadio(); return; }
+  if (!hasCap('radio')) { renderRadio(); return; }
   try {
     const r = await send('RADIO?');
     if (r && typeof r === 'object') {
@@ -5193,7 +5197,7 @@ async function refreshRadio() {
 }
 async function applyRadio(extra) {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
+  if (!hasCap('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
   const o = extra || {};
   const fxRaw = o.freqX10 !== undefined ? Number(o.freqX10) : Number($('radioFreq').value);
   const fx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(fxRaw) || 1061)));
@@ -5206,7 +5210,7 @@ async function applyRadio(extra) {
   // o.regionOnly = 只切地区，由固件自动调到新地区里最接近当前频率的电台；地区下拉框 onchange 用 regionOnly 立即生效）
   const curRegion = radioRegionId(state.radio ? state.radio.region : 0);
   const region = radioRegionId(o.region !== undefined ? Number(o.region) : curRegion);
-  const regionCap = state.caps.length === 0 || state.caps.includes('radio-region');
+  const regionCap = hasCap('radio-region');
   let cmd;
   if (o.regionOnly) {
     if (!regionCap) { toast('需要 v5.11.3+ 固件（电台地区）', true); return; }
@@ -5228,8 +5232,8 @@ async function applyRadio(extra) {
 }
 async function radioQuickCmd(cmd, okMsg) {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
-  if (/region=/.test(cmd) && state.caps.length > 0 && !state.caps.includes('radio-region')) { toast('需要 v5.11.3+ 固件（电台地区）', true); return; }
+  if (!hasCap('radio')) { toast('需要 v5.11.0+ 固件', true); return; }
+  if (/region=/.test(cmd) && !hasCap('radio-region')) { toast('需要 v5.11.3+ 固件（电台地区）', true); return; }
   try {
     await send(cmd);
     if (okMsg) toast(okMsg);
@@ -5242,7 +5246,7 @@ async function radioQuickCmd(cmd, okMsg) {
 // ===================== v5.12.0 终端页（第 10 页：PC 键盘输入 + 设备屏幕输出） =====================
 const TERM_KIND_NAMES = ['普通输出', '命令回显', '错误', '系统提示', '成功', '警告'];
 function termSupported() {
-  return state.caps.length === 0 || state.caps.includes('terminal');
+  return hasCap('terminal');
 }
 function renderTerm() {
   const card = $('termCard');
@@ -5250,7 +5254,7 @@ function renderTerm() {
   const connected = !!(serial.port || demo.active);
   const supported = termSupported();
   // 已连接旧固件（无 terminal 能力位）时隐藏整张卡片
-  card.hidden = connected && state.caps.length > 0 && !supported;
+  card.hidden = connected && !supported;
   const dis = connected && !supported;
   ['termText', 'termKind', 'btnTermSend', 'btnTermClear', 'btnTermBottom'].forEach(id => {
     const el = $(id);
@@ -5260,7 +5264,7 @@ function renderTerm() {
   if (!st) return;
   const t = state.term || {};
   if (!connected) st.textContent = '未连接设备。';
-  else if (state.caps.length > 0 && !supported) st.textContent = '当前固件不支持终端页（需要 v5.12.0+ 固件）。';
+  else if (!supported) st.textContent = '当前固件不支持终端页（需要 v5.12.0+ 固件）。';
   else {
     const pg = t.pageName || '';
     st.textContent = '终端缓冲：' + (t.count | 0) + ' / ' + (t.cap || 64) + ' 行 · 可见 ' + (t.visible || 8) + ' 行 × ' + (t.cols || 26) + ' 列' +
@@ -5271,7 +5275,7 @@ function renderTerm() {
 }
 async function refreshTerm() {
   if (!serial.port && !demo.active) { renderTerm(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('terminal')) { renderTerm(); return; }
+  if (!hasCap('terminal')) { renderTerm(); return; }
   try {
     const r = await send('TERM?');
     if (r && typeof r === 'object') {
@@ -5287,7 +5291,7 @@ async function refreshTerm() {
 }
 async function termQuickCmd(cmd, okMsg) {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return false; }
-  if (state.caps.length > 0 && !state.caps.includes('terminal')) { toast('需要 v5.12.0+ 固件（终端页）', true); return false; }
+  if (!hasCap('terminal')) { toast('需要 v5.12.0+ 固件（终端页）', true); return false; }
   let ok = false;
   try {
     await send(cmd);
@@ -5298,7 +5302,7 @@ async function termQuickCmd(cmd, okMsg) {
   }
   await refreshTerm();
   // TERM add 会自动切到终端页，同步刷新当前页面显示
-  if (state.caps.includes('display')) {
+  if (hasCap('display')) {
     try { await refreshDisplay(); } catch (e) {}
   }
   return ok;
@@ -5336,9 +5340,9 @@ function renderRgb() {
   if (!card) return;
   const d = state.display || {};
   const connected = !!(serial.port || demo.active);
-  const supported = !connected || state.caps.length === 0 || state.caps.includes('rgb-led');
+  const supported = !connected || hasCap('rgb-led');
   // 已连接旧固件（没有 rgb-led 能力位）时隐藏整张卡片
-  card.hidden = connected && state.caps.length > 0 && !state.caps.includes('rgb-led');
+  card.hidden = connected && !hasCap('rgb-led');
   const modeSel = $('rgbModeSel');
   if (modeSel) {
     const list = rgbModeList();
@@ -5380,7 +5384,7 @@ function renderRgb() {
 
 async function refreshRgb() {
   if (!serial.port && !demo.active) { renderRgb(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('rgb-led')) { renderRgb(); return; }
+  if (!hasCap('rgb-led')) { renderRgb(); return; }
   try {
     const r = await send('RGB?');
     if (r && typeof r === 'object') {
@@ -5405,7 +5409,7 @@ async function refreshRgb() {
 
 async function applyRgb() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('rgb-led')) {
+  if (!hasCap('rgb-led')) {
     toast('需要 v5.10.6+ 固件', true);
     return;
   }
@@ -5447,9 +5451,9 @@ function animPresetList() {
 
 function renderAnimPresetSelect() {
   const row = $('animPresetRow'), sel = $('animPresetSel'), btn = $('btnAnimPreset');
-  const supported = !(state.caps.length > 0 && !state.caps.includes('anim-presets'));
+  const supported = !(!hasCap('anim-presets'));
   const d = state.display || {};
-  const sourceCap = state.caps.includes('anim-source');
+  const sourceCap = hasCap('anim-source');
   const hasStored = !!(d.animStored && (d.animStoredFrames | 0) > 0);
   const showOffline = sourceCap && hasStored;
   if (row) row.hidden = !supported;
@@ -5483,8 +5487,8 @@ function renderAnimPresetSelect() {
 function renderGifCard() {
   const card = $('gifCard');
   if (!card) return;
-  const oldFw = !!serial.port && state.caps.length > 0 &&
-    (!state.caps.includes('display') || !state.caps.includes('anim-stream'));
+  const oldFw = !!serial.port &&
+    (!hasCap('display') || !hasCap('anim-stream'));
   card.hidden = oldFw;
   const connected = !!(serial.port || demo.active);
   const fileIn = $('gifFile'), fpsIn = $('gifFps'), startBtn = $('btnGifStart'), stopBtn = $('btnGifStop');
@@ -5676,7 +5680,7 @@ async function startGifStream() {
   const frames = gif.decoded.frames;
   const single = !!gif.decoded.single || frames.length === 1;
   const wantSave = !!($('gifSave') && $('gifSave').checked);
-  const save = wantSave && (demo.active || state.caps.includes('anim-store'));
+  const save = wantSave && (demo.active || hasCap('anim-store'));
 
   if (demo.active) {
     if (save) {
@@ -5724,7 +5728,7 @@ async function startGifStream() {
   }
 
   // v5.10.11：固件支持 anim-ack 时启用应用层流控（每 4096B 负载等设备 ANIMACK）；旧固件回退 4096B 分块 + 5ms 间隔
-  const ackMode = state.caps.includes('anim-ack');
+  const ackMode = hasCap('anim-ack');
   try {
     try { await serial.chain; } catch (e) {}
     if (!serial.port || !serial.writer || !serial.keepReading) throw new Error('设备未连接');
@@ -5864,7 +5868,7 @@ async function startGifStream() {
 async function applyAnimPreset() {
   if (gif.playing || gif.decoding) return;
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('anim-presets')) {
+  if (!hasCap('anim-presets')) {
     toast('需要 v5.3.0+ 固件', true);
     return;
   }
@@ -5873,7 +5877,7 @@ async function applyAnimPreset() {
   const isOffline = raw === 'offline';
   const val = isOffline ? -1 : Number(raw);
   if (!isOffline && (!Number.isInteger(val) || val < 0)) { toast('请选择动画', true); return; }
-  if (isOffline && state.caps.length > 0 && !state.caps.includes('anim-source')) {
+  if (isOffline && !hasCap('anim-source')) {
     toast('需要 v5.10.11+ 固件', true);
     return;
   }
@@ -5956,7 +5960,7 @@ function renderBootStyle() {
   const st = $('bootStyleStatus');
   if (!row || !sel) return;
   const connected = !!serial.port || demo.active;
-  const supported = !connected || state.caps.length === 0 || state.caps.includes('boot-styles');
+  const supported = !connected || hasCap('boot-styles');
   row.hidden = !supported;
   const list = (state.bootStyles && state.bootStyles.length) ? state.bootStyles : BOOT_STYLE_FALLBACK;
   const want = list.map(x => String(x.id)).join(',');
@@ -5981,7 +5985,7 @@ function renderBootStyle() {
 
 async function applyBootStyle() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('boot-styles')) {
+  if (!hasCap('boot-styles')) {
     toast('需要 v5.8.2+ 固件', true);
     return;
   }
@@ -6000,7 +6004,7 @@ function renderWifi() {
   if (!card) return;
   const w = state.wifi || {};
   // 已连接旧固件（v4 及更早，INFO? 能力位里没有 wifi）时隐藏整张卡片
-  card.hidden = !!serial.port && state.caps.length > 0 && !state.caps.includes('wifi');
+  card.hidden = !!serial.port && !hasCap('wifi');
 
   // 表单有未应用改动时不覆盖用户正在编辑的输入框
   if (!state.wifiFormDirty) {
@@ -6023,7 +6027,7 @@ function renderWifi() {
   if (!st) return;
   if (!serial.port && !demo.active) {
     st.textContent = '未连接设备。';
-  } else if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+  } else if (!hasCap('wifi')) {
     st.textContent = '需要 v5.0.0+ 固件。';
   } else {
     const parts = [
@@ -6058,7 +6062,7 @@ function renderWifi() {
 
 async function refreshWifi() {
   if (!serial.port && !demo.active) { renderWifi(); return; }
-  if (state.caps.length > 0 && !state.caps.includes('wifi')) { renderWifi(); return; }
+  if (!hasCap('wifi')) { renderWifi(); return; }
   try {
     const r = await send('WIFI?');
     if (r && typeof r === 'object') {
@@ -6122,7 +6126,7 @@ function asciiToHex(s) {
 
 async function applyWifi() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+  if (!hasCap('wifi')) {
     toast('需要 v5.0.0+ 固件', true);
     return;
   }
@@ -6139,7 +6143,7 @@ async function applyWifi() {
   const wx = $('wifiWxEnabled').checked;
 
   // 校验：NUL / 换行会破坏串口文本行或 NVS 字符串；旧固件不支持十六进制字段时还不能包含 ';'
-  const useHex = state.caps.includes('wifi-hex');
+  const useHex = hasCap('wifi-hex');
   for (const [label, val] of [['WiFi 名称', ssid], ['WiFi 密码', pass], ['城市', city], ['时区', tz]]) {
     if (hasWifiControlChars(val)) {
       toast(label + '不能包含空字符或换行符', true);
@@ -6238,12 +6242,12 @@ async function applyWifi() {
   state.wifiFormDirty = false;
   toast('WiFi 配置已保存并应用' + (sendPass && pass === '' && ssid ? '（空密码 = 开放网络）' : ''));
   await refreshWifi();
-  if (state.caps.includes('display')) await refreshDisplay();
+  if (hasCap('display')) await refreshDisplay();
 }
 
 async function scanWifi() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+  if (!hasCap('wifi')) {
     toast('需要 v5.0.0+ 固件', true);
     return;
   }
@@ -6279,7 +6283,7 @@ async function wifiConnectNow() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
   if (await runCmd('WIFI connect', '已请求重新连接 WiFi（无需重新填写配置）')) {
     await refreshWifi();
-    if (state.caps.includes('display')) await refreshDisplay();
+    if (hasCap('display')) await refreshDisplay();
   }
 }
 
@@ -6289,7 +6293,7 @@ async function wifiRefreshWeather() {
   if (await runCmd('WIFI refresh', '已请求刷新天气，请稍后查看')) {
     if (demo.active) {
       await refreshWifi();
-      if (state.caps.includes('display')) await refreshDisplay();
+      if (hasCap('display')) await refreshDisplay();
     }
   }
 }
@@ -6305,7 +6309,7 @@ async function wifiReset() {
     configured: false, ssid: '', pass: '', state: 'off', ip: '', rssi: 0, err: ''
   });
   await refreshWifi();
-  if (state.caps.includes('display')) await refreshDisplay();
+  if (hasCap('display')) await refreshDisplay();
 }
 
 function renderStatus(st) {
@@ -6446,7 +6450,9 @@ async function refreshAll() {
   try {
     const info = await send('INFO?');
     state.version = info.version || '';
+    state.protocol = Number(info.protocol) || 0;
     state.caps = Array.isArray(info.caps) ? info.caps : [];
+    applyCapabilities(info);
     state.animPresets = Array.isArray(info.animPresets) ? info.animPresets : [];
     state.games = Array.isArray(info.games) ? info.games : [];
     state.pcStyles = Array.isArray(info.pcStyles) && info.pcStyles.length ? info.pcStyles : [];
@@ -6502,11 +6508,9 @@ async function refreshAll() {
     $('fwVersion').textContent = demo.active
       ? ''
       : (state.version ? (' · 固件 v' + state.version) : '');
-    checkFirmwareUiMatch();
-
     renderStatus(await send('STATUS?'));
 
-    if (state.caps.includes('lock')) {
+    if (hasCap('lock')) {
       try {
         const lk = await send('LOCK?');
         state.lock = !!(lk && lk.lock);
@@ -6542,10 +6546,10 @@ async function refreshAll() {
     const sound = await send('SOUND?');
     state.sound = !!sound.enabled;
 
-    if (state.caps.includes('display')) await refreshDisplay();
+    if (hasCap('display')) await refreshDisplay();
     else renderDisplay();
     renderStyleCard();
-    if (state.caps.includes('wifi')) await refreshWifi();
+    if (hasCap('wifi')) await refreshWifi();
     else renderWifi();
     await refreshFs();
     await refreshProfiles();
@@ -6585,7 +6589,7 @@ function startOtaPolling() {
 }
 async function pollOta(quiet) {
   if (!serial.port && !demo.active) return;
-  if (state.caps.length && !state.caps.includes('ota')) {
+  if (!hasCap('ota')) {
     if (!quiet) $('otaStatus').textContent = '需要 v5.9.0+ 固件。';
     return;
   }
@@ -6603,7 +6607,7 @@ async function pollOta(quiet) {
 }
 async function checkOta() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length && !state.caps.includes('ota')) { toast('需要 v5.9.0+ 固件', true); return; }
+  if (!hasCap('ota')) { toast('需要 v5.9.0+ 固件', true); return; }
   $('otaStatus').textContent = '正在检查更新…';
   try {
     const r = await send('OTA check');
@@ -6616,7 +6620,7 @@ async function checkOta() {
 }
 async function startOta() {
   if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-  if (state.caps.length && !state.caps.includes('ota')) { toast('需要 v5.9.0+ 固件', true); return; }
+  if (!hasCap('ota')) { toast('需要 v5.9.0+ 固件', true); return; }
   const tag = $('otaTag').value.trim();
   if (tag && !/^v?[0-9A-Za-z._-]+$/.test(tag)) { toast('目标版本格式不正确（例如 v5.9.0）', true); return; }
   if (!confirm('开始 OTA 升级' + (tag ? '到 ' + tag : '到最新版本') + '？')) return;
@@ -6628,11 +6632,109 @@ async function startOta() {
   }
 }
 
+// ---------- v5.13.0：OTA 本地上传（选择 .bin → 串口分块发给设备，不需要设备联网） ----------
+const otaUp = { file: null, data: null, busy: false, abort: false };
+
+// 判断 buf[off..] 是否为 ESP32 应用镜像：0xE9 镜像头 + 偏移 0x20 处的 esp_app_desc 魔数 0xABCD5432
+function isEspAppImage(buf, off) {
+  if (!buf || buf.length < off + 0x30) return false;
+  if (buf[off] !== 0xE9) return false;
+  const dv = new DataView(buf.buffer, buf.byteOffset + off);
+  return dv.getUint32(0x20, true) === 0xABCD5432;
+}
+
+function otaPickInfo() {
+  const st = $('otaUploadStatus');
+  const btn = $('btnOtaUpload');
+  if (!st) return;
+  if (!otaUp.data) { st.textContent = '未选择文件。'; if (btn) btn.disabled = true; return; }
+  const kb = Math.round(otaUp.data.length / 1024);
+  const merged = otaUp.fromMerged ? '（已从整包镜像中取出应用部分）' : '';
+  const eta = Math.max(1, Math.round(otaUp.data.length / 128 * 0.035));
+  st.innerHTML = '已选择 <b>' + escHtml(otaUp.file.name) + '</b> · 应用大小 ' + kb + ' KB' + merged +
+    ' · 预计上传 ' + eta + ' 秒';
+  if (btn) btn.disabled = otaUp.busy;
+}
+
+async function otaPickFile(file) {
+  otaUp.file = file || null;
+  otaUp.data = null;
+  otaUp.fromMerged = false;
+  const st = $('otaUploadStatus');
+  if (!file) { otaPickInfo(); return; }
+  try {
+    const raw = new Uint8Array(await file.arrayBuffer());
+    if (isEspAppImage(raw, 0)) {
+      otaUp.data = raw;
+    } else if (isEspAppImage(raw, 0x10000)) {
+      otaUp.data = raw.slice(0x10000);   // 合并镜像（含 bootloader / 分区表）：只取 0x10000 起的应用固件
+      otaUp.fromMerged = true;
+    } else if (raw.length > 0x10000 && raw[0] === 0xE9 && raw[0x10000] === 0xE9) {
+      otaUp.data = raw.slice(0x10000);
+      otaUp.fromMerged = true;
+    } else {
+      throw new Error('这不是 ESP32 应用固件（.bin）。请选择 Releases 里的 firmware.bin，或网页烧录器的 merged.bin');
+    }
+    otaPickInfo();
+  } catch (e) {
+    otaUp.data = null;
+    if (st) st.textContent = '无法使用该文件：' + (e.message || e);
+    if ($('btnOtaUpload')) $('btnOtaUpload').disabled = true;
+  }
+}
+
+async function otaUploadFile() {
+  if (otaUp.busy) return;
+  if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
+  if (!hasCap('ota-upload')) { toast('当前固件不支持串口本地上传（需要 v5.13.0+）', true); return; }
+  if (!otaUp.data || !otaUp.data.length) { toast('请先选择固件 .bin 文件', true); return; }
+  const data = otaUp.data;
+  const st = $('otaUploadStatus');
+  const kb = Math.round(data.length / 1024);
+  if (!confirm('把固件 ' + otaUp.file.name + '（' + kb + ' KB）通过 USB 上传到设备并升级？\n上传过程中请勿拔出数据线或关闭页面。')) return;
+  otaUp.busy = true; otaUp.abort = false;
+  const btn = $('btnOtaUpload'), abortBtn = $('btnOtaUploadAbort');
+  if (btn) btn.disabled = true;
+  if (abortBtn) abortBtn.hidden = false;
+  const CHUNK = 128;
+  try {
+    await send('OTA upload begin size=' + data.length, 8000);
+    let off = 0;
+    const t0 = performance.now();
+    while (off < data.length) {
+      if (otaUp.abort) throw new Error('已取消上传');
+      const end = Math.min(off + CHUNK, data.length);
+      let hex = '';
+      for (let i = off; i < end; i++) hex += data[i].toString(16).padStart(2, '0');
+      await send('OTA upload data ' + off + ' ' + hex, 8000);
+      off = end;
+      const pct = Math.floor(off * 100 / data.length);
+      const sec = (performance.now() - t0) / 1000;
+      const eta = off > 0 ? Math.max(0, Math.round(sec * (data.length - off) / off)) : 0;
+      if (st) st.innerHTML = '正在上传：<b>' + pct + '%</b>（' + Math.round(off / 1024) + ' / ' + kb + ' KB）' +
+        (off < data.length ? ' · 预计剩余 ' + eta + ' 秒' : '');
+    }
+    if (st) st.textContent = '上传完成，正在校验并切换分区…';
+    await send('OTA upload end', 15000);
+    if (st) st.innerHTML = '升级成功，设备将在约 2 秒后自动重启…';
+    toast('固件上传完成，设备正在重启');
+    startOtaPolling();
+  } catch (e) {
+    if (st) st.textContent = '上传失败：' + (e.message || e);
+    toast('上传失败：' + (e.message || e), true);
+    try { await send('OTA upload abort', 3000); } catch (_) {}
+  } finally {
+    otaUp.busy = false;
+    if (abortBtn) abortBtn.hidden = true;
+    if (btn) btn.disabled = !otaUp.data;
+  }
+}
+
 async function refreshFs() {
   const st = $('animStoreStatus'), btn = $('btnAnimStoreClear');
   if (!st) return;
   if (!serial.port && !demo.active) { st.textContent = '离线动画：未连接设备。'; if (btn) btn.disabled = true; return; }
-  if (state.caps.length && !state.caps.includes('anim-store')) { st.textContent = '离线动画存储：需要 v5.9.0+ 固件。'; if (btn) btn.disabled = true; return; }
+  if (!hasCap('anim-store')) { st.textContent = '离线动画存储：需要 v5.9.0+ 固件。'; if (btn) btn.disabled = true; return; }
   try {
     const f = await send('FS?');
     state.fs = f;
@@ -6680,7 +6782,7 @@ async function refreshProfiles() {
   const st = $('profileStatus');
   if (!st) return;
   if (!serial.port && !demo.active) { st.textContent = '未连接设备。'; return; }
-  if (state.caps.length && !state.caps.includes('profiles')) { st.textContent = '需要 v5.9.0+ 固件。'; return; }
+  if (!hasCap('profiles')) { st.textContent = '需要 v5.9.0+ 固件。'; return; }
   try {
     const p = await send('PROFILE?');
     const s = await send('SCENE?');
@@ -6767,7 +6869,7 @@ function renderAssistantLink() {
     off();
     return;
   }
-  if (state.caps.length && !state.caps.includes('assistant')) {
+  if (!hasCap('assistant')) {
     info.textContent = '需要 v5.9.0+ 固件。';
     off();
     return;
@@ -6785,6 +6887,12 @@ $('otaTag') && ($('otaTag').addEventListener('keydown', (e) => { if (e.key === '
 $('btnOtaCheck').onclick = checkOta;
 $('btnOtaUpdate').onclick = startOta;
 $('btnOtaPoll').onclick = () => pollOta(false);
+$('otaFile') && ($('otaFile').onchange = (e) => {
+  const f = e.target.files && e.target.files[0];
+  otaPickFile(f || null);
+});
+$('btnOtaUpload') && ($('btnOtaUpload').onclick = otaUploadFile);
+$('btnOtaUploadAbort') && ($('btnOtaUploadAbort').onclick = () => { otaUp.abort = true; });
 $('btnAnimStoreClear').onclick = clearAnimStore;
 $('btnProfileRefresh').onclick = refreshProfiles;
 $('btnProfileSave').onclick = saveProfile;
@@ -7408,7 +7516,7 @@ async function applyConfigData(data) {
   }
 
   // 5.1 手柄按键映射（旧固件没有这个能力，跳过）
-  if (data.gamepad && Array.isArray(data.gamepad.btnMap) && state.caps.includes('gamepad-map')) {
+  if (data.gamepad && Array.isArray(data.gamepad.btnMap) && hasCap('gamepad-map')) {
     for (let i = 0; i < 10; i++) {
       const btn = Number(data.gamepad.btnMap[i]);
       if (Number.isInteger(btn) && btn >= -1 && btn <= 31) {
@@ -7432,30 +7540,30 @@ async function applyConfigData(data) {
   // 8. v5.9.0：系统 / 屏幕 / 网络设置（可选字段；旧固件无对应能力时忽略）
   const st = data.settings || {};
   const tryCmd = async (cmd) => { try { await send(cmd); } catch (e) {} };
-  if (st.bootStyle !== undefined && state.caps.includes('boot-styles')) await tryCmd('BOOT style=' + (Number(st.bootStyle) | 0));
+  if (st.bootStyle !== undefined && hasCap('boot-styles')) await tryCmd('BOOT style=' + (Number(st.bootStyle) | 0));
   if (st.display) {
     const d = st.display;
     await tryCmd('DISP auto=' + (d.auto ? 1 : 0) + ';bright=' + Math.max(0, Math.min(100, Number(d.bright) || 0)));
-    if (d.secondBright !== undefined && state.caps.includes('second-bright')) {
+    if (d.secondBright !== undefined && hasCap('second-bright')) {
       const sb = Math.max(0, Math.min(100, Math.round(Number(d.secondBright) || 0)));
       await tryCmd('DISP bright2=' + sb);
     }
     // v5.10.12：副屏颜色校准（旧固件没有 second-tone 能力位时跳过）
     if ((d.secondToneR !== undefined || d.secondToneG !== undefined || d.secondToneB !== undefined ||
-         d.secondSwap !== undefined || d.secondInvert !== undefined) && state.caps.includes('second-tone')) {
+         d.secondSwap !== undefined || d.secondInvert !== undefined) && hasCap('second-tone')) {
       const cr = secondCalClamp(d.secondToneR === undefined ? 100 : d.secondToneR);
       const cg = secondCalClamp(d.secondToneG === undefined ? 100 : d.secondToneG);
       const cb = secondCalClamp(d.secondToneB === undefined ? 100 : d.secondToneB);
       await tryCmd('DISP toneR2=' + cr + ';toneG2=' + cg + ';toneB2=' + cb +
         ';swap2=' + (d.secondSwap ? 1 : 0) + ';inv2=' + (d.secondInvert ? 1 : 0));
     }
-    if (d.secondPage !== undefined && state.caps.includes('second-screen')) {
+    if (d.secondPage !== undefined && hasCap('second-screen')) {
       const sp = Number(d.secondPage);
       await tryCmd('DISP second=' + (Number.isInteger(sp) && sp >= 0 && sp <= 7 ? sp : 'follow'));
     }
     // v5.10.6：板载 RGB 灯（旧固件没有 rgb-led 能力位时跳过）
     if ((d.rgbMode !== undefined || d.rgbColor !== undefined || d.rgbBright !== undefined || d.rgbMusic !== undefined) &&
-        state.caps.includes('rgb-led')) {
+        hasCap('rgb-led')) {
       const parts = [];
       if (d.rgbMode !== undefined) {
         const rm = Math.max(0, Math.min(RGB_MODE_FALLBACK.length - 1, Number(d.rgbMode) | 0));
@@ -7468,7 +7576,7 @@ async function applyConfigData(data) {
       if (parts.length) await tryCmd('RGB ' + parts.join(';'));
     }
     // v5.11.0：收音机 FM（旧固件没有 radio 能力位时跳过）
-    if (st.radio && state.caps.includes('radio')) {
+    if (st.radio && hasCap('radio')) {
       const rr = st.radio;
       const rreg = radioRegionId(rr.region !== undefined ? rr.region : (state.radio ? state.radio.region : 0));
       const rfx = Math.max(RADIO_FREQ_MIN_X10, Math.min(RADIO_FREQ_MAX_X10, Math.round(Number(rr.freqX10) || 1061)));
@@ -7476,7 +7584,7 @@ async function applyConfigData(data) {
       const rvol = Math.max(0, Math.min(100, Math.round(Number(rr.volume) || 0)));
       let rc = 'RADIO ';
       // v5.11.3：带地区（仅新固件支持 radio-region 时附带；先切地区再设绝对频率，最终频率 = rfx）
-      if (state.caps.includes('radio-region')) rc += 'region=' + rreg + ';';
+      if (hasCap('radio-region')) rc += 'region=' + rreg + ';';
       rc += 'freq=' + (rfx / 10).toFixed(1) + ';style=' + rstyle + ';vol=' + rvol;
       if (rr.on && radioStationsForRegion(rreg).some(x => Number(x.freqX10) === rfx)) rc += ';on=1';
       await tryCmd(rc);
@@ -7508,7 +7616,7 @@ async function applyConfigData(data) {
       }
     }
   }
-  if (st.wifi && state.caps.includes('wifi')) {
+  if (st.wifi && hasCap('wifi')) {
     const w = st.wifi;
     const clean = (s) => String(s == null ? '' : s).replace(/[\0\r\n]/g, '');
     const hex = (s) => asciiToHex(clean(s));
@@ -7649,7 +7757,8 @@ async function factoryReset() {
 // ===================== v5.10.0 全局快速查找设置卡片 =====================
 const TAB_LABELS = {
   macro: '宏按键', neutral: '键盘映射', custom: '自定义快捷键', advanced: '高级触发', sound: '声音',
-  device: '设备状态', display: '屏幕与动画', network: '网络与升级', tools: '情景与助手', backup: '备份与重置'
+  device: '设备', display: '屏幕与样式', anim: '动态屏保', radio: '收音机', term: '终端',
+  network: '网络与升级', backup: '备份与重置', keys: '按键设置'
 };
 let qfMatched = [];
 function qfCardTitle(card) {
@@ -7657,8 +7766,11 @@ function qfCardTitle(card) {
   return h ? h.textContent.replace(/\s+/g, ' ').trim() : '设置';
 }
 function qfCardTab(card) {
+  if (card.dataset && card.dataset.sub) return card.dataset.sub;
   const sec = card.closest('.tab');
-  return sec ? sec.id.replace('tab-', '') : '';
+  if (!sec) return '';
+  if (sec.dataset.sub) return sec.dataset.sub;
+  return sec.id.replace('tab-', '');
 }
 function qfClose() {
   const r = $('qfResults');
@@ -7727,20 +7839,70 @@ function initSettingsSearch() {
   });
 }
 
-// ===================== 标签页 / 绑定 =====================
+// ===================== 标签页 / 子页 / 绑定 =====================
+const SUB_RENDER = {
+  macro: () => { renderMacro(); renderGamepad(); },
+  neutral: () => renderNeutral(),
+  custom: () => { renderCustomList(); customPreview(); },
+  advanced: () => renderAdvanced(),
+  sound: () => renderSound(),
+  display: () => { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); renderGifCard(); renderStyleCard(); },
+  anim: () => { renderGifCard(); renderDisplay(); },
+  radio: () => { renderRadio(); renderTerm(); },
+  term: () => { renderTerm(); renderRadio(); }
+};
+
+function groupOfTab(name) {
+  if (activeSub[name]) return name;
+  const subBtn = document.querySelector('.subtabs button[data-subtab="' + name + '"]');
+  if (subBtn) return subBtn.closest('.subtabs').dataset.subtabs;
+  const sec = document.querySelector('.tab[data-group="' + name + '"]') || $('tab-' + name);
+  return (sec && sec.dataset.group) || name;
+}
+
+function switchSub(group, sub) {
+  const wrap = document.querySelector('.subtabs[data-subtabs="' + group + '"]');
+  if (wrap) {
+    const buttons = Array.from(wrap.querySelectorAll('button[data-subtab]')).filter(b => !b.hidden);
+    if (!buttons.some(b => b.dataset.subtab === sub)) {
+      sub = buttons.length ? buttons[0].dataset.subtab : sub;
+    }
+    wrap.querySelectorAll('button[data-subtab]').forEach(b => {
+      b.classList.toggle('active', b.dataset.subtab === sub);
+    });
+  }
+  activeSub[group] = sub;
+  const secs = $$('.tab[data-group="' + group + '"]');
+  const multi = secs.length === 1 && secs[0].querySelector('[data-sub]');
+  if (multi) {
+    // 一个页签下有多张卡片分组（如“屏幕与动画”）：按卡片的 data-sub 显示 / 隐藏
+    secs[0].classList.add('active');
+    secs[0].querySelectorAll('[data-sub]').forEach(el => {
+      el.classList.toggle('sub-hidden', el.dataset.sub !== sub);
+    });
+  } else {
+    secs.forEach(s => s.classList.toggle('active', s.dataset.sub === sub));
+  }
+  if (SUB_RENDER[sub]) SUB_RENDER[sub]();
+}
+
 function switchTab(name) {
   if (name !== 'custom' && state.keyPickerOpen) closeKeyPicker();
-  $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
-
-  if (name === 'macro') { renderMacro(); renderGamepad(); }
-  if (name === 'neutral') renderNeutral();
-  if (name === 'custom') { renderCustomList(); customPreview(); }
-  if (name === 'advanced') renderAdvanced();
-  if (name === 'device') { renderLayout(); refreshStatus(); }
-  if (name === 'display') { renderDisplay(); renderRgb(); renderSecondCal(); renderRadio(); renderTerm(); renderGifCard(); renderStyleCard(); }
-  if (name === 'network') renderWifi();
-  if (name === 'tools') { if (serial.port || demo.active) { if (state.caps.includes('profiles')) refreshProfiles().catch(() => {}); } }
+  const group = groupOfTab(name);
+  $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === group));
+  $$('.tab').forEach(t => t.classList.remove('active'));   // 先收起旧页签的所有分组，再由 switchSub 打开当前分组
+  const wrap = document.querySelector('.subtabs[data-subtabs="' + group + '"]');
+  if (wrap) {
+    const visible = Array.from(wrap.querySelectorAll('button[data-subtab]')).filter(b => !b.hidden);
+    let sub = (name !== group) ? name : (activeSub[group] || (visible[0] && visible[0].dataset.subtab) || group);
+    switchSub(group, sub);
+  } else {
+    $$('.tab').forEach(t => t.classList.toggle('active', (t.dataset.group || t.id.replace('tab-', '')) === group));
+    if (group === 'device') { renderLayout(); refreshStatus(); }
+    if (group === 'network') { renderWifi(); pollOta(true); }
+    if (group === 'backup') renderAssistantLink();
+  }
+  if (group === 'device') { renderLayout(); refreshStatus(); }
 }
 
 function initMacUi() {
@@ -7766,7 +7928,6 @@ function initMacUi() {
 }
 
 function init() {
-  initUiVersionSelect();
   if (!('serial' in navigator)) $('browserWarn').hidden = false;
   if (IS_MAC) initMacUi();
 
@@ -7774,6 +7935,9 @@ function init() {
   setOptions($('manualIdx'), Array.from({ length: 10 }, (_, i) => ({ value: i, label: '按键 ' + (i + 1) })), 0);
 
   $$('.tabs button').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
+  $$('.subtabs button[data-subtab]').forEach(b => {
+    b.onclick = () => switchSub(b.closest('.subtabs').dataset.subtabs, b.dataset.subtab);
+  });
   initSettingsSearch();
 
   // 可视化键盘选择弹窗
@@ -7865,13 +8029,13 @@ function init() {
 
   $('btnRefreshStatus').onclick = async () => {
     await refreshStatus();
-    if (state.caps.includes('display')) await refreshDisplay();
-    if (state.caps.includes('wifi')) await refreshWifi();
+    if (hasCap('display')) await refreshDisplay();
+    if (hasCap('wifi')) await refreshWifi();
   };
   $('btnRefreshDisplay').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshDisplay();
-    if (state.caps.includes('display')) toast('已刷新屏幕状态');
+    if (hasCap('display')) toast('已刷新屏幕状态');
   };
   $('btnApplyDisplay').onclick = applyDisplay;
   if ($('btnApplyStyles')) $('btnApplyStyles').onclick = applyStyles;
@@ -7919,7 +8083,7 @@ function init() {
   if ($('btnRefreshCal')) $('btnRefreshCal').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshDisplay();
-    if (!state.caps.length || state.caps.includes('second-tone')) toast('已刷新副屏校准状态');
+    if (hasCap('second-tone')) toast('已刷新副屏校准状态');
   };
   // v5.11.0：收音机 FM（频率滑杆 / 电台列表 / 上下台 / 主题 / 音量 / 播放开关）
   // v5.11.3：新增电台地区选择（切换地区由固件自动调到新地区里最接近当前频率的电台，随后刷新电台表）
@@ -7966,7 +8130,7 @@ function init() {
   if ($('btnRefreshRadio')) $('btnRefreshRadio').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshRadio();
-    if (!state.caps.length || state.caps.includes('radio')) toast('已刷新收音机状态');
+    if (hasCap('radio')) toast('已刷新收音机状态');
   };
   // v5.12.0：终端页（第 10 页）卡片按钮
   if ($('btnTermSend')) $('btnTermSend').onclick = termSend;
@@ -7976,14 +8140,14 @@ function init() {
   if ($('btnRefreshTerm')) $('btnRefreshTerm').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshTerm();
-    if (!state.caps.length || state.caps.includes('terminal')) toast('已刷新终端状态');
+    if (hasCap('terminal')) toast('已刷新终端状态');
   };
   // v5.10.6：板载 RGB 灯
   if ($('btnApplyRgb')) $('btnApplyRgb').onclick = applyRgb;
   if ($('btnRefreshRgb')) $('btnRefreshRgb').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
     await refreshRgb();
-    if (!state.caps.length || state.caps.includes('rgb-led')) toast('已刷新 RGB 灯状态');
+    if (hasCap('rgb-led')) toast('已刷新 RGB 灯状态');
   };
   if ($('rgbBright')) $('rgbBright').oninput = () => { $('rgbBrightVal').textContent = $('rgbBright').value + '%'; };
   if ($('rgbColor')) $('rgbColor').oninput = () => {
@@ -8002,12 +8166,12 @@ function init() {
   // ---------- v5.0.0 WiFi 与在线数据 ----------
   $('btnRefreshWifi').onclick = async () => {
     if (!serial.port && !demo.active) { toast('请先连接设备', true); return; }
-    if (state.caps.length > 0 && !state.caps.includes('wifi')) {
+    if (!hasCap('wifi')) {
       toast('需要 v5.0.0+ 固件', true);
       return;
     }
     await refreshWifi();
-    if (!state.caps.length || state.caps.includes('wifi')) toast('已刷新 WiFi 与在线数据状态');
+    if (hasCap('wifi')) toast('已刷新 WiFi 与在线数据状态');
   };
   $('btnApplyWifi').onclick = applyWifi;
   $('btnWifiScan').onclick = scanWifi;
@@ -8047,6 +8211,8 @@ function init() {
   const params = new URLSearchParams(location.search);
   if (params.get('demo') === '1' || location.hash === '#demo') demoConnect();
 
+  applyCapabilities(null);   // 离线预览：显示完整界面；连接设备后再按固件能力自动裁剪
+  switchTab('keys');
   renderAll();
   customPreview();
   updateConnUI();
@@ -8074,17 +8240,12 @@ setInterval(async () => {
   const onDisplay = $('tab-display') && $('tab-display').classList.contains('active');
   if (onDevice || onDisplay) {
     await refreshStatus();
-    if (!serial.pending && state.caps.includes('display')) await refreshDisplay();
-    if (!serial.pending && state.caps.includes('wifi') && !state.wifiFormDirty) await refreshWifi();
+    if (!serial.pending && hasCap('display')) await refreshDisplay();
+    if (!serial.pending && hasCap('wifi') && !state.wifiFormDirty) await refreshWifi();
   }
 }, 5000);
 
-const _requestedUi = requestedUiEntry();
-if (_requestedUi.archive) {
-  initLegacyUi(_requestedUi);
-} else {
-  init();
-}
+init();
 
 </script>
 </body>

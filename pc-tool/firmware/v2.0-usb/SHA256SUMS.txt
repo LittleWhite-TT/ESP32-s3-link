@@ -1,0 +1,2 @@
+704776757cd1cbb097b679d29cffb726a2ed2ed19269eea91693edc50ed4f37b *ESP32-S3-MacroPad-v2.0-usb-merged.bin
+a0092dcd45afc076cf1c732b7b10a970ef627c04f19ac1b814b454b8f20196dc *ESP32-S3-MacroPad-v2.0-usb.bin
